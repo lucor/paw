@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -66,11 +67,12 @@ type app struct {
 	syncRun              *syncConnectRun
 
 	// Paw agent client
-	client agent.PawAgent
+	client            agent.PawAgent
+	cancelAgentUnlock func(error, bool)
 }
 
-// MakeApp builds Paw's main Fyne interface with the supplied storage and window.
-func MakeApp(s *storage.FileStorage, w fyne.Window) fyne.CanvasObject {
+// MakeApp builds Paw's main Fyne interface and its GUI agent unlock callback.
+func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string) error) {
 	appState, err := s.LoadAppState()
 	if err != nil {
 		dialog.NewError(err, w)
@@ -117,7 +119,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) fyne.CanvasObject {
 	a.main = a.makeApp()
 	a.makeSysTray()
 
-	return a.main
+	return a.main, a.unlockVaultForAgent
 }
 
 // agentClient returns the configured agent client when it is available.
@@ -248,6 +250,9 @@ func (a *app) setVaultViewByInfo(info model.VaultInfo, back, chooseAnother func(
 	}
 	if a.stopSyncConnectBefore(func() { a.setVaultViewByInfo(info, back, chooseAnother) }) {
 		return
+	}
+	if a.cancelAgentUnlock != nil {
+		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
 	a.closeItemDetail()
 	a.closePasswordAudit()
@@ -411,6 +416,9 @@ func (a *app) showSettingsView() {
 	if a.stopSyncConnectBefore(a.showSettingsView) {
 		return
 	}
+	if a.cancelAgentUnlock != nil {
+		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
+	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
 	a.win.SetContent(a.makeSettingsView())
@@ -460,6 +468,9 @@ func (a *app) lockAllVaults() {
 	}
 	if a.stopSyncConnectBefore(a.lockAllVaults) {
 		return
+	}
+	if a.cancelAgentUnlock != nil {
+		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
 	a.revokeAgentSessions()
 	a.clearUnlockPassword()

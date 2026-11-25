@@ -54,14 +54,20 @@ func NewCLI() *Agent {
 }
 
 // NewGUI creates an agent for the graphical application.
-func NewGUI() *Agent {
-	return &Agent{
+// unlock receives the canonical vault ID without the agent lock
+// held and must authorize the vault and register its managed keys before it
+// returns nil. An error rejects the signing request. Pass nil to disable
+// on-demand unlocking.
+func NewGUI(unlock func(vaultID string) error) *Agent {
+	a := &Agent{
 		keyring:     sshagent.NewKeyring(),
 		lockKeyring: sshagent.NewKeyring(),
 		sessions:    make(map[string]session),
 		managedKeys: make(map[string]managedKey),
 		t:           GUI,
 	}
+	a.unlockVault = unlock
+	return a
 }
 
 // Agent implements the SSH agent protocol and Paw's vault session extensions.
@@ -78,6 +84,8 @@ type Agent struct {
 	// It serializes session transitions with their corresponding key changes.
 	mu       sync.Mutex
 	sessions map[string]session
+	// unlockVault authorizes a vault on demand and registers its managed keys.
+	unlockVault func(vaultID string) error
 	// managedKeys retains public identities after session revocation removes
 	// private keys, so List can still show keys after their vaults lock.
 	managedKeys map[string]managedKey
@@ -289,18 +297,47 @@ func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
 // sign signs data while checking agent lock state and any managed-key session.
 func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags, withFlags, managedOnly bool) (*ssh.Signature, error) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.locked {
+		a.mu.Unlock()
 		return nil, errAgentLocked
 	}
 	a.expireSessionsLocked(time.Now())
 	managed, ok := a.managedKeys[string(key.Marshal())]
-	if managedOnly && (!ok || len(managed.sessions) == 0) {
+	if managedOnly && !ok {
+		a.mu.Unlock()
 		return nil, errors.New("paw-managed key is not active")
 	}
+	// Expiration processing removes inactive IDs from managed.sessions.
 	if ok && len(managed.sessions) == 0 {
-		return nil, errors.New("key is locked")
+		unlockVault := a.unlockVault
+		vaultID := managed.vaultID
+		if unlockVault == nil {
+			a.mu.Unlock()
+			if managedOnly {
+				return nil, errors.New("paw-managed key is not active")
+			}
+			return nil, errors.New("key is locked")
+		}
+		a.mu.Unlock()
+		if err := unlockVault(vaultID); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		if a.locked {
+			a.mu.Unlock()
+			return nil, errAgentLocked
+		}
+		a.expireSessionsLocked(time.Now())
+		managed, ok = a.managedKeys[string(key.Marshal())]
+		if !ok || managed.vaultID != vaultID || len(managed.sessions) == 0 {
+			a.mu.Unlock()
+			if managedOnly {
+				return nil, errors.New("paw-managed key is not active")
+			}
+			return nil, errors.New("key is locked")
+		}
 	}
+	defer a.mu.Unlock()
 	if withFlags {
 		if v, ok := a.keyring.(sshagent.ExtendedAgent); ok {
 			return v.SignWithFlags(key, data, flags)

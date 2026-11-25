@@ -87,6 +87,12 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, onUnlocked
 	return u
 }
 
+func (u *UnlockVault) setContextMessage(message string) {
+	u.message.SetText(message)
+	u.message.Show()
+	u.Refresh()
+}
+
 func (u *UnlockVault) clearPasswordWhenLeaving(action func()) func() {
 	if action == nil {
 		return nil
@@ -211,7 +217,10 @@ func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordEr
 		button.Importance = widget.LowImportance
 		navigation = button
 	}
-	more := newVaultOptions(addVault)
+	var more fyne.CanvasObject
+	if addVault != nil {
+		more = newVaultOptions(addVault)
+	}
 	header := newPageHeader(navigation, nil, more)
 	badge := newVaultIcon(info.Appearance, vaultIconLarge)
 	var chooseAnotherAction fyne.CanvasObject

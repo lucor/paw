@@ -124,12 +124,12 @@ func run() int {
 	}
 
 	// start the GUI agent if not already running
+	var socketPath string
 	if agentType.IsZero() {
-		socketPath, err := s.PrepareAgentSocket()
+		socketPath, err = s.PrepareAgentSocket()
 		if err != nil {
 			slog.Error("could not prepare agent socket", "component", "app", "error", err)
-		} else {
-			go agent.Run(agent.NewGUI(), socketPath)
+			socketPath = ""
 		}
 	}
 
@@ -137,7 +137,11 @@ func run() int {
 	w := fyneApp.NewWindow(ui.AppTitle)
 	w.SetMaster()
 	w.Resize(fyne.NewSize(ui.DefaultWindowWidth, ui.DefaultWindowHeight))
-	w.SetContent(ui.MakeApp(s, w))
+	content, unlockVault := ui.MakeApp(s, w)
+	w.SetContent(content)
+	if socketPath != "" {
+		go agent.Run(agent.NewGUI(unlockVault), socketPath)
+	}
 	w.ShowAndRun()
 	return cli.ExitCodeSuccess
 }

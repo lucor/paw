@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"errors"
 	"net/url"
 
 	"fyne.io/fyne/v2"
@@ -36,6 +37,10 @@ func NewAboutPawView(window fyne.Window, back func()) fyne.CanvasObject {
 }
 
 func (a *app) showAboutPawView(back fyne.CanvasObject) {
+	if a.cancelAgentUnlock != nil {
+		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), true)
+		back = a.win.Content()
+	}
 	a.clearUnlockPassword()
 	if back == nil {
 		back = a.main

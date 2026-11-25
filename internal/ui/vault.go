@@ -5,6 +5,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -21,6 +22,9 @@ import (
 func (a *app) showCreateVaultView() {
 	if a.stopSyncConnectBefore(a.showCreateVaultView) {
 		return
+	}
+	if a.cancelAgentUnlock != nil {
+		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
@@ -117,6 +121,80 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 		a.setVaultView(vault, info.ID)
 		a.showCurrentVaultView()
 	}, back, a.showAddVaultView, chooseAnother)
+}
+
+func (a *app) unlockVaultForAgent(vaultID string) error {
+	vaults, err := a.storage.Vaults()
+	if err != nil {
+		return fmt.Errorf("could not list vaults: %w", err)
+	}
+	var info model.VaultInfo
+	for _, vault := range vaults {
+		if vault.ID == vaultID {
+			info = vault
+			break
+		}
+	}
+	if info.ID == "" {
+		return fmt.Errorf("vault %q does not exist", vaultID)
+	}
+
+	unlockDone := make(chan error, 1)
+	fyne.Do(func() {
+		if a.syncRun != nil {
+			unlockDone <- errors.New("cannot unlock vault while Sync is running")
+			return
+		}
+		if a.attachmentBusy {
+			unlockDone <- errors.New("cannot unlock vault while an attachment operation is running")
+			return
+		}
+		if a.cancelAgentUnlock != nil {
+			unlockDone <- errors.New("another vault unlock is already pending")
+			return
+		}
+		previousWindowContent := a.win.Canvas().Content()
+		cancelled := false
+		var unlockView *UnlockVault
+		var timer *time.Timer
+		cancel := func(reason error, restoreWindow bool) {
+			if cancelled {
+				return
+			}
+			cancelled = true
+			timer.Stop()
+			unlockView.ClearPassword()
+			a.cancelAgentUnlock = nil
+			if restoreWindow && a.win.Content() == unlockView {
+				a.win.SetContent(previousWindowContent)
+			}
+			unlockDone <- reason
+		}
+		unlockView = NewUnlockVault(info, a.storage, func(vault *model.Vault) {
+			if cancelled {
+				return
+			}
+			cancelled = true
+			timer.Stop()
+			a.cancelAgentUnlock = nil
+			a.revokeAgentSession(info.ID)
+			delete(a.unlockedVault, info.ID)
+			a.setVaultView(vault, info.ID)
+			a.showCurrentVaultView()
+			unlockDone <- nil
+		}, func() { cancel(errors.New("vault unlock cancelled"), true) }, nil, nil)
+		unlockView.setContextMessage("An SSH operation requires access to this vault.")
+		a.cancelAgentUnlock = cancel
+		timer = time.AfterFunc(2*time.Minute, func() {
+			fyne.Do(func() {
+				cancel(errors.New("vault unlock timed out"), true)
+			})
+		})
+		a.win.SetContent(unlockView)
+		a.win.Show()
+		a.win.RequestFocus()
+	})
+	return <-unlockDone
 }
 
 // makeCurrentVaultView displays the current vault and its item summaries.

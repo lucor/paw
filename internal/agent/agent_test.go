@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
-	server := NewGUI()
+	server := NewGUI(nil)
 	serverConn, clientConn := net.Pipe()
 	owner := fmt.Sprintf("%p", serverConn)
 	done := make(chan struct{})
@@ -48,6 +49,133 @@ func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
 	require.Equal(t, publicKey.Marshal(), keys[0].Blob)
 	_, err = server.Sign(publicKey, []byte("disconnect"))
 	require.Error(t, err)
+}
+
+func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	vaultID := "canonical-vault-id"
+	var server *Agent
+	unlockCalls := 0
+	server = NewGUI(func(requestedVaultID string) error {
+		unlockCalls++
+		require.Equal(t, vaultID, requestedVaultID)
+		sessionID, err := server.createSession(&Session{Vault: requestedVaultID})
+		if err != nil {
+			return err
+		}
+		return server.addManagedKey(private, "managed", requestedVaultID, string(sessionID))
+	})
+	prepareInactiveManagedKey(t, server, publicKey, private, vaultID)
+
+	data := []byte("on-demand unlock")
+	signature, err := server.Sign(publicKey, data)
+	require.NoError(t, err)
+	require.NoError(t, publicKey.Verify(data, signature))
+	require.Equal(t, 1, unlockCalls)
+}
+
+func TestGUIManagedKeySigningRejectsFailedOrMissingUnlock(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		withUnlock bool
+	}{
+		{name: "callback failure", withUnlock: true},
+		{name: "missing callback"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			public, private, err := ed25519.GenerateKey(rand.Reader)
+			require.NoError(t, err)
+			publicKey, err := ssh.NewPublicKey(public)
+			require.NoError(t, err)
+			unlockCalls := 0
+			var server *Agent
+			if testCase.withUnlock {
+				server = NewGUI(func(string) error {
+					unlockCalls++
+					return errors.New("unlock rejected")
+				})
+			} else {
+				server = NewGUI(nil)
+			}
+			prepareInactiveManagedKey(t, server, publicKey, private, "vault-id")
+
+			_, err = server.Sign(publicKey, []byte("rejected"))
+			require.Error(t, err)
+			if testCase.withUnlock {
+				require.EqualError(t, err, "unlock rejected")
+				require.Equal(t, 1, unlockCalls)
+			} else {
+				require.Equal(t, 0, unlockCalls)
+			}
+		})
+	}
+}
+
+func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	unlockCalls := 0
+	server := NewGUI(func(string) error {
+		unlockCalls++
+		return nil
+	})
+	prepareInactiveManagedKey(t, server, publicKey, private, "vault-id")
+
+	_, err = server.Sign(publicKey, []byte("not authorized after unlock"))
+	require.Error(t, err)
+	require.Equal(t, 1, unlockCalls)
+}
+
+func TestGUIAgentDoesNotUnlockForOtherSigningRequests(t *testing.T) {
+	unlockCalls := 0
+	server := NewGUI(func(string) error {
+		unlockCalls++
+		return nil
+	})
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: private, Comment: "external"}))
+	_, err = server.Sign(publicKey, []byte("external key"))
+	require.NoError(t, err)
+	unknownPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	unknownKey, err := ssh.NewPublicKey(unknownPublic)
+	require.NoError(t, err)
+	_, err = server.Sign(unknownKey, []byte("unknown key"))
+	require.Error(t, err)
+	_, err = server.List()
+	require.NoError(t, err)
+	require.Equal(t, 0, unlockCalls)
+
+	managedPublic, managedPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	managedKey, err := ssh.NewPublicKey(managedPublic)
+	require.NoError(t, err)
+	prepareInactiveManagedKey(t, server, managedKey, managedPrivate, "vault-id")
+	require.NoError(t, server.Lock([]byte("agent passphrase")))
+	_, err = server.Sign(managedKey, []byte("locked agent"))
+	require.Error(t, err)
+	require.Equal(t, 0, unlockCalls)
+}
+
+func prepareInactiveManagedKey(t *testing.T, server *Agent, publicKey ssh.PublicKey, privateKey ed25519.PrivateKey, vaultID string) {
+	t.Helper()
+	sessionID, err := server.createSession(&Session{Vault: vaultID})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(privateKey, "managed", vaultID, string(sessionID)))
+	server.mu.Lock()
+	server.revokeSessionLocked(string(sessionID))
+	managed, ok := server.managedKeys[string(publicKey.Marshal())]
+	server.mu.Unlock()
+	require.True(t, ok)
+	require.Empty(t, managed.sessions)
 }
 
 func TestExternalAndManagedDuplicateKeysCannotChangeOwnership(t *testing.T) {
