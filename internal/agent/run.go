@@ -24,6 +24,7 @@ import (
 	"golang.org/x/term"
 )
 
+// Run listens on socketPath and serves agent requests until the process exits.
 func Run(a *Agent, socketPath string) {
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		log.Println("Warning: paw-agent is meant to run as a background daemon.")

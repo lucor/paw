@@ -5,6 +5,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto"
 	"errors"
 	"io"
 	"os"
@@ -146,6 +147,101 @@ func TestAddScriptedItems(t *testing.T) {
 	}
 }
 
+func TestAddSSHKeyRegistersEnabledKeyForSession(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		importKey  bool
+		addToAgent bool
+		sessionID  string
+		addErr     error
+	}{
+		{name: "imported with session", importKey: true, addToAgent: true, sessionID: "active"},
+		{name: "generated with session", addToAgent: true, sessionID: "active"},
+		{name: "without session waits until unlock", importKey: true, addToAgent: true},
+		{name: "not enabled", sessionID: "active"},
+		{name: "agent failure warns but keeps item", importKey: true, addToAgent: true, sessionID: "active", addErr: errors.New("agent rejected key")},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			generated, err := sshkey.GenerateKey()
+			require.NoError(t, err)
+			base.generateSSHKey = func() (*generatedSSHKey, error) {
+				return &generatedSSHKey{PrivateKey: string(generated.MarshalPrivateKey())}, nil
+			}
+			base.readFile = func(string) ([]byte, error) { return generated.MarshalPrivateKey(), nil }
+			calls := &addTestAgentCalls{}
+			agentClientCalls := 0
+			base.agentClient = func(string) (agent.PawAgent, error) {
+				agentClientCalls++
+				return addTestAgent{key: vault.Key(), calls: calls, err: testCase.addErr}, nil
+			}
+			if testCase.sessionID == "" {
+				base.prompter = testInteractivePrompter(t, "")
+				base.prompter.readPassword = func() ([]byte, error) {
+					return []byte("test vault password"), nil
+				}
+			}
+			args := []string{"add"}
+			if testCase.sessionID != "" {
+				args = append(args, "--session", testCase.sessionID)
+			}
+			args = append(args, "ssh-key")
+			if testCase.importKey {
+				args = append(args, "--input", "imported.key")
+			}
+			if testCase.addToAgent {
+				args = append(args, "--add-to-agent")
+			}
+			args = append(args, "Personal", "Deploy")
+			out, stderr, err := executeSubcommand(t, args, newAddCommand, base, "")
+			require.NoError(t, err)
+			id := strings.TrimSpace(out)
+			require.NotEmpty(t, id)
+			if testCase.addErr != nil {
+				require.Contains(t, stderr, "could not add SSH key to the agent: agent rejected key")
+			} else {
+				require.NotContains(t, stderr, "could not add SSH key to the agent")
+			}
+			wantAddCalls := 0
+			if testCase.addToAgent && testCase.sessionID != "" {
+				wantAddCalls = 1
+			}
+			require.Len(t, calls.sshKeys, wantAddCalls)
+			wantAgentClientCalls := 0
+			if testCase.sessionID != "" {
+				wantAgentClientCalls++
+			}
+			if testCase.addToAgent && testCase.sessionID != "" {
+				wantAgentClientCalls++
+			}
+			require.Equal(t, wantAgentClientCalls, agentClientCalls)
+
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("Deploy", model.SSHKeyItemType)
+			require.NoError(t, err)
+			require.Equal(t, id, summary.ID)
+			item, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			require.Equal(t, testCase.addToAgent, item.Metadata.AddToAgent)
+			if len(calls.sshKeys) == 1 {
+				credential, err := item.SSHKey()
+				require.NoError(t, err)
+				_, storedPublicKey, err := model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				registeredCredential, err := model.EncodeSSHKey(calls.sshKeys[0].privateKey, storedPublicKey.Type(), calls.sshKeys[0].comment)
+				require.NoError(t, err)
+				_, registeredPublicKey, err := model.ParseSSHKey(registeredCredential)
+				require.NoError(t, err)
+				require.Equal(t, storedPublicKey.Marshal(), registeredPublicKey.Marshal())
+				require.Equal(t, credential.KeyComment, calls.sshKeys[0].comment)
+				require.Equal(t, vault.Accounts[0].ID, calls.sshKeys[0].vaultID)
+				require.Equal(t, testCase.sessionID, calls.sshKeys[0].sessionID)
+			}
+		})
+	}
+}
+
 func TestAddInteractiveSelection(t *testing.T) {
 	base, vault := addTestCommand(t)
 	// Select the first vault and the Note type, then give the item a name.
@@ -234,7 +330,20 @@ func addTestCommand(t *testing.T) (*command, *model.Vault) {
 
 type addTestAgent struct {
 	agent.PawAgent
-	key *paw.Key
+	key   *paw.Key
+	calls *addTestAgentCalls
+	err   error
+}
+
+type addTestAgentCalls struct {
+	sshKeys []addSSHKeyCall
+}
+
+type addSSHKeyCall struct {
+	privateKey crypto.PrivateKey
+	comment    string
+	vaultID    string
+	sessionID  string
 }
 
 // Key returns the test vault key for the active session.
@@ -244,3 +353,17 @@ func (a addTestAgent) Key(_ string, session string) (*paw.Key, error) {
 	}
 	return a.key, nil
 }
+
+func (a addTestAgent) AddSSHKey(privateKey crypto.PrivateKey, comment, vaultID, sessionID string) error {
+	if a.calls != nil {
+		a.calls.sshKeys = append(a.calls.sshKeys, addSSHKeyCall{
+			privateKey: privateKey,
+			comment:    comment,
+			vaultID:    vaultID,
+			sessionID:  sessionID,
+		})
+	}
+	return a.err
+}
+
+func (addTestAgent) Close() error { return nil }

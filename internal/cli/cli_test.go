@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	urfave "github.com/urfave/cli/v3"
 
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 )
@@ -89,6 +90,54 @@ func TestHelp(t *testing.T) {
 func TestUnlockRejectsNegativeLifetime(t *testing.T) {
 	_, _, err := executeSubcommand(t, []string{"unlock", "--lifetime", "-1s", "personal"}, newUnlockCommand, &command{}, "")
 	require.ErrorContains(t, err, "lifetime cannot be negative")
+}
+
+func TestUnlockLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		setting         string
+		args            []string
+		wantLife        time.Duration
+		missingSettings bool
+		wantError       string
+	}{
+		{name: "inherited", setting: model.AutoLockFiveMinutes, wantLife: 5 * time.Minute},
+		{name: "override", setting: model.AutoLockFiveMinutes, args: []string{"--lifetime", "12m"}, wantLife: 12 * time.Minute},
+		{name: "explicit zero", setting: model.AutoLockFiveMinutes, args: []string{"-t", "0"}},
+		{name: "never", setting: model.AutoLockNever},
+		{name: "missing settings use defaults", missingSettings: true},
+		{name: "unsupported setting", setting: "invalid", wantError: "unsupported AutoLock setting \"invalid\""},
+		{name: "override unsupported setting", setting: "invalid", args: []string{"--lifetime", "12m"}, wantLife: 12 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := storage.NewFileStorage(t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			state := &model.AppState{Settings: &model.Settings{AutoLock: tc.setting}}
+			if tc.missingSettings {
+				state = &model.AppState{}
+			}
+			require.NoError(t, store.StoreAppState(state))
+			base := &command{storage: store}
+			unlock := &UnlockCmd{command: base}
+			app := &urfave.Command{
+				Flags: []urfave.Flag{&urfave.DurationFlag{Name: "lifetime", Aliases: []string{"t"}}},
+				Action: func(ctx context.Context, c *urfave.Command) error {
+					_, err := unlock.Validate(ctx, c)
+					return err
+				},
+			}
+			args := append([]string{"unlock"}, tc.args...)
+			args = append(args, "personal")
+			err = app.Run(context.Background(), args)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantLife, unlock.life)
+		})
+	}
 }
 
 func TestCommandGroupHelpAndUnknownSubcommand(t *testing.T) {

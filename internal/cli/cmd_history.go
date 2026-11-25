@@ -253,16 +253,28 @@ func (cmd *historyCmd) restore(index int, yes bool) error {
 		return err
 	}
 	now := cmd.now().UTC()
-	_, changed, err := cmd.storage.RestoreItem(vault, item.ID, storedIndex, &entry, uint64(now.Unix()))
+	restored, changed, err := cmd.storage.RestoreItem(vault, item.ID, storedIndex, &entry, uint64(now.Unix()))
 	if err != nil {
 		return err
 	}
 	if !changed {
 		return nil
 	}
+	agentRemovalErr := cmd.command.revokePreviousSSHKey(cmd.itemType, item, restored, vault.Accounts[0].ID)
+	var warningErr error
+	if agentRemovalErr != nil {
+		warningErr = cmd.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
+	}
+	agentAddErr := cmd.command.registerSSHKey(cmd.itemType, cmd.sessionID, item, restored, vault.Accounts[0].ID)
+	if agentAddErr != nil {
+		addWarningErr := cmd.Warnf("could not add SSH key to the agent: %v\n", agentAddErr)
+		if warningErr == nil {
+			warningErr = addWarningErr
+		}
+	}
 	appState.Modified = now
 	if err := cmd.storage.StoreAppState(appState); err != nil {
 		return err
 	}
-	return nil
+	return warningErr
 }

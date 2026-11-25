@@ -4,15 +4,50 @@
 package cli
 
 import (
+	"crypto"
+	"errors"
 	"strings"
 	"testing"
 
 	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/sshkey"
+	"golang.org/x/crypto/ssh"
 )
+
+type editSSHKeyAgentStub struct {
+	agent.PawAgent
+	publicKeys  []ssh.PublicKey
+	vaultIDs    []string
+	privateKeys []crypto.PrivateKey
+	comments    []string
+	sessionIDs  []string
+	vaultKey    *paw.Key
+	err         error
+	addErr      error
+}
+
+func (stub *editSSHKeyAgentStub) Key(string, string) (*paw.Key, error) { return stub.vaultKey, nil }
+
+func (stub *editSSHKeyAgentStub) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) error {
+	stub.publicKeys = append(stub.publicKeys, publicKey)
+	stub.vaultIDs = append(stub.vaultIDs, vaultID)
+	return stub.err
+}
+
+func (stub *editSSHKeyAgentStub) AddSSHKey(privateKey crypto.PrivateKey, comment, vaultID, sessionID string) error {
+	stub.privateKeys = append(stub.privateKeys, privateKey)
+	stub.comments = append(stub.comments, comment)
+	stub.vaultIDs = append(stub.vaultIDs, vaultID)
+	stub.sessionIDs = append(stub.sessionIDs, sessionID)
+	return stub.addErr
+}
+
+func (*editSSHKeyAgentStub) Close() error { return nil }
 
 func TestEditScriptedLoginFieldsWithoutTTY(t *testing.T) {
 	base, vault := addTestCommand(t)
@@ -35,6 +70,139 @@ func TestEditScriptedLoginFieldsWithoutTTY(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "mario", login.Username.Value)
 	require.Equal(t, "new-password", login.Password.Value)
+}
+
+func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		addToAgent  bool
+		action      string
+		removeErr   error
+		wantRemove  bool
+		wantEnabled bool
+		wantTitle   string
+		wantWarning string
+		sessionID   string
+		wantAdd     bool
+		addErr      error
+	}{
+		{name: "replace key", action: "replace", wantRemove: true, wantTitle: "Deploy"},
+		{name: "replace key with agent enabled", addToAgent: true, action: "replace", wantRemove: true, wantEnabled: true, wantTitle: "Deploy"},
+		{name: "replace key with CLI session", addToAgent: true, action: "replace", wantRemove: true, wantEnabled: true, wantTitle: "Deploy", sessionID: "active", wantAdd: true},
+		{name: "disable agent", addToAgent: true, action: "disable", wantRemove: true, wantTitle: "Deploy"},
+		{name: "enable agent with CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy", sessionID: "active", wantAdd: true},
+		{name: "enable agent without CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy"},
+		{name: "expired CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy", sessionID: "expired", wantAdd: true, addErr: errors.New("session expired"), wantWarning: "could not add SSH key to the agent: session expired"},
+		{name: "same public key with changed comment", addToAgent: true, action: "reimport", wantEnabled: true, wantTitle: "Deploy", sessionID: "active"},
+		{name: "unrelated rename", addToAgent: true, action: "rename", wantEnabled: true, wantTitle: "Renamed", sessionID: "active"},
+		{name: "reports removal failure", action: "replace", removeErr: errors.New("agent refused removal"), wantRemove: true, wantTitle: "Deploy", wantWarning: "could not remove SSH key from the agent: agent refused removal"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			previousKey, err := sshkey.GenerateKey()
+			require.NoError(t, err)
+			previousCredential, err := model.EncodeSSHKey(previousKey.PrivateKey(), previousKey.PublicKey().Type(), "previous-comment")
+			require.NoError(t, err)
+			item, err := model.NewSSHKey("Deploy", previousCredential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			item.Metadata.AddToAgent = testCase.addToAgent
+			require.NoError(t, base.storage.StoreItem(vault, item))
+
+			replacementKey, err := sshkey.GenerateKey()
+			require.NoError(t, err)
+			stub := &editSSHKeyAgentStub{err: testCase.removeErr, addErr: testCase.addErr, vaultKey: vault.Key()}
+			agentClientCalls := 0
+			base.agentClient = func(string) (agent.PawAgent, error) {
+				agentClientCalls++
+				return stub, nil
+			}
+			base.prompter = newPrompter(strings.NewReader(""), base.errOut)
+			base.prompter.readPassword = func() ([]byte, error) {
+				return []byte("test vault password"), nil
+			}
+			args := []string{"edit"}
+			if testCase.sessionID != "" {
+				args = append(args, "--session", testCase.sessionID)
+			}
+			switch testCase.action {
+			case "replace":
+				base.readFile = func(string) ([]byte, error) { return replacementKey.MarshalPrivateKey(), nil }
+				args = append(args, "--input", "replacement.key")
+			case "disable":
+				base.prompter = testInteractivePrompter(t, "1\n\nn\nn\n4\n")
+				base.prompter.readPassword = func() ([]byte, error) {
+					return []byte("test vault password"), nil
+				}
+			case "enable":
+				base.prompter = testInteractivePrompter(t, "1\n\ny\nn\n4\n")
+				base.prompter.readPassword = func() ([]byte, error) {
+					return []byte("test vault password"), nil
+				}
+			case "reimport":
+				base.readFile = func(string) ([]byte, error) { return previousKey.MarshalPrivateKey(), nil }
+				args = append(args, "--input", "same.key")
+			case "rename":
+				args = append(args, "--name", "Renamed")
+			}
+			args = append(args, "Personal/ssh_key/Deploy")
+			out, stderr, err := executeSubcommand(t, args, newEditCommand, base, "")
+			require.NoError(t, err)
+			require.Empty(t, out)
+			if testCase.wantWarning != "" {
+				require.Contains(t, stderr, testCase.wantWarning)
+			}
+			if testCase.action == "replace" || testCase.action == "reimport" {
+				require.Contains(t, stderr, "Replacement key fingerprint")
+			} else if testCase.wantWarning == "" {
+				require.Empty(t, stderr)
+			}
+			if testCase.wantRemove {
+				require.Equal(t, 1, len(stub.publicKeys))
+				_, expectedPublicKey, err := model.ParseSSHKey(previousCredential)
+				require.NoError(t, err)
+				require.Equal(t, expectedPublicKey.Marshal(), stub.publicKeys[0].Marshal())
+				require.Equal(t, vault.Accounts[0].ID, stub.vaultIDs[0])
+			} else {
+				require.Empty(t, stub.publicKeys)
+			}
+			if testCase.wantAdd {
+				require.Len(t, stub.privateKeys, 1)
+				signer, err := ssh.NewSignerFromKey(stub.privateKeys[0])
+				require.NoError(t, err)
+				expectedKey := previousKey
+				if testCase.action == "replace" {
+					expectedKey = replacementKey
+					require.Equal(t, "Deploy", stub.comments[0])
+				} else {
+					require.Equal(t, "previous-comment", stub.comments[0])
+				}
+				require.Equal(t, expectedKey.PublicKey().Marshal(), signer.PublicKey().Marshal())
+				require.Equal(t, vault.Accounts[0].ID, stub.vaultIDs[len(stub.vaultIDs)-1])
+				require.Equal(t, testCase.sessionID, stub.sessionIDs[0])
+			} else {
+				require.Empty(t, stub.privateKeys)
+			}
+			wantAgentClientCalls := 0
+			if testCase.sessionID != "" {
+				wantAgentClientCalls++
+			}
+			if testCase.wantRemove {
+				wantAgentClientCalls++
+			}
+			if testCase.wantAdd {
+				wantAgentClientCalls++
+			}
+			require.Equal(t, wantAgentClientCalls, agentClientCalls)
+
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem(testCase.wantTitle, model.SSHKeyItemType)
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantEnabled, updated.Metadata.AddToAgent)
+		})
+	}
 }
 
 func TestEditPasswordFromStdinDoesNotSavePartialChanges(t *testing.T) {

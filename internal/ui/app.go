@@ -41,6 +41,7 @@ type app struct {
 	storage *storage.FileStorage
 
 	unlockedVault map[string]*model.Vault
+	agentSessions map[string]string
 
 	vault           *model.Vault
 	vaultID         string
@@ -80,6 +81,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) fyne.CanvasObject {
 		filter:        make(map[string]*vaultFilterOptions),
 		storage:       s,
 		unlockedVault: make(map[string]*model.Vault),
+		agentSessions: make(map[string]string),
 		win:           w,
 	}
 	if a.state == nil {
@@ -89,6 +91,9 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) fyne.CanvasObject {
 		a.state.Settings = model.NewDefaultSettings()
 	}
 	a.autoLock = newBackgroundAutoLock(a.lockAllVaults)
+	if c, err := agent.NewClient(s.SocketAgentPath()); err == nil {
+		a.client = c
+	}
 	a.configureAutoLock(a.state.Settings.AutoLock)
 	fyne.CurrentApp().Lifecycle().SetOnExitedForeground(func() { fyne.Do(a.autoLock.exitedForeground) })
 	fyne.CurrentApp().Lifecycle().SetOnEnteredForeground(func() { fyne.Do(a.autoLock.enteredForeground) })
@@ -96,6 +101,11 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) fyne.CanvasObject {
 		fyne.Do(func() {
 			a.closeSyncConnect()
 			a.autoLock.close()
+			a.revokeAgentSessions()
+			if a.client != nil {
+				_ = a.client.Close()
+				a.client = nil
+			}
 		})
 	})
 
@@ -120,7 +130,66 @@ func (a *app) agentClient() agent.PawAgent {
 		slog.Warn("agent not available", "component", "ui", "error", err)
 		return nil
 	}
+	a.client = c
 	return c
+}
+
+func (a *app) invalidateAgentClient(err error) {
+	if !agent.IsConnectionError(err) {
+		return
+	}
+	a.clearAgentAuthorization()
+}
+
+func (a *app) clearAgentAuthorization() {
+	if a.client != nil {
+		_ = a.client.Close()
+		a.client = nil
+	}
+	clear(a.agentSessions)
+}
+
+func (a *app) authorizeAgentVault(vaultID string) {
+	if _, ok := a.agentSessions[vaultID]; ok {
+		return
+	}
+	c := a.agentClient()
+	if c == nil {
+		return
+	}
+	sessionID, err := c.Unlock(vaultID, nil, 0)
+	if err != nil && agent.IsConnectionError(err) {
+		a.invalidateAgentClient(err)
+		if c = a.agentClient(); c != nil {
+			sessionID, err = c.Unlock(vaultID, nil, 0)
+		}
+	}
+	if err != nil {
+		a.invalidateAgentClient(err)
+		slog.Warn("could not authorize SSH keys for vault", "component", "ui", "error", err)
+		return
+	}
+	a.agentSessions[vaultID] = sessionID
+}
+
+func (a *app) revokeAgentSession(vaultID string) {
+	sessionID, ok := a.agentSessions[vaultID]
+	if !ok {
+		return
+	}
+	if c := a.agentClient(); c != nil {
+		if err := c.Revoke(vaultID, sessionID); err != nil {
+			a.clearAgentAuthorization()
+			slog.Warn("could not revoke SSH key authorization", "component", "ui", "error", err)
+		}
+	}
+	delete(a.agentSessions, vaultID)
+}
+
+func (a *app) revokeAgentSessions() {
+	for vaultID := range a.agentSessions {
+		a.revokeAgentSession(vaultID)
+	}
 }
 
 // makeSysTray configures the system tray when the desktop supports it.
@@ -210,7 +279,9 @@ func (a *app) addSSHKeyToAgent(item *model.Item) error {
 		return err
 	}
 	if c := a.agentClient(); c != nil {
-		return c.AddSSHKey(key, credential.KeyComment)
+		err := c.AddSSHKey(key, credential.KeyComment, a.vaultID, a.agentSessions[a.vaultID])
+		a.invalidateAgentClient(err)
+		return err
 	}
 	return nil
 }
@@ -229,7 +300,9 @@ func (a *app) removeSSHKeyFromAgent(item *model.Item) error {
 		return err
 	}
 	if c := a.agentClient(); c != nil {
-		return c.RemoveSSHKey(publicKey)
+		err := c.RemoveSSHKey(publicKey, a.vaultID)
+		a.invalidateAgentClient(err)
+		return err
 	}
 	return nil
 }
@@ -256,6 +329,7 @@ func (a *app) addSSHKeysToAgent() {
 
 // setVaultView selects the vault and remembers it as unlocked.
 func (a *app) setVaultView(vault *model.Vault, vaultID string) {
+	_, alreadyUnlocked := a.unlockedVault[vaultID]
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	if a.vaultID != "" && a.vaultID != vaultID {
@@ -269,6 +343,10 @@ func (a *app) setVaultView(vault *model.Vault, vaultID string) {
 	a.vault = vault
 	a.vaultID = vaultID
 	a.unlockedVault[vaultID] = vault
+	if !alreadyUnlocked {
+		a.authorizeAgentVault(vaultID)
+		a.addSSHKeysToAgent()
+	}
 	if a.state != nil && a.state.Settings != nil && a.state.Settings.LastVaultID != vaultID {
 		a.state.Settings.LastVaultID = vaultID
 		if err := a.storage.StoreAppState(a.state); err != nil {
@@ -356,6 +434,7 @@ func (a *app) lockVault() {
 	if a.stopSyncConnectBefore(a.lockVault) {
 		return
 	}
+	a.revokeAgentSession(a.vaultID)
 	a.closeMasterPasswordView()
 	a.settingsVaultID = ""
 	a.closeItemDetail()
@@ -382,6 +461,7 @@ func (a *app) lockAllVaults() {
 	if a.stopSyncConnectBefore(a.lockAllVaults) {
 		return
 	}
+	a.revokeAgentSessions()
 	a.clearUnlockPassword()
 	slog.Debug("locking unlocked vaults", "component", "ui", "count", len(a.unlockedVault))
 	a.closeMasterPasswordView()

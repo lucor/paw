@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"fmt"
@@ -266,11 +267,92 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err := s.StoreItem(vault, updated); err != nil {
 		return err
 	}
+	agentRemovalErr := cmd.command.revokePreviousSSHKey(cmd.itemType, previous, updated, vault.Accounts[0].ID)
+	var warningErr error
+	if agentRemovalErr != nil {
+		warningErr = cmd.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
+	}
+	agentAddErr := cmd.command.registerSSHKey(cmd.itemType, cmd.sessionID, previous, updated, vault.Accounts[0].ID)
+	if agentAddErr != nil {
+		addWarningErr := cmd.Warnf("could not add SSH key to the agent: %v\n", agentAddErr)
+		if warningErr == nil {
+			warningErr = addWarningErr
+		}
+	}
 	appState.Modified = time.Unix(int64(now), 0).UTC()
 	if err := s.StoreAppState(appState); err != nil {
 		return err
 	}
-	return nil
+	return warningErr
+}
+
+// revokePreviousSSHKey removes the prior agent identity when its key or setting changes.
+func (cmd *command) revokePreviousSSHKey(itemType model.ItemType, previous, updated *model.Item, vaultID string) error {
+	if itemType != model.SSHKeyItemType {
+		return nil
+	}
+	previousCredential, err := previous.SSHKey()
+	if err != nil {
+		return err
+	}
+	_, previousPublicKey, err := model.ParseSSHKey(previousCredential)
+	if err != nil {
+		return err
+	}
+	updatedCredential, err := updated.SSHKey()
+	if err != nil {
+		return err
+	}
+	_, updatedPublicKey, err := model.ParseSSHKey(updatedCredential)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(previousPublicKey.Marshal(), updatedPublicKey.Marshal()) && (!previous.Metadata.AddToAgent || updated.Metadata.AddToAgent) {
+		return nil
+	}
+	agentClient, err := cmd.agentClient(cmd.storage.SocketAgentPath())
+	if err != nil {
+		return err
+	}
+	err = agentClient.RemoveSSHKey(previousPublicKey, vaultID)
+	_ = agentClient.Close()
+	return err
+}
+
+// registerSSHKey adds an enabled SSH key for the current CLI session when needed.
+// A nil previous item means updated is newly created and has no prior agent key.
+func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, previous, updated *model.Item, vaultID string) error {
+	if itemType != model.SSHKeyItemType || sessionID == "" || !updated.Metadata.AddToAgent {
+		return nil
+	}
+	updatedCredential, err := updated.SSHKey()
+	if err != nil {
+		return err
+	}
+	privateKey, updatedPublicKey, err := model.ParseSSHKey(updatedCredential)
+	if err != nil {
+		return err
+	}
+	if previous != nil {
+		previousCredential, err := previous.SSHKey()
+		if err != nil {
+			return err
+		}
+		_, previousPublicKey, err := model.ParseSSHKey(previousCredential)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(previousPublicKey.Marshal(), updatedPublicKey.Marshal()) && previous.Metadata.AddToAgent {
+			return nil
+		}
+	}
+	agentClient, err := cmd.agentClient(cmd.storage.SocketAgentPath())
+	if err != nil {
+		return err
+	}
+	err = agentClient.AddSSHKey(privateKey, updatedCredential.KeyComment, vaultID, sessionID)
+	_ = agentClient.Close()
+	return err
 }
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.

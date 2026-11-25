@@ -3,6 +3,7 @@ package model
 import (
 	json "encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/paw"
@@ -28,6 +29,33 @@ func TestItemTypeCompatibility(t *testing.T) {
 	}
 	_, err := ItemTypeFromString("metadata")
 	require.Error(t, err)
+}
+
+func TestAutoLockDuration(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		want    time.Duration
+		enabled bool
+	}{
+		{key: AutoLockNever},
+		{key: AutoLockOneMinute, want: time.Minute, enabled: true},
+		{key: AutoLockFiveMinutes, want: 5 * time.Minute, enabled: true},
+		{key: AutoLockTenMinutes, want: 10 * time.Minute, enabled: true},
+		{key: AutoLockFifteenMinutes, want: 15 * time.Minute, enabled: true},
+		{key: AutoLockThirtyMinutes, want: 30 * time.Minute, enabled: true},
+		{key: AutoLockOneHour, want: time.Hour, enabled: true},
+		{key: AutoLockTwoHours, want: 2 * time.Hour, enabled: true},
+		{key: AutoLockFourHours, want: 4 * time.Hour, enabled: true},
+		{key: AutoLockEightHours, want: 8 * time.Hour, enabled: true},
+		{key: AutoLockOneDay, want: 24 * time.Hour, enabled: true},
+		{key: "unsupported"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			got, enabled := AutoLockDuration(tc.key)
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.enabled, enabled)
+		})
+	}
 }
 
 func TestItemTypeIsZero(t *testing.T) {

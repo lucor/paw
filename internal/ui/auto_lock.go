@@ -10,21 +10,20 @@ import (
 
 type autoLockOption struct {
 	key, label string
-	delay      time.Duration
 }
 
 var autoLockChoices = []autoLockOption{
-	{model.AutoLockNever, "Never", 0},
-	{model.AutoLockOneMinute, "1 minute", time.Minute},
-	{model.AutoLockFiveMinutes, "5 minutes", 5 * time.Minute},
-	{model.AutoLockTenMinutes, "10 minutes", 10 * time.Minute},
-	{model.AutoLockFifteenMinutes, "15 minutes", 15 * time.Minute},
-	{model.AutoLockThirtyMinutes, "30 minutes", 30 * time.Minute},
-	{model.AutoLockOneHour, "1 hour", time.Hour},
-	{model.AutoLockTwoHours, "2 hours", 2 * time.Hour},
-	{model.AutoLockFourHours, "4 hours", 4 * time.Hour},
-	{model.AutoLockEightHours, "8 hours", 8 * time.Hour},
-	{model.AutoLockOneDay, "1 day", 24 * time.Hour},
+	{model.AutoLockNever, "Never"},
+	{model.AutoLockOneMinute, "1 minute"},
+	{model.AutoLockFiveMinutes, "5 minutes"},
+	{model.AutoLockTenMinutes, "10 minutes"},
+	{model.AutoLockFifteenMinutes, "15 minutes"},
+	{model.AutoLockThirtyMinutes, "30 minutes"},
+	{model.AutoLockOneHour, "1 hour"},
+	{model.AutoLockTwoHours, "2 hours"},
+	{model.AutoLockFourHours, "4 hours"},
+	{model.AutoLockEightHours, "8 hours"},
+	{model.AutoLockOneDay, "1 day"},
 }
 
 func autoLockLabels() []string {
@@ -51,12 +50,7 @@ func autoLockKey(label string) string {
 	return model.AutoLockNever
 }
 func autoLockByKey(key string) (time.Duration, bool) {
-	for _, option := range autoLockChoices {
-		if option.key == key {
-			return option.delay, option.delay > 0
-		}
-	}
-	return 0, false
+	return model.AutoLockDuration(key)
 }
 
 // backgroundAutoLock is accessed only on the Fyne UI thread.

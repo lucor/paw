@@ -8,6 +8,9 @@ import (
 	"fmt"
 
 	urfave "github.com/urfave/cli/v3"
+	"golang.org/x/crypto/ssh"
+
+	"go.lucor.dev/paw/internal/model"
 )
 
 // RemoveCmd removes an item from the vault
@@ -87,10 +90,38 @@ func (cmd *RemoveCmd) Run(ctx context.Context, _ *urfave.Command) error {
 			return nil
 		}
 	}
+	var publicKey ssh.PublicKey
+	var agentRemovalErr error
+	if cmd.itemType == model.SSHKeyItemType {
+		item, err := s.LoadItem(vault, summary.ID)
+		if err != nil {
+			agentRemovalErr = err
+		} else {
+			credential, err := item.SSHKey()
+			if err != nil {
+				agentRemovalErr = err
+			} else {
+				_, publicKey, agentRemovalErr = model.ParseSSHKey(credential)
+			}
+		}
+	}
 
 	err = s.DeleteItem(vault, summary.ID)
 	if err != nil {
 		return err
+	}
+	if cmd.itemType == model.SSHKeyItemType && agentRemovalErr == nil {
+		agentClient, err := base.agentClient(s.SocketAgentPath())
+		if err != nil {
+			agentRemovalErr = err
+		} else {
+			agentRemovalErr = agentClient.RemoveSSHKey(publicKey, vault.Accounts[0].ID)
+			_ = agentClient.Close()
+		}
+	}
+	var warningErr error
+	if agentRemovalErr != nil {
+		warningErr = base.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
 	}
 
 	now := base.now().UTC()
@@ -99,6 +130,5 @@ func (cmd *RemoveCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-
-	return nil
+	return warningErr
 }

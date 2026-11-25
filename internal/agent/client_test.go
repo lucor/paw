@@ -4,6 +4,8 @@
 package agent_test
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
+	"golang.org/x/crypto/ssh"
 )
 
 func Test_Client(t *testing.T) {
@@ -27,9 +30,14 @@ func Test_Client(t *testing.T) {
 	vault := test.CreateVault(t, s, "client-test")
 	vaultID := vault.Accounts[0].ID
 	key := vault.Key()
-
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
 	client, err := agent.NewClient(s.SocketAgentPath())
 	require.NoError(t, err)
+	defer client.Close()
+	sshClient := server
 
 	t.Run("interface", func(t *testing.T) {
 		at, err := client.Type()
@@ -50,9 +58,34 @@ func Test_Client(t *testing.T) {
 		keySession, err := client.Key(vaultID, sid)
 		require.NoError(t, err)
 		require.Equal(t, key, keySession)
+		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))
+		listed, err := sshClient.List()
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		_, err = sshClient.Sign(publicKey, []byte("unlocked"))
+		require.NoError(t, err)
+		signers, err := server.Signers()
+		require.NoError(t, err)
+		require.Len(t, signers, 1)
 
 		err = client.Lock(vaultID)
 		require.NoError(t, err)
+		_, err = signers[0].Sign(rand.Reader, []byte("locked"))
+		require.Error(t, err)
+		require.Error(t, client.AddSSHKey(private, "delayed", vaultID, sid))
+		_, err = sshClient.Sign(publicKey, []byte("locked"))
+		require.Error(t, err)
+		listed, err = sshClient.List()
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		require.Equal(t, publicKey.Marshal(), listed[0].Blob)
+
+		sid, err = client.Unlock(vaultID, key, 0)
+		require.NoError(t, err)
+		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))
+		_, err = sshClient.Sign(publicKey, []byte("unlocked again"))
+		require.NoError(t, err)
+		require.NoError(t, client.Lock(vaultID))
 	})
 
 	t.Run("lifetime session", func(t *testing.T) {
@@ -60,22 +93,54 @@ func Test_Client(t *testing.T) {
 		sid, err := client.Unlock(vaultID, key, lifetime)
 		require.NoError(t, err)
 		require.Contains(t, sid, agent.SessionIDPrefix)
+		longSession, err := client.Unlock(vaultID, key, 1200*time.Millisecond)
+		require.NoError(t, err)
+		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))
+		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, longSession))
 
 		sessions, err := client.Sessions()
 		require.NoError(t, err)
-		assert.Len(t, sessions, 1)
-
+		assert.Len(t, sessions, 2)
+		assert.Contains(t, []string{sessions[0].ID, sessions[1].ID}, sid)
 		assert.Equal(t, vaultID, sessions[0].Vault)
-		assert.Equal(t, sid, sessions[0].ID)
+		assert.Contains(t, []string{sessions[0].ID, sessions[1].ID}, sid)
 
 		keySession, err := client.Key(vaultID, sid)
 		require.NoError(t, err)
 		require.Equal(t, key, keySession)
 
 		time.Sleep(lifetime + 10*time.Millisecond)
+		_, err = sshClient.Sign(publicKey, []byte("other session still active"))
+		require.NoError(t, err)
+		sessions, err = client.Sessions()
+		require.NoError(t, err)
+		require.Len(t, sessions, 1)
+		require.Equal(t, longSession, sessions[0].ID)
+		time.Sleep(250 * time.Millisecond)
+		_, err = sshClient.Sign(publicKey, []byte("expired"))
+		require.Error(t, err)
+		listed, err := sshClient.List()
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
 
 		keySession, err = client.Key(vaultID, sid)
 		require.Error(t, err)
 		require.Nil(t, keySession)
+	})
+
+	t.Run("remove while ssh agent locked", func(t *testing.T) {
+		_, managedPrivate, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		managedPublic, err := ssh.NewPublicKey(managedPrivate.Public())
+		require.NoError(t, err)
+		sid, err := client.Unlock(vaultID, key, 0)
+		require.NoError(t, err)
+		require.NoError(t, client.AddSSHKey(managedPrivate, "managed", vaultID, sid))
+		passphrase := []byte("agent passphrase")
+		require.NoError(t, server.Lock(passphrase))
+		require.NoError(t, client.RemoveSSHKey(managedPublic, vaultID))
+		require.NoError(t, server.Unlock(passphrase))
+		_, err = sshClient.Sign(managedPublic, []byte("removed while locked"))
+		require.Error(t, err)
 	})
 }

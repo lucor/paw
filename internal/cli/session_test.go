@@ -33,7 +33,7 @@ type sshFailureAgent struct {
 	err error
 }
 
-func (a sshFailureAgent) AddSSHKey(crypto.PrivateKey, string) error { return a.err }
+func (a sshFailureAgent) AddSSHKey(crypto.PrivateKey, string, string, string) error { return a.err }
 
 func TestCommandsWithAgentSession(t *testing.T) {
 	// Keep the socket path short enough for Unix sockets on macOS.

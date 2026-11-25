@@ -123,6 +123,39 @@ func TestDeleteLastVaultSuccessNavigatesToAddVault(t *testing.T) {
 	testDeleteVaultNavigation(t, false, "Create new vault")
 }
 
+func TestDeleteVaultRevokesGUIAgentAuthorization(t *testing.T) {
+	test.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	key, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	vault, err := model.NewVault(key, "Personal")
+	require.NoError(t, err)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vaultID := vault.Accounts[0].ID
+	sessionID := "gui-session"
+	deletingClient := &lifecycleAgent{}
+	a := &app{
+		win:             window,
+		main:            container.NewVScroll(nil),
+		storage:         store,
+		vault:           vault,
+		vaultID:         vaultID,
+		settingsVaultID: vaultID,
+		unlockedVault:   map[string]*model.Vault{vaultID: vault},
+		agentSessions:   map[string]string{vaultID: sessionID},
+		client:          deletingClient,
+	}
+	a.confirmDeleteVault(vaultID, "Personal")
+	deleteVaultConfirmationButton(t, window, "Delete vault")
+
+	require.Equal(t, []string{vaultID}, deletingClient.locked)
+	require.Equal(t, []string{vaultID + ":" + sessionID}, deletingClient.revoked)
+	require.Empty(t, a.agentSessions, "vault deletion must clear the local GUI authorization")
+}
+
 func TestDeleteVaultFailureKeepsVaultAndShowsError(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)

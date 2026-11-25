@@ -116,7 +116,6 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 	return NewUnlockVault(info, a.storage, func(vault *model.Vault) {
 		a.setVaultView(vault, info.ID)
 		a.showCurrentVaultView()
-		a.addSSHKeysToAgent()
 	}, back, a.showAddVaultView, chooseAnother)
 }
 

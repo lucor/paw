@@ -52,6 +52,7 @@ func (h *CreateVaultHandler) Serve(res *Response, req *Request) {
 		res.Error = fmt.Errorf("paw agent not available: %w", err)
 		return
 	}
+	defer c.Close()
 
 	vault, err := s.CreateVault(v.Vault, v.Secret)
 	if err != nil {

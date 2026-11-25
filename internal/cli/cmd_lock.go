@@ -53,10 +53,5 @@ func (cmd *LockCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return fmt.Errorf("agent not available: %w", err)
 	}
-	err = c.Lock(base.vaultID)
-	if err != nil {
-		return err
-	}
-
 	return c.Lock(base.vaultID)
 }

@@ -5,17 +5,363 @@ package ui
 
 import (
 	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/agent"
+	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
+	sshagent "golang.org/x/crypto/ssh/agent"
 )
+
+type lifecycleAgent struct {
+	agent.PawAgent
+	revoked   []string
+	opened    []string
+	locked    []string
+	revokeErr error
+	closed    int
+}
+
+func (a *lifecycleAgent) Revoke(vaultID, sessionID string) error {
+	a.revoked = append(a.revoked, vaultID+":"+sessionID)
+	if a.PawAgent != nil {
+		return a.PawAgent.Revoke(vaultID, sessionID)
+	}
+	return a.revokeErr
+}
+
+func (a *lifecycleAgent) Lock(vaultID string) error {
+	a.locked = append(a.locked, vaultID)
+	return nil
+}
+
+func (a *lifecycleAgent) Close() error {
+	a.closed++
+	return nil
+}
+
+func (a *lifecycleAgent) Unlock(vaultID string, _ *paw.Key, _ time.Duration) (string, error) {
+	a.opened = append(a.opened, vaultID)
+	return "session:" + vaultID, nil
+}
+
+func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Paw")
+	t.Cleanup(window.Close)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	firstKey, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	first, err := model.NewVault(firstKey, "First")
+	require.NoError(t, err)
+	secondKey, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	second, err := model.NewVault(secondKey, "Second")
+	require.NoError(t, err)
+	client := &lifecycleAgent{}
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(nil),
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		storage:       store,
+		filter:        make(map[string]*vaultFilterOptions),
+		unlockedVault: make(map[string]*model.Vault),
+		agentSessions: make(map[string]string),
+		client:        client,
+	}
+	a.setVaultView(first, first.Accounts[0].ID)
+	a.setVaultView(second, second.Accounts[0].ID)
+	a.setVaultView(first, first.Accounts[0].ID)
+
+	require.Equal(t, []string{first.Accounts[0].ID, second.Accounts[0].ID}, client.opened)
+	require.Equal(t, "session:"+first.Accounts[0].ID, a.agentSessions[first.Accounts[0].ID])
+	require.Equal(t, "session:"+second.Accounts[0].ID, a.agentSessions[second.Accounts[0].ID])
+}
+
+func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
+	for _, removeAll := range []bool{false, true} {
+		t.Run(map[bool]string{false: "remove", true: "remove all"}[removeAll], func(t *testing.T) {
+			driver := test.NewApp()
+			t.Cleanup(driver.Quit)
+			window := driver.NewWindow("Paw")
+			t.Cleanup(window.Close)
+			store := newShortSocketTestStorage(t)
+			key, err := paw.MakeOneTimeKey()
+			require.NoError(t, err)
+			first, err := model.NewVault(key, "First")
+			require.NoError(t, err)
+			require.NoError(t, store.UpdateVaultIdentity(first, "First", model.DefaultVaultAppearance()))
+			secondKey, err := paw.MakeOneTimeKey()
+			require.NoError(t, err)
+			second, err := model.NewVault(secondKey, "Second")
+			require.NoError(t, err)
+			require.NoError(t, store.UpdateVaultIdentity(second, "Second", model.DefaultVaultAppearance()))
+			sshKey, err := GenerateSSHKey()
+			require.NoError(t, err)
+			item, err := model.NewSSHKey("Managed", sshKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			item.Metadata.AddToAgent = true
+			require.NoError(t, store.StoreItem(first, item))
+			_, publicKey, err := model.ParseSSHKey(sshKey)
+			require.NoError(t, err)
+
+			server := agent.NewCLI()
+			t.Cleanup(func() { _ = server.Close() })
+			listener, err := net.Listen("unix", store.SocketAgentPath())
+			require.NoError(t, err)
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err == nil {
+					_ = sshagent.ServeAgent(server, conn)
+					_ = conn.Close()
+				}
+			}()
+			a := &app{
+				win:           window,
+				main:          container.NewVScroll(nil),
+				state:         &model.AppState{Settings: model.NewDefaultSettings()},
+				storage:       store,
+				filter:        make(map[string]*vaultFilterOptions),
+				unlockedVault: make(map[string]*model.Vault),
+				agentSessions: make(map[string]string),
+			}
+			t.Cleanup(func() {
+				if a.client != nil {
+					_ = a.client.Close()
+				}
+			})
+			a.setVaultView(first, first.Accounts[0].ID)
+			keys, err := server.List()
+			require.NoError(t, err)
+			require.Len(t, keys, 1)
+
+			if removeAll {
+				require.NoError(t, server.RemoveAll())
+			} else {
+				require.NoError(t, server.Remove(publicKey))
+			}
+			a.setVaultView(second, second.Accounts[0].ID)
+			a.setVaultView(first, first.Accounts[0].ID)
+			keys, err = server.List()
+			require.NoError(t, err)
+			require.Empty(t, keys, "vault navigation must not restore a removed key")
+		})
+	}
+}
+
+func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Paw")
+	t.Cleanup(window.Close)
+	store := newShortSocketTestStorage(t)
+	server := agent.NewCLI()
+	t.Cleanup(func() { _ = server.Close() })
+	startTestAgentServer(t, store.SocketAgentPath(), server)
+	key, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	vault, err := model.NewVault(key, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vaultID := vault.Accounts[0].ID
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(nil),
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		storage:       store,
+		filter:        make(map[string]*vaultFilterOptions),
+		unlockedVault: make(map[string]*model.Vault),
+		agentSessions: make(map[string]string),
+	}
+	a.setVaultView(vault, vaultID)
+	require.NoError(t, cli.Run([]string{"paw", "cli", "lock", "Personal"}, store))
+	require.Same(t, vault, a.vault, "CLI lock does not change the GUI's unlocked vault state")
+}
+
+func TestVaultLocksRevokeGUIAgentAuthorizations(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Paw")
+	t.Cleanup(window.Close)
+	for _, testCase := range []struct {
+		name string
+		lock func(*app)
+	}{
+		{name: "explicit lock", lock: func(a *app) { a.lockVault() }},
+		{name: "auto-lock", lock: func(a *app) { a.lockAllVaults() }},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store, err := storage.NewFileStorage(t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			client := &lifecycleAgent{}
+			a := &app{
+				win:           window,
+				main:          container.NewScroll(widget.NewLabel("main")),
+				state:         &model.AppState{Settings: model.NewDefaultSettings()},
+				storage:       store,
+				unlockedVault: map[string]*model.Vault{"vault": {}},
+				vault:         &model.Vault{},
+				vaultID:       "vault",
+				agentSessions: map[string]string{"vault": "session"},
+				client:        client,
+			}
+			window.SetContent(a.main)
+			testCase.lock(a)
+			require.Equal(t, []string{"vault:session"}, client.revoked)
+			require.Empty(t, a.agentSessions)
+		})
+	}
+}
+
+func TestFailedAgentSessionRevokeClosesClientAndClearsAuthorizations(t *testing.T) {
+	client := &lifecycleAgent{revokeErr: errors.New("revoke rejected")}
+	a := &app{
+		agentSessions: map[string]string{
+			"vault":       "session",
+			"other-vault": "other-session",
+		},
+		client: client,
+	}
+
+	a.revokeAgentSession("vault")
+
+	require.Equal(t, []string{"vault:session"}, client.revoked)
+	require.Equal(t, 1, client.closed)
+	require.Nil(t, a.client)
+	require.Empty(t, a.agentSessions)
+}
+
+func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Paw")
+	t.Cleanup(window.Close)
+	tempRoot, err := os.MkdirTemp("/tmp", "paw-agent-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(tempRoot)) })
+	store, err := storage.NewFileStorage(filepath.Join(tempRoot, "s"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	key, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	vault, err := model.NewVault(key, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+
+	firstAgent := agent.NewCLI()
+	firstServer := startTestAgentServer(t, store.SocketAgentPath(), firstAgent)
+	t.Cleanup(func() { _ = firstAgent.Close() })
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(nil),
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		storage:       store,
+		filter:        make(map[string]*vaultFilterOptions),
+		unlockedVault: make(map[string]*model.Vault),
+		agentSessions: make(map[string]string),
+	}
+	t.Cleanup(func() {
+		if a.client != nil {
+			_ = a.client.Close()
+		}
+	})
+	a.setVaultView(vault, vault.Accounts[0].ID)
+	require.NotNil(t, a.client)
+	require.NotEmpty(t, a.agentSessions[vault.Accounts[0].ID])
+
+	cachedClient := a.client
+	a.lockVault()
+	require.Same(t, cachedClient, a.client, "locking should leave the connected agent client cached")
+	firstServer.close()
+	secondAgent := agent.NewCLI()
+	secondServer := startTestAgentServer(t, store.SocketAgentPath(), secondAgent)
+	t.Cleanup(func() { secondServer.close(); _ = secondAgent.Close() })
+	a.setVaultView(vault, vault.Accounts[0].ID)
+	require.NotNil(t, a.client, "authorization should reconnect to the restarted agent")
+	require.NotSame(t, cachedClient, a.client, "authorization should replace the stale cached client")
+	require.NotEmpty(t, a.agentSessions[vault.Accounts[0].ID], "the same unlock should authorize the restarted agent")
+	sessions, err := a.client.Sessions()
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+}
+
+type testAgentServer struct {
+	listener net.Listener
+	mu       sync.Mutex
+	conns    []net.Conn
+	accept   sync.WaitGroup
+	workers  sync.WaitGroup
+	stopOnce sync.Once
+}
+
+func newShortSocketTestStorage(t *testing.T) *storage.FileStorage {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "paw-sock-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	store, err := storage.NewFileStorage(filepath.Join(root, "s"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
+}
+
+func startTestAgentServer(t *testing.T, path string, server sshagent.ExtendedAgent) *testAgentServer {
+	listener, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	result := &testAgentServer{listener: listener}
+	result.accept.Add(1)
+	go func() {
+		defer result.accept.Done()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			result.mu.Lock()
+			result.conns = append(result.conns, conn)
+			result.mu.Unlock()
+			result.workers.Add(1)
+			go func() {
+				defer result.workers.Done()
+				_ = sshagent.ServeAgent(server, conn)
+				_ = conn.Close()
+			}()
+		}
+	}()
+	t.Cleanup(result.close)
+	return result
+}
+
+func (s *testAgentServer) close() {
+	s.stopOnce.Do(func() {
+		_ = s.listener.Close()
+		s.mu.Lock()
+		for _, conn := range s.conns {
+			_ = conn.Close()
+		}
+		s.mu.Unlock()
+		s.accept.Wait()
+		s.workers.Wait()
+	})
+}
 
 func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
 	driver := test.NewApp()

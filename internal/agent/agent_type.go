@@ -4,15 +4,12 @@
 package agent
 
 const (
-
-	// TypeExtension is the Type Extension type for the Paw Agent
+	// TypeExtension identifies the Paw agent type request.
 	TypeExtension = "type@paw"
 )
 
-// processTypeRequest process the custom agent request.
-// Note: we are using the sshagent server implentation that always returns a SSH_AGENT_EXTENSION_FAILURE in accord to SSH PROTOCOL spec.
-// So even if we return a detailed error, the client will always receive a "generic extension failure" error.
-// See https://cs.opensource.google/go/x/crypto/+/refs/tags/v0.5.0:ssh/agent/server.go;l=183
+// processTypeRequest returns the agent mode. The SSH agent server maps extension
+// errors to a generic protocol failure, so this request has no failure path.
 func (a *Agent) processTypeRequest(contents []byte) ([]byte, error) {
 	return []byte(a.t), nil
 }

@@ -57,6 +57,7 @@ func (h *UnlockVaultHandler) Serve(res *Response, req *Request) {
 		res.Error = fmt.Errorf("paw agent not available: %w", err)
 		return
 	}
+	defer c.Close()
 
 	key, err := s.LoadVaultKey(info.ID, v.Secret)
 	if err != nil {

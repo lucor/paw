@@ -4,14 +4,34 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/sshkey"
+	"golang.org/x/crypto/ssh"
 )
+
+type removeSSHKeyAgentStub struct {
+	agent.PawAgent
+	publicKey ssh.PublicKey
+	vaultID   string
+	err       error
+}
+
+func (stub *removeSSHKeyAgentStub) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) error {
+	stub.publicKey = publicKey
+	stub.vaultID = vaultID
+	return stub.err
+}
+
+func (*removeSSHKeyAgentStub) Close() error { return nil }
 
 func TestRemoveWithYesNeedsNoTerminalAndProducesNoOutput(t *testing.T) {
 	base, vault := addTestCommand(t)
@@ -88,4 +108,60 @@ func TestRemoveMissingItemReturnsError(t *testing.T) {
 	base, _ := addTestCommand(t)
 	_, _, err := executeSubcommand(t, []string{"rm", "--session", "active", "--yes", "Personal/note/Missing"}, newRemoveCommand, base, "")
 	require.Error(t, err)
+}
+
+func TestRemoveSSHKeyRemovesManagedIdentity(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		agentErr      error
+		removeErr     error
+		wantWarning   string
+		wantAgentCall bool
+	}{
+		{name: "running agent", wantAgentCall: true},
+		{name: "agent unavailable", agentErr: errors.New("agent unavailable"), wantWarning: "could not remove SSH key from the agent: agent unavailable"},
+		{name: "agent removal failure", removeErr: errors.New("agent refused removal"), wantWarning: "could not remove SSH key from the agent: agent refused removal", wantAgentCall: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			generated, err := sshkey.GenerateKey()
+			require.NoError(t, err)
+			credential, err := model.EncodeSSHKey(generated.PrivateKey(), "ssh-ed25519", "managed")
+			require.NoError(t, err)
+			item, err := model.NewSSHKey("Deploy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			require.False(t, item.Metadata.AddToAgent)
+			require.NoError(t, base.storage.StoreItem(vault, item))
+			agentStub := &removeSSHKeyAgentStub{err: testCase.removeErr}
+			base.prompter = newPrompter(strings.NewReader(""), io.Discard)
+			base.prompter.readPassword = func() ([]byte, error) {
+				return []byte("test vault password"), nil
+			}
+			base.agentClient = func(string) (agent.PawAgent, error) {
+				if testCase.agentErr != nil {
+					return nil, testCase.agentErr
+				}
+				return agentStub, nil
+			}
+			out, stderr, err := executeSubcommand(t, []string{"rm", "--yes", "Personal/ssh_key/Deploy"}, newRemoveCommand, base, "")
+			require.NoError(t, err)
+			require.Empty(t, out)
+			if testCase.wantWarning == "" {
+				require.Empty(t, stderr)
+			} else {
+				require.Contains(t, stderr, testCase.wantWarning)
+			}
+			if testCase.wantAgentCall {
+				_, expectedPublicKey, err := model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				require.NotNil(t, agentStub.publicKey)
+				require.Equal(t, expectedPublicKey.Marshal(), agentStub.publicKey.Marshal())
+				require.Equal(t, vault.Accounts[0].ID, agentStub.vaultID)
+			}
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			_, err = loaded.FindItem("Deploy", model.SSHKeyItemType)
+			require.Error(t, err)
+		})
+	}
 }

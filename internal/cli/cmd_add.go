@@ -170,9 +170,16 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err := s.StoreItem(vault, item); err != nil {
 		return err
 	}
+	var warningErr error
+	if agentAddErr := cmd.command.registerSSHKey(cmd.itemType, cmd.sessionID, nil, item, vault.Accounts[0].ID); agentAddErr != nil {
+		warningErr = cmd.Warnf("could not add SSH key to the agent: %v\n", agentAddErr)
+	}
 	appState.Modified = cmd.now().UTC()
 	if err := s.StoreAppState(appState); err != nil {
 		return err
+	}
+	if warningErr != nil {
+		return warningErr
 	}
 	return cmd.Printf("%s\n", item.ID)
 }

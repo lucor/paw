@@ -9,6 +9,11 @@ import (
 	jsoncompat "encoding/json"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"syscall"
 	"time"
 
 	"go.lucor.dev/paw/internal/paw"
@@ -20,39 +25,51 @@ const (
 	dialTimeout = 100 * time.Millisecond
 )
 
+// ErrConnection marks failures caused by a broken agent connection.
+var ErrConnection = errors.New("agent connection failed")
+
+// IsConnectionError reports whether err was caused by a broken agent connection.
+func IsConnectionError(err error) bool {
+	return errors.Is(err, ErrConnection)
+}
+
+// PawAgent combines SSH key operations, Paw session extensions and client cleanup.
 type PawAgent interface {
 	SSHAgent
 	PawSessionExtendedAgent
 	PawTypeExtendedAgent
+	Close() error
 }
 
-// SSHAgent wraps the method for the Paw agent client to handle SSH keys
+// SSHAgent provides Paw's vault-scoped SSH key operations.
 type SSHAgent interface {
-	AddSSHKey(key crypto.PrivateKey, comment string) error
-	RemoveSSHKey(key ssh.PublicKey) error
+	AddSSHKey(key crypto.PrivateKey, comment, vaultID, sessionID string) error
+	RemoveSSHKey(key ssh.PublicKey, vaultID string) error
 }
 
-// PawSessionExtendedAgent wraps the method for the Paw agent client to handle sessions
+// PawSessionExtendedAgent provides Paw's vault session operations.
 type PawSessionExtendedAgent interface {
 	Key(vaultName string, sessionID string) (*paw.Key, error)
 	Lock(vaultName string) error
 	Sessions() ([]Session, error)
 	Unlock(vaultName string, key *paw.Key, lifetime time.Duration) (string, error)
+	Revoke(vaultID, sessionID string) error
 }
 
-// PawSessionExtendedAgent wraps the method for the Paw agent client to handle sessions
+// PawTypeExtendedAgent reports the mode of a Paw agent.
 type PawTypeExtendedAgent interface {
 	Type() (Type, error)
 }
 
 var _ PawAgent = &client{}
 
+// client holds one connection to a Paw agent.
 type client struct {
 	sshclient sshagent.ExtendedAgent
+	conn      io.Closer
 }
 
-// NewClient returns a Paw agent client to manage sessions and SSH keys
-// The communication with agent is done using the SSH agent protocol.
+// NewClient connects to a Paw agent over the SSH agent protocol.
 func NewClient(socketPath string) (PawAgent, error) {
 	a, err := dialWithTimeout(socketPath, dialTimeout)
 	if err != nil {
@@ -61,30 +78,61 @@ func NewClient(socketPath string) (PawAgent, error) {
 
 	c := &client{
 		sshclient: sshagent.NewClient(a),
+		conn:      a,
 	}
 
 	return c, nil
 }
 
-// AddSSHKey adds an SSH key to agent along with a comment
-func (c *client) AddSSHKey(key crypto.PrivateKey, comment string) error {
-	return c.sshclient.Add(sshagent.AddedKey{
-		PrivateKey: key,
-		Comment:    comment,
-	})
+// Close closes the connection to the agent.
+func (c *client) Close() error { return c.conn.Close() }
+
+// extension sends one request and marks transport failures for reconnection.
+func (c *client) extension(name string, payload []byte) ([]byte, error) {
+	response, err := c.sshclient.Extension(name, payload)
+	if err == nil {
+		return response, nil
+	}
+	var networkError net.Error
+	if strings.HasPrefix(err.Error(), "agent: client error:") || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.As(err, &networkError) {
+		return nil, fmt.Errorf("%w: %v", ErrConnection, err)
+	}
+	return response, err
 }
 
-// RemoveSSHKey removes an SSH key from the agent
-func (c *client) RemoveSSHKey(key ssh.PublicKey) error {
-	return c.sshclient.Remove(key)
+// AddSSHKey registers a private key for an authorized vault session.
+func (c *client) AddSSHKey(key crypto.PrivateKey, comment, vaultID, sessionID string) error {
+	if vaultID == "" || sessionID == "" {
+		return errors.New("vault authorization is required")
+	}
+	privateKey, err := encodePrivateKey(key, comment)
+	if err != nil {
+		return err
+	}
+	return c.managedKeyRequest(managedKeyRequest{Action: "add", ID: sessionID, Vault: vaultID, Comment: comment, PrivateKey: privateKey})
 }
 
-// Sessions returns the list of active sessions
+// RemoveSSHKey removes a vault-owned public key.
+func (c *client) RemoveSSHKey(key ssh.PublicKey, vaultID string) error {
+	return c.managedKeyRequest(managedKeyRequest{Action: "remove", Vault: vaultID, PublicKey: key.Marshal()})
+}
+
+// managedKeyRequest sends a vault-scoped key operation to the agent.
+func (c *client) managedKeyRequest(request managedKeyRequest) error {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	_, err = c.extension(ManagedKeyExtension, payload)
+	return err
+}
+
+// Sessions returns CLI-visible active sessions.
 func (c *client) Sessions() ([]Session, error) {
 	request := bytes.Buffer{}
 	request.WriteByte(SessionActionList)
 
-	response, err := c.sshclient.Extension(SessionExtension, request.Bytes())
+	response, err := c.extension(SessionExtension, request.Bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -93,19 +141,16 @@ func (c *client) Sessions() ([]Session, error) {
 	return sessions, err
 }
 
-// Lock locks vaultName removing from the agent all the active sessions from the agent
+// Lock revokes CLI sessions for vaultName while preserving GUI sessions.
 func (c *client) Lock(vaultName string) error {
 	request := bytes.Buffer{}
 	request.WriteByte(SessionActionLock)
 	request.WriteString(vaultName)
-	response, err := c.sshclient.Extension(SessionExtension, request.Bytes())
-	if err != nil {
-		return errors.New(string(response))
-	}
-	return nil
+	_, err := c.extension(SessionExtension, request.Bytes())
+	return err
 }
 
-// Key returns a Paw key associated to the vaultName's session from the agent
+// Key returns the vault key held by the matching session.
 func (c *client) Key(vaultName string, sessionID string) (*paw.Key, error) {
 	session := &Session{
 		ID:    sessionID,
@@ -119,7 +164,7 @@ func (c *client) Key(vaultName string, sessionID string) (*paw.Key, error) {
 	request.WriteByte(SessionActionKey)
 	request.Write(payload)
 
-	response, err := c.sshclient.Extension(SessionExtension, request.Bytes())
+	response, err := c.extension(SessionExtension, request.Bytes())
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +174,7 @@ func (c *client) Key(vaultName string, sessionID string) (*paw.Key, error) {
 	return key, err
 }
 
-// Unlock unlocks the vault vaultName and adds a new session to the agent. Lifetime defines the session life, default to forever.
+// Unlock creates a session for vaultName; a zero lifetime does not expire.
 func (c *client) Unlock(vaultName string, key *paw.Key, lifetime time.Duration) (string, error) {
 	session := &Session{
 		Lifetime: lifetime,
@@ -144,16 +189,28 @@ func (c *client) Unlock(vaultName string, key *paw.Key, lifetime time.Duration) 
 	request.WriteByte(SessionActionUnlock)
 	request.Write(payload)
 
-	response, err := c.sshclient.Extension(SessionExtension, request.Bytes())
+	response, err := c.extension(SessionExtension, request.Bytes())
 	if err != nil {
 		return "", err
 	}
 	return string(response), err
 }
 
-// Type implements PawAgent
+// Revoke removes one session and its access to managed keys.
+func (c *client) Revoke(vaultID, sessionID string) error {
+	request := &Session{ID: sessionID, Vault: vaultID}
+	payload, err := json.Marshal(request, jsoncompat.FormatDurationAsNano(true))
+	if err != nil {
+		return err
+	}
+	message := append([]byte{SessionActionRevoke}, payload...)
+	_, err = c.extension(SessionExtension, message)
+	return err
+}
+
+// Type returns the mode reported by the connected agent.
 func (c *client) Type() (Type, error) {
-	response, err := c.sshclient.Extension(TypeExtension, nil)
+	response, err := c.extension(TypeExtension, nil)
 	if err != nil {
 		return "", err
 	}

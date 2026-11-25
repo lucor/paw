@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
 )
@@ -102,6 +104,126 @@ func TestItemHistoryRestoreUsesNewestFirstIndexAndConfirms(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, currentHistory.Entries, 3)
 	require.Equal(t, "Current", currentHistory.Entries[2].Item.Title)
+}
+
+func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {
+	for _, testCase := range []struct {
+		name            string
+		currentEnabled  bool
+		restoredEnabled bool
+		replaceKey      bool
+		sessionID       string
+		addErr          error
+		wantRestore     bool
+		wantRemove      bool
+		wantAdd         bool
+		wantWarning     string
+	}{
+		{name: "replace enabled key", currentEnabled: true, restoredEnabled: true, replaceKey: true, sessionID: "active", wantRestore: true, wantRemove: true, wantAdd: true},
+		{name: "enable AddToAgent", restoredEnabled: true, sessionID: "active", wantRestore: true, wantAdd: true},
+		{name: "without session only revokes", currentEnabled: true, restoredEnabled: true, replaceKey: true, wantRestore: true, wantRemove: true},
+		{name: "expired session is reported", restoredEnabled: true, sessionID: "expired", addErr: errors.New("session expired"), wantRestore: true, wantAdd: true, wantWarning: "could not add SSH key to the agent: session expired"},
+		{name: "unchanged restore leaves agent alone", currentEnabled: true, restoredEnabled: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store, vault, _, base := historyCLIFixture(t)
+			restoredKey, err := sshkey.GenerateKey()
+			require.NoError(t, err)
+			restoredCredential, err := model.EncodeSSHKey(restoredKey.PrivateKey(), restoredKey.PublicKey().Type(), "restored-comment")
+			require.NoError(t, err)
+			restored, err := model.NewSSHKey("Deploy", restoredCredential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			restored.Metadata.AddToAgent = testCase.restoredEnabled
+
+			currentCredential := restoredCredential
+			if testCase.replaceKey {
+				currentKey, err := sshkey.GenerateKey()
+				require.NoError(t, err)
+				currentCredential, err = model.EncodeSSHKey(currentKey.PrivateKey(), currentKey.PublicKey().Type(), "current-comment")
+				require.NoError(t, err)
+			}
+			current, err := model.NewSSHKey("Deploy", currentCredential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			current.ID = restored.ID
+			current.Metadata.AddToAgent = testCase.currentEnabled
+			history, err := current.History()
+			require.NoError(t, err)
+			if err := history.AddSnapshot(restored, 100); err != nil {
+				t.Fatal(err)
+			}
+			require.NoError(t, current.SetHistory(history))
+			require.NoError(t, store.StoreItem(vault, current))
+
+			stub := &editSSHKeyAgentStub{vaultKey: vault.Key(), addErr: testCase.addErr}
+			agentClientCalls := 0
+			base.agentClient = func(string) (agent.PawAgent, error) {
+				agentClientCalls++
+				return stub, nil
+			}
+			path := storage.FormatVaultID(vault.Accounts[0].ID) + "/ssh_key/Deploy"
+			args := []string{"history", "restore"}
+			if testCase.sessionID != "" {
+				args = append(args, "--session", testCase.sessionID)
+			}
+			args = append(args, "--yes", path, "0")
+			_, stderr, err := executeSubcommand(t, args, newHistoryCommand, base, "")
+			require.NoError(t, err)
+			if testCase.wantWarning != "" {
+				require.Contains(t, stderr, testCase.wantWarning)
+			} else {
+				require.Empty(t, stderr)
+			}
+			require.Equal(t, testCase.wantRemove, len(stub.publicKeys) == 1)
+			require.Equal(t, testCase.wantAdd, len(stub.privateKeys) == 1)
+			if testCase.wantRemove {
+				_, currentPublicKey, err := model.ParseSSHKey(currentCredential)
+				require.NoError(t, err)
+				require.Equal(t, currentPublicKey.Marshal(), stub.publicKeys[0].Marshal())
+				require.Equal(t, vault.Accounts[0].ID, stub.vaultIDs[0])
+			}
+			if testCase.wantAdd {
+				registeredCredential, err := model.EncodeSSHKey(stub.privateKeys[0], restoredKey.PublicKey().Type(), stub.comments[0])
+				require.NoError(t, err)
+				_, registeredPublicKey, err := model.ParseSSHKey(registeredCredential)
+				require.NoError(t, err)
+				_, restoredPublicKey, err := model.ParseSSHKey(restoredCredential)
+				require.NoError(t, err)
+				require.Equal(t, restoredPublicKey.Marshal(), registeredPublicKey.Marshal())
+				require.Equal(t, vault.Accounts[0].ID, stub.vaultIDs[len(stub.vaultIDs)-1])
+				require.Equal(t, []string{testCase.sessionID}, stub.sessionIDs)
+			}
+			wantAgentClientCalls := 0
+			if testCase.sessionID != "" {
+				wantAgentClientCalls++
+			}
+			if testCase.wantRemove {
+				wantAgentClientCalls++
+			}
+			if testCase.wantAdd {
+				wantAgentClientCalls++
+			}
+			require.Equal(t, wantAgentClientCalls, agentClientCalls)
+
+			loadedVault, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			loaded, err := store.LoadItem(loadedVault, current.ID)
+			require.NoError(t, err)
+			require.Equal(t, testCase.restoredEnabled, loaded.Metadata.AddToAgent)
+			actualCredential, err := loaded.SSHKey()
+			require.NoError(t, err)
+			_, actualPublicKey, err := model.ParseSSHKey(actualCredential)
+			require.NoError(t, err)
+			_, expectedPublicKey, err := model.ParseSSHKey(restoredCredential)
+			require.NoError(t, err)
+			if testCase.wantRestore {
+				require.Equal(t, expectedPublicKey.Marshal(), actualPublicKey.Marshal())
+			} else {
+				_, unchangedPublicKey, err := model.ParseSSHKey(currentCredential)
+				require.NoError(t, err)
+				require.Equal(t, unchangedPublicKey.Marshal(), actualPublicKey.Marshal())
+			}
+		})
+	}
 }
 
 func TestItemHistoryWithoutEntriesListsEmptyAndRejectsRestore(t *testing.T) {

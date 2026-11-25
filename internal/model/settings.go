@@ -3,7 +3,11 @@
 
 package model
 
-import "go.lucor.dev/paw/internal/paw"
+import (
+	"time"
+
+	"go.lucor.dev/paw/internal/paw"
+)
 
 const (
 	ThemeSystem                      = "system"
@@ -26,6 +30,34 @@ const (
 	AutoLockOneDay                   = "24h"
 	FaviconDownloaderDisabledDefault = false
 )
+
+// AutoLockDuration converts an AutoLock setting key to its timeout.
+func AutoLockDuration(key string) (time.Duration, bool) {
+	switch key {
+	case AutoLockOneMinute:
+		return time.Minute, true
+	case AutoLockFiveMinutes:
+		return 5 * time.Minute, true
+	case AutoLockTenMinutes:
+		return 10 * time.Minute, true
+	case AutoLockFifteenMinutes:
+		return 15 * time.Minute, true
+	case AutoLockThirtyMinutes:
+		return 30 * time.Minute, true
+	case AutoLockOneHour:
+		return time.Hour, true
+	case AutoLockTwoHours:
+		return 2 * time.Hour, true
+	case AutoLockFourHours:
+		return 4 * time.Hour, true
+	case AutoLockEightHours:
+		return 8 * time.Hour, true
+	case AutoLockOneDay:
+		return 24 * time.Hour, true
+	default:
+		return 0, false
+	}
+}
 
 // NewDefaultSettings returns the default application settings.
 func NewDefaultSettings() *Settings {

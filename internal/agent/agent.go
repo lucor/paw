@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: 2023-2025 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package agent provides Paw's local agent protocol and SSH-agent integration.
+// Package agent implements Paw's SSH agent and vault authorization sessions.
+// Each unlock creates a session that keeps its vault-owned keys available until
+// the session is revoked or expires.
 package agent
 
 import (
 	"crypto"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -18,115 +22,379 @@ import (
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
+// ErrOperationUnsupported indicates that an agent operation is unsupported.
 var ErrOperationUnsupported = errors.New("operation unsupported")
 
-// Type represents the agent type
+// Type identifies the mode in which an agent is running.
 type Type string
 
+// IsZero reports whether t does not identify an agent mode.
 func (t Type) IsZero() bool {
 	return t == ""
 }
 
 const (
-	// CLI represents the agent started in CLI mode
+	// ManagedKeyExtension registers or removes a vault-owned SSH key.
+	ManagedKeyExtension = "ssh-key@paw"
+	// CLI identifies an agent started in CLI mode.
 	CLI = "CLI"
-	// GUI represents the agent started in GUI mode
+	// GUI identifies an agent started in GUI mode.
 	GUI = "GUI"
 )
 
+// NewCLI creates an agent for command-line use.
 func NewCLI() *Agent {
 	return &Agent{
-		sshagent: sshagent.NewKeyring(),
-		sessions: make(map[string]session),
-		t:        CLI,
+		keyring:     sshagent.NewKeyring(),
+		lockKeyring: sshagent.NewKeyring(),
+		sessions:    make(map[string]session),
+		managedKeys: make(map[string]managedKey),
+		t:           CLI,
 	}
 }
 
+// NewGUI creates an agent for the graphical application.
 func NewGUI() *Agent {
 	return &Agent{
-		sshagent: sshagent.NewKeyring(),
-		sessions: make(map[string]session),
-		t:        GUI,
+		keyring:     sshagent.NewKeyring(),
+		lockKeyring: sshagent.NewKeyring(),
+		sessions:    make(map[string]session),
+		managedKeys: make(map[string]managedKey),
+		t:           GUI,
 	}
 }
 
+// Agent implements the SSH agent protocol and Paw's vault session extensions.
 type Agent struct {
 	t Type
 
-	sshagent sshagent.Agent
+	// keyring holds key material and performs SSH signing operations.
+	keyring sshagent.Agent
+	// lockKeyring is separate because session cleanup must remove key material
+	// even while the agent is locked. It stores the passphrase state without keys.
+	lockKeyring sshagent.Agent
 
+	// mu protects sessions, managedKeys, locked, and operations on both keyrings.
+	// It serializes session transitions with their corresponding key changes.
 	mu       sync.Mutex
 	sessions map[string]session
+	// managedKeys retains public identities after session revocation removes
+	// private keys, so List can still show keys after their vaults lock.
+	managedKeys map[string]managedKey
+	locked      bool
 }
 
+// managedKey retains public identity and session ownership after key removal.
+type managedKey struct {
+	key      *sshagent.Key
+	vaultID  string
+	sessions map[string]bool
+}
+
+// session records one vault authorization and its connection or expiration owner.
 type session struct {
 	expire    *time.Time
 	id        string
 	key       *paw.Key
 	vaultName string
+	timer     *time.Timer
+	owner     string
 }
 
-func (a *Agent) AddSSHKey(key crypto.PrivateKey, comment string) error {
-	return a.Add(sshagent.AddedKey{
-		PrivateKey: key,
-		Comment:    comment,
-	})
-}
-
+// Close revokes every session and removes its vault-owned keys from the keyring.
 func (a *Agent) Close() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id := range a.sessions {
+		a.revokeSessionLocked(id)
+	}
+	for id, managed := range a.managedKeys {
+		for sessionID := range managed.sessions {
+			a.revokeSessionKeysLocked(sessionID, managed.vaultID)
+		}
+		delete(a.managedKeys, id)
+	}
 	return nil
 }
 
 /* sshagent.ExtendedAgent implementation */
 var _ sshagent.ExtendedAgent = &Agent{}
 
-// Add implements agent.ExtendedAgent
+var errAgentLocked = errors.New("agent: locked")
+
+// Add adds a key that is not managed by a Paw vault.
 func (a *Agent) Add(key sshagent.AddedKey) error {
-	return a.sshagent.Add(key)
-}
-
-// List implements agent.ExtendedAgent
-func (a *Agent) List() ([]*sshagent.Key, error) {
-	return a.sshagent.List()
-}
-
-// Lock implements agent.ExtendedAgent
-func (a *Agent) Lock(passphrase []byte) error {
-	return a.sshagent.Lock(passphrase)
-}
-
-// Remove implements agent.ExtendedAgent
-func (a *Agent) Remove(key ssh.PublicKey) error {
-	return a.sshagent.Remove(key)
-}
-
-// RemoveAll implements agent.ExtendedAgent
-func (a *Agent) RemoveAll() error {
-	return a.sshagent.RemoveAll()
-}
-
-// Sign implements agent.ExtendedAgent
-func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
-	return a.sshagent.Sign(key, data)
-}
-
-// Signers implements agent.ExtendedAgent
-func (a *Agent) Signers() ([]ssh.Signer, error) {
-	return a.sshagent.Signers()
-}
-
-// Unlock implements agent.ExtendedAgent
-func (a *Agent) Unlock(passphrase []byte) error {
-	return a.sshagent.Unlock(passphrase)
-}
-
-func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
-	if v, ok := a.sshagent.(sshagent.ExtendedAgent); ok {
-		return v.SignWithFlags(key, data, flags)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locked {
+		return errAgentLocked
 	}
-	return nil, sshagent.ErrExtensionUnsupported
+	signer, err := ssh.NewSignerFromKey(key.PrivateKey)
+	if err != nil {
+		return err
+	}
+	if _, managed := a.managedKeys[string(signer.PublicKey().Marshal())]; managed {
+		return errors.New("ssh key is Paw-managed")
+	}
+	return a.keyring.Add(key)
 }
 
+// addManagedKey registers a key for an authorized vault session.
+func (a *Agent) addManagedKey(key crypto.PrivateKey, comment, vaultID, sessionID string) error {
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		return err
+	}
+	blob := string(signer.PublicKey().Marshal())
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.expireSessionsLocked(time.Now())
+	if a.locked {
+		return errAgentLocked
+	}
+	s, ok := a.sessions[sessionID]
+	if !ok || s.vaultName != vaultID || (s.expire != nil && !time.Now().Before(*s.expire)) {
+		return errors.New("vault authorization is not active")
+	}
+	if managed, exists := a.managedKeys[blob]; exists {
+		if managed.vaultID != vaultID {
+			return errors.New("ssh key is managed by another vault")
+		}
+	} else {
+		keys, err := a.keyring.List()
+		if err != nil {
+			return err
+		}
+		for _, loaded := range keys {
+			if string(loaded.Blob) == blob {
+				return errors.New("ssh key is already loaded as an external key")
+			}
+		}
+	}
+	if err := a.keyring.Add(sshagent.AddedKey{PrivateKey: key, Comment: comment}); err != nil {
+		return err
+	}
+	managed := a.managedKeys[blob]
+	if managed.sessions == nil {
+		managed = managedKey{
+			key: &sshagent.Key{
+				Format:  signer.PublicKey().Type(),
+				Blob:    signer.PublicKey().Marshal(),
+				Comment: comment,
+			},
+			vaultID:  vaultID,
+			sessions: make(map[string]bool),
+		}
+	}
+	managed.sessions[sessionID] = true
+	a.managedKeys[blob] = managed
+	return nil
+}
+
+// removeManagedKey removes a vault-owned key after checking its vault owner.
+func (a *Agent) removeManagedKey(key ssh.PublicKey, vaultID string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if managed, ok := a.managedKeys[string(key.Marshal())]; ok {
+		if managed.vaultID != vaultID {
+			return errors.New("ssh key belongs to another vault")
+		}
+		if len(managed.sessions) > 0 {
+			if err := a.keyring.Remove(key); err != nil {
+				return err
+			}
+		}
+		delete(a.managedKeys, string(key.Marshal()))
+	}
+	return nil
+}
+
+// List returns available keys and public identities retained after vault sessions end.
+func (a *Agent) List() ([]*sshagent.Key, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locked {
+		return nil, nil
+	}
+	keys, err := a.keyring.List()
+	if err != nil {
+		return keys, err
+	}
+	seen := make(map[string]bool)
+	for _, key := range keys {
+		seen[string(key.Marshal())] = true
+	}
+	for blob, managed := range a.managedKeys {
+		if !seen[blob] {
+			keys = append(keys, managed.key)
+			seen[blob] = true
+		}
+	}
+	return keys, nil
+}
+
+// Lock blocks key operations until Unlock validates the same passphrase.
+func (a *Agent) Lock(passphrase []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.lockKeyring.Lock(passphrase); err != nil {
+		return err
+	}
+	a.locked = true
+	return nil
+}
+
+// Remove removes a key using standard SSH agent semantics without checking vault ownership.
+func (a *Agent) Remove(key ssh.PublicKey) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.removeLocked(key)
+}
+
+// removeLocked removes a key while the caller holds a.mu.
+func (a *Agent) removeLocked(key ssh.PublicKey) error {
+	blob := string(key.Marshal())
+	managed, ok := a.managedKeys[blob]
+	if a.locked {
+		return errAgentLocked
+	}
+	if !ok || len(managed.sessions) > 0 {
+		if err := a.keyring.Remove(key); err != nil {
+			return err
+		}
+	}
+	delete(a.managedKeys, blob)
+	return nil
+}
+
+// RemoveAll removes all keys while preserving active vault sessions.
+func (a *Agent) RemoveAll() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locked {
+		return errAgentLocked
+	}
+	if err := a.keyring.RemoveAll(); err != nil {
+		return err
+	}
+	clear(a.managedKeys)
+	return nil
+}
+
+// Sign signs data with key if it is available and authorized.
+func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
+	return a.sign(key, data, 0, false, false)
+}
+
+// sign signs data while checking agent lock state and any managed-key session.
+func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags, withFlags, managedOnly bool) (*ssh.Signature, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locked {
+		return nil, errAgentLocked
+	}
+	a.expireSessionsLocked(time.Now())
+	managed, ok := a.managedKeys[string(key.Marshal())]
+	if managedOnly && (!ok || len(managed.sessions) == 0) {
+		return nil, errors.New("paw-managed key is not active")
+	}
+	if ok && len(managed.sessions) == 0 {
+		return nil, errors.New("key is locked")
+	}
+	if withFlags {
+		if v, ok := a.keyring.(sshagent.ExtendedAgent); ok {
+			return v.SignWithFlags(key, data, flags)
+		}
+		return nil, sshagent.ErrExtensionUnsupported
+	}
+	return a.keyring.Sign(key, data)
+}
+
+// Signers returns signers for available keys, guarding managed keys by session.
+func (a *Agent) Signers() ([]ssh.Signer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.locked {
+		return nil, errAgentLocked
+	}
+	signers, err := a.keyring.Signers()
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]ssh.Signer, 0, len(signers))
+	for _, signer := range signers {
+		if _, managed := a.managedKeys[string(signer.PublicKey().Marshal())]; !managed {
+			filtered = append(filtered, signer)
+		} else {
+			filtered = append(filtered, managedSigner{agent: a, key: signer.PublicKey()})
+		}
+	}
+	return filtered, nil
+}
+
+// Unlock allows key operations after validating the passphrase recorded by Lock.
+func (a *Agent) Unlock(passphrase []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.lockKeyring.Unlock(passphrase); err != nil {
+		return err
+	}
+	a.locked = false
+	return nil
+}
+
+// SignWithFlags signs data using the requested SSH signature flags.
+func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
+	return a.sign(key, data, flags, true, false)
+}
+
+// managedSigner keeps vault-owned signing subject to the current session state.
+type managedSigner struct {
+	agent *Agent
+	key   ssh.PublicKey
+}
+
+// PublicKey returns the signer's public key.
+func (s managedSigner) PublicKey() ssh.PublicKey { return s.key }
+
+// Sign signs data only while a vault session still authorizes the key.
+func (s managedSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.agent.sign(s.key, data, 0, false, true)
+}
+
+// SignWithAlgorithm signs data with an explicitly requested SSH algorithm.
+func (s managedSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	switch algorithm {
+	case ssh.KeyAlgoRSASHA256:
+		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha256, true, true)
+	case ssh.KeyAlgoRSASHA512:
+		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha512, true, true)
+	case "", s.key.Type():
+		return s.agent.sign(s.key, data, 0, false, true)
+	default:
+		return nil, errors.New("unsupported signature algorithm")
+	}
+}
+
+// expireSession revokes id after its expiration time has passed.
+func (a *Agent) expireSession(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s, ok := a.sessions[id]; ok && s.expire != nil && !time.Now().Before(*s.expire) {
+		a.revokeSessionLocked(id)
+	}
+}
+
+// encodePrivateKey encodes key in OpenSSH format with comment.
+func encodePrivateKey(key crypto.PrivateKey, comment string) ([]byte, error) {
+	block, err := ssh.MarshalPrivateKey(key, comment)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(block), nil
+}
+
+// Extension dispatches supported Paw protocol extensions.
 func (a *Agent) Extension(extensionType string, contents []byte) ([]byte, error) {
 	if extensionType == SessionExtension {
 		return a.processSessionRequest(contents)
@@ -134,11 +402,43 @@ func (a *Agent) Extension(extensionType string, contents []byte) ([]byte, error)
 	if extensionType == TypeExtension {
 		return a.processTypeRequest(contents)
 	}
+	if extensionType == ManagedKeyExtension {
+		return a.processManagedKeyRequest(contents)
+	}
 	return nil, sshagent.ErrExtensionUnsupported
 }
 
+// serveConn serves one SSH agent connection and revokes its owned sessions on exit.
 func (a *Agent) serveConn(c net.Conn) {
-	if err := sshagent.ServeAgent(a, c); err != io.EOF {
+	defer c.Close()
+	owner := fmt.Sprintf("%p", c)
+	if err := sshagent.ServeAgent(connectionAgent{Agent: a, owner: owner}, c); err != io.EOF {
 		log.Println("Agent client connection ended with error:", err)
+	}
+	a.revokeOwner(owner)
+}
+
+// connectionAgent associates GUI-created sessions with their client connection.
+type connectionAgent struct {
+	*Agent
+	owner string
+}
+
+// Extension creates connection-owned sessions for GUI unlock requests.
+func (c connectionAgent) Extension(name string, contents []byte) ([]byte, error) {
+	if name == SessionExtension && len(contents) > 0 && contents[0] == SessionActionUnlock {
+		return c.Agent.createOwnedUnlock(contents[1:], c.owner)
+	}
+	return c.Agent.Extension(name, contents)
+}
+
+// revokeOwner revokes all sessions created by a closed client connection.
+func (a *Agent) revokeOwner(owner string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, s := range a.sessions {
+		if s.owner == owner {
+			a.revokeSessionLocked(id)
+		}
 	}
 }

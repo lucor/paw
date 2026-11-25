@@ -73,6 +73,7 @@ func (h *ListItemsVaultHandler) Serve(res *Response, req *Request) {
 		res.Error = fmt.Errorf("paw agent not available: %w", err)
 		return
 	}
+	defer c.Close()
 	key, err := c.Key(info.ID, v.SessionID)
 	if err != nil {
 		res.Error = fmt.Errorf("unable to get key from agent: %w", err)

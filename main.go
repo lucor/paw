@@ -120,6 +120,7 @@ func run() int {
 	c, err := agent.NewClient(s.SocketAgentPath())
 	if err == nil {
 		agentType, _ = c.Type()
+		_ = c.Close()
 	}
 
 	// start the GUI agent if not already running

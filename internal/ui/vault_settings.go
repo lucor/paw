@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -167,6 +168,16 @@ func (a *app) confirmDeleteVault(vaultID, name string) {
 		if err := a.storage.DeleteVault(vaultID); err != nil {
 			dialog.ShowError(err, a.win)
 			return
+		}
+		if c := a.agentClient(); c != nil {
+			if err := c.Lock(vaultID); err != nil {
+				a.invalidateAgentClient(err)
+				if !agent.IsConnectionError(err) {
+					a.revokeAgentSession(vaultID)
+				}
+			} else {
+				a.revokeAgentSession(vaultID)
+			}
 		}
 		delete(a.unlockedVault, vaultID)
 		vaults, err := a.storage.Vaults()

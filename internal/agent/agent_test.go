@@ -1,0 +1,334 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package agent
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+	sshagent "golang.org/x/crypto/ssh/agent"
+)
+
+func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
+	server := NewGUI()
+	serverConn, clientConn := net.Pipe()
+	owner := fmt.Sprintf("%p", serverConn)
+	done := make(chan struct{})
+	go func() { server.serveConn(serverConn); close(done) }()
+	client := sshagent.NewClient(clientConn)
+	request, err := json.Marshal(Session{Vault: "vault-id"})
+	require.NoError(t, err)
+	response, err := client.Extension(SessionExtension, append([]byte{SessionActionUnlock}, request...))
+	require.NoError(t, err)
+	sessionID := string(response)
+	server.mu.Lock()
+	require.Equal(t, owner, server.sessions[sessionID].owner)
+	server.mu.Unlock()
+
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(private, "managed", "vault-id", sessionID))
+
+	require.NoError(t, clientConn.Close())
+	<-done
+	keys, err := server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, publicKey.Marshal(), keys[0].Blob)
+	_, err = server.Sign(publicKey, []byte("disconnect"))
+	require.Error(t, err)
+}
+
+func TestExternalAndManagedDuplicateKeysCannotChangeOwnership(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	session := session{id: "session-id", vaultName: "vault-id"}
+	server.sessions[session.id] = session
+	require.NoError(t, server.addManagedKey(private, "managed", session.vaultName, session.id))
+	otherSessionID, err := server.createSession(&Session{Vault: "other-vault"})
+	require.NoError(t, err)
+	err = server.addManagedKey(private, "managed", "other-vault", string(otherSessionID))
+	require.Error(t, err)
+	signers, err := server.Signers()
+	require.NoError(t, err)
+	require.Len(t, signers, 1)
+	err = server.removeManagedKey(publicKey, "other-vault")
+	require.Error(t, err)
+	err = server.Add(sshagent.AddedKey{PrivateKey: private, Comment: "external"})
+	require.Error(t, err)
+	require.NoError(t, server.removeManagedKey(publicKey, session.vaultName))
+	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: private, Comment: "external"}))
+	err = server.addManagedKey(private, "managed", session.vaultName, session.id)
+	require.Error(t, err)
+	_, err = signers[0].Sign(rand.Reader, []byte("removed managed signer"))
+	require.Error(t, err)
+	_, err = server.Sign(publicKey, []byte("external remains usable"))
+	require.NoError(t, err)
+}
+
+func TestVaultRevocationWhileSSHAgentLocked(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	server.sessions["first"] = session{vaultName: "vault"}
+	require.NoError(t, server.addManagedKey(private, "", "vault", "first"))
+	passphrase := []byte("agent passphrase")
+	require.NoError(t, server.Lock(passphrase))
+	keys, err := server.List()
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	require.Error(t, server.RemoveAll())
+	_, err = server.Extension(SessionExtension, append([]byte{SessionActionLock}, "vault"...))
+	require.NoError(t, err)
+	_, err = server.keyring.Sign(key, []byte("revoked while locked"))
+	require.Error(t, err)
+	_, err = server.createSession(&Session{Vault: "vault"})
+	require.NoError(t, err)
+	require.NoError(t, server.Unlock(passphrase))
+	_, err = server.keyring.Sign(key, []byte("revoked"))
+	require.Error(t, err)
+	require.NoError(t, server.Remove(key))
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Empty(t, keys)
+}
+
+func TestManagedKeysAreIsolatedByVaultAndSupportRemoval(t *testing.T) {
+	server := NewCLI()
+	firstPublic, firstPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	firstKey, err := ssh.NewPublicKey(firstPublic)
+	require.NoError(t, err)
+	secondPublic, secondPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	secondKey, err := ssh.NewPublicKey(secondPublic)
+	require.NoError(t, err)
+
+	firstID, err := server.createSession(&Session{Vault: "first", Lifetime: time.Hour})
+	require.NoError(t, err)
+	secondID, err := server.createSession(&Session{Vault: "second"})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(firstPrivate, "first", "first", string(firstID)))
+	require.NoError(t, server.addManagedKey(secondPrivate, "second", "second", string(secondID)))
+
+	keys, err := server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	_, err = server.Sign(firstKey, []byte("first vault"))
+	require.NoError(t, err)
+	_, err = server.Sign(secondKey, []byte("second vault"))
+	require.NoError(t, err)
+
+	_, err = server.Extension(SessionExtension, append([]byte{SessionActionLock}, []byte("first")...))
+	require.NoError(t, err)
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	_, err = server.Sign(firstKey, []byte("locked first vault"))
+	require.Error(t, err)
+	_, err = server.Sign(secondKey, []byte("still unlocked"))
+	require.NoError(t, err)
+
+	require.NoError(t, server.Remove(secondKey))
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	_, err = server.Sign(secondKey, []byte("removed"))
+	require.Error(t, err)
+	require.NoError(t, server.RemoveAll())
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Empty(t, keys)
+}
+
+func TestConcurrentSigningVaultLockAndSessionExpiration(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	sessionID, err := server.createSession(&Session{Vault: "vault", Lifetime: 30 * time.Millisecond})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(sessionID)))
+
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for range 50 {
+				_, _ = server.Sign(key, []byte("concurrent"))
+			}
+		}()
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		time.Sleep(time.Millisecond)
+		_, _ = server.Extension(SessionExtension, append([]byte{SessionActionLock}, []byte("vault")...))
+	}()
+	workers.Wait()
+	time.Sleep(35 * time.Millisecond)
+	_, err = server.Sign(key, []byte("after expiration and lock"))
+	require.Error(t, err)
+}
+
+func TestManagedAddAfterRemoveAllUsesExistingAuthorization(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	sessionID, err := server.createSession(&Session{Vault: "vault"})
+	require.NoError(t, err)
+	require.NoError(t, server.RemoveAll())
+
+	err = server.addManagedKey(private, "managed", "vault", string(sessionID))
+	require.NoError(t, err, "RemoveAll must not revoke a valid vault authorization")
+	server.mu.Lock()
+	_, sessionExists := server.sessions[string(sessionID)]
+	server.mu.Unlock()
+	require.True(t, sessionExists, "RemoveAll must preserve vault authorization")
+
+	_, err = server.Sign(key, []byte("subsequent add"))
+	require.NoError(t, err, "a new add after RemoveAll remains authorized")
+}
+
+func TestConcurrentManagedRegistrationAndRemoval(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	sessionID, err := server.createSession(&Session{Vault: "vault"})
+	require.NoError(t, err)
+
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for range 20 {
+				_ = server.addManagedKey(private, "managed", "vault", string(sessionID))
+				_ = server.removeManagedKey(key, "vault")
+			}
+		}()
+	}
+	workers.Wait()
+	require.NoError(t, server.RemoveAll())
+	keys, err := server.List()
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	server.mu.Lock()
+	_, sessionExists := server.sessions[string(sessionID)]
+	server.mu.Unlock()
+	require.True(t, sessionExists, "key removal must not revoke the vault session")
+}
+
+func TestCLILockRevokesOnlyCLIAuthorizationsForVault(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	otherPublic, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	otherKey, err := ssh.NewPublicKey(otherPublic)
+	require.NoError(t, err)
+	externalPublic, externalPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	externalKey, err := ssh.NewPublicKey(externalPublic)
+	require.NoError(t, err)
+
+	guiSessionID, err := server.createSessionOwned(Session{Vault: "vault"}, "gui-connection")
+	require.NoError(t, err)
+	firstCLISessionID, err := server.createSession(&Session{Vault: "vault"})
+	require.NoError(t, err)
+	secondCLISessionID, err := server.createSession(&Session{Vault: "vault"})
+	require.NoError(t, err)
+	otherVaultSessionID, err := server.createSession(&Session{Vault: "other-vault"})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(guiSessionID)))
+	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(firstCLISessionID)))
+	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(secondCLISessionID)))
+	require.NoError(t, server.addManagedKey(otherPrivate, "other", "other-vault", string(otherVaultSessionID)))
+	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: externalPrivate, Comment: "external"}))
+
+	_, err = server.Extension(SessionExtension, append([]byte{SessionActionLock}, []byte("vault")...))
+	require.NoError(t, err)
+	_, err = server.Sign(key, []byte("GUI authorization remains active"))
+	require.NoError(t, err)
+	_, err = server.Sign(otherKey, []byte("other vault remains active"))
+	require.NoError(t, err)
+	_, err = server.Sign(externalKey, []byte("external key remains active"))
+	require.NoError(t, err)
+	server.mu.Lock()
+	_, guiSessionExists := server.sessions[string(guiSessionID)]
+	_, firstCLISessionExists := server.sessions[string(firstCLISessionID)]
+	_, secondCLISessionExists := server.sessions[string(secondCLISessionID)]
+	_, otherVaultSessionExists := server.sessions[string(otherVaultSessionID)]
+	server.mu.Unlock()
+	require.True(t, guiSessionExists, "CLI lock must preserve connection-owned GUI sessions")
+	require.False(t, firstCLISessionExists, "CLI lock must revoke every CLI session for the vault")
+	require.False(t, secondCLISessionExists, "CLI lock must revoke every CLI session for the vault")
+	require.True(t, otherVaultSessionExists, "CLI lock must preserve sessions for other vaults")
+
+	request, err := json.Marshal(Session{ID: string(guiSessionID), Vault: "vault"})
+	require.NoError(t, err)
+	_, err = server.Extension(SessionExtension, append([]byte{SessionActionRevoke}, request...))
+	require.NoError(t, err)
+	_, err = server.Sign(key, []byte("last GUI authorization revoked"))
+	require.Error(t, err)
+	_, err = server.Sign(otherKey, []byte("other vault remains active"))
+	require.NoError(t, err)
+	_, err = server.Sign(externalKey, []byte("external key remains active"))
+	require.NoError(t, err)
+	privateKeys, err := server.keyring.List()
+	require.NoError(t, err)
+	loaded := make(map[string]bool, len(privateKeys))
+	for _, loadedKey := range privateKeys {
+		loaded[string(loadedKey.Blob)] = true
+	}
+	require.False(t, loaded[string(key.Marshal())], "revoking the last session must remove the private key")
+	require.True(t, loaded[string(otherKey.Marshal())], "other vault keys must remain loaded")
+	require.True(t, loaded[string(externalKey.Marshal())], "external SSH keys must remain loaded")
+}
+
+func TestSessionExpirationRemovesPrivateKeyWithoutAgentRequest(t *testing.T) {
+	server := NewCLI()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	sessionID, err := server.createSession(&Session{Vault: "vault", Lifetime: 50 * time.Millisecond})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(sessionID)))
+
+	time.Sleep(100 * time.Millisecond)
+	keys, err := server.keyring.List()
+	require.NoError(t, err)
+	require.Empty(t, keys, "expiration timer must remove the private key without another agent request")
+
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, key.Marshal(), keys[0].Blob)
+	err = server.addManagedKey(private, "delayed", "vault", string(sessionID))
+	require.Error(t, err, "an expired session must not authorize a delayed add")
+}
