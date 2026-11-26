@@ -224,7 +224,7 @@ func TestSavingStaleEditorPreservesAttachmentsAddedLater(t *testing.T) {
 	_, err := store.AddAttachment(a.vault, item.ID, "new attachment.txt", strings.NewReader("content"))
 	require.NoError(t, err)
 
-	a.saveEditedItem(item, &proposed, false)
+	a.saveEditedItem(&proposed, false)
 	updated, err := store.LoadItem(a.vault, item.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Edited title", updated.Title)
@@ -245,7 +245,7 @@ func TestSavingUnchangedEditorKeepsCredentialOrderAndHistory(t *testing.T) {
 	before, err := current.StateHash()
 	require.NoError(t, err)
 	proposed := *current
-	a.saveEditedItem(current, &proposed, false)
+	a.saveEditedItem(&proposed, false)
 	stored, err := store.LoadItem(a.vault, item.ID)
 	require.NoError(t, err)
 	after, err := stored.StateHash()

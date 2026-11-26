@@ -4,8 +4,10 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -17,8 +19,317 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/storage"
 	pawsync "go.lucor.dev/paw/internal/sync"
+	test "go.lucor.dev/paw/internal/test"
+	"golang.org/x/crypto/ssh"
 )
+
+func TestRefreshSSHAgentIdentitiesUsesCanonicalVaultAndExistingSession(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	vaultID := vault.Accounts[0].ID
+	createSSHKey := func(title string, enabled bool) *model.Item {
+		credential, err := GenerateSSHKey()
+		require.NoError(t, err)
+		credential.KeyComment = title
+		item, err := model.NewSSHKey(title, credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+		require.NoError(t, err)
+		item.Metadata.AddToAgent = enabled
+		require.NoError(t, store.StoreItem(vault, item))
+		return item
+	}
+	publicFingerprint := func(item *model.Item) string {
+		credential, err := item.SSHKey()
+		require.NoError(t, err)
+		_, publicKey, err := model.ParseSSHKey(credential)
+		require.NoError(t, err)
+		return ssh.FingerprintSHA256(publicKey)
+	}
+	removed := createSSHKey("Removed", true)
+	disabled := createSSHKey("Disabled", true)
+	unchanged := createSSHKey("Unchanged", true)
+	enabled := createSSHKey("Enabled", false)
+	previous, err := pawsync.SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	client := &lifecycleAgent{}
+	a := &app{
+		storage:       store,
+		vaultID:       "another-vault",
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+	}
+
+	require.NoError(t, store.DeleteItem(vault, removed.ID))
+	disabled.Metadata.AddToAgent = false
+	require.NoError(t, store.StoreItem(vault, disabled))
+	unchanged.Title = "Renamed unchanged key"
+	require.NoError(t, store.StoreItem(vault, unchanged))
+	enabled.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, enabled))
+	added := createSSHKey("Added", true)
+
+	require.NoError(t, a.refreshSSHAgentIdentities(vault, previous))
+
+	require.ElementsMatch(t, []string{
+		vaultID + ":" + publicFingerprint(removed),
+		vaultID + ":" + publicFingerprint(disabled),
+	}, client.removed)
+	require.ElementsMatch(t, []string{
+		vaultID + ":gui-session:Enabled:" + publicFingerprint(enabled),
+		vaultID + ":gui-session:Added:" + publicFingerprint(added),
+	}, client.added)
+	require.NotContains(t, client.added, vaultID+":gui-session:Renamed unchanged key:"+publicFingerprint(unchanged))
+	require.Empty(t, client.opened, "reconciliation must not create a GUI authorization")
+}
+
+func TestRefreshSSHAgentIdentitiesRemovesInitialKeysWhenFinalSnapshotFails(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	vaultID := vault.Accounts[0].ID
+	createSSHKey := func(title string) *model.Item {
+		credential, err := GenerateSSHKey()
+		require.NoError(t, err)
+		item, err := model.NewSSHKey(title, credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+		require.NoError(t, err)
+		item.Metadata.AddToAgent = true
+		require.NoError(t, store.StoreItem(vault, item))
+		return item
+	}
+	first := createSSHKey("First")
+	second := createSSHKey("Second")
+	publicFingerprint := func(item *model.Item) string {
+		credential, err := item.SSHKey()
+		require.NoError(t, err)
+		_, publicKey, err := model.ParseSSHKey(credential)
+		require.NoError(t, err)
+		return ssh.FingerprintSHA256(publicKey)
+	}
+	previous, err := pawsync.SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	malformed, err := model.NewNote("Malformed SSH", "not an SSH key")
+	require.NoError(t, err)
+	malformed.Metadata.Type = model.SSHKeyItemType
+	malformed.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, malformed))
+	client := &lifecycleAgent{}
+	a := &app{
+		storage:       store,
+		vaultID:       "another-vault",
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+	}
+
+	err = a.refreshSSHAgentIdentities(vault, previous)
+
+	require.ErrorContains(t, err, "load SSH keys after Sync")
+	require.ElementsMatch(t, []string{
+		vaultID + ":" + publicFingerprint(first),
+		vaultID + ":" + publicFingerprint(second),
+	}, client.removed)
+	require.Empty(t, client.added)
+	require.Empty(t, client.opened)
+}
+
+func TestExecuteSyncTransferRefreshesAgentAfterFailureBeforeDone(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	vaultID := vault.Accounts[0].ID
+	currentVault, err := store.LoadVault(vaultID, vault.Key())
+	require.NoError(t, err)
+	credential, err := GenerateSSHKey()
+	require.NoError(t, err)
+	credential.KeyComment = "Synced key"
+	item, err := model.NewSSHKey("Synced key", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(currentVault, item))
+	_, publicKey, err := model.ParseSSHKey(credential)
+	require.NoError(t, err)
+	manager := &pawsync.Manager{}
+	ctx := context.Background()
+	session, err := manager.StartManual(ctx, store, currentVault, "Local")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
+	plan := &pawsync.Plan{}
+	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	run := &syncConnectRun{
+		transferCtx:  ctx,
+		session:      session,
+		peer:         pawsync.Peer{Name: "Unreachable"},
+		vault:        vault,
+		reviewView:   &syncReviewView{plan: plan},
+		progressView: progress,
+	}
+	client := &lifecycleAgent{}
+	a := &app{
+		win:           window,
+		storage:       store,
+		vaultID:       "another-vault",
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+		syncRun:       run,
+	}
+	fyne.DoAndWait(func() { window.SetContent(progress.view) })
+	done := make(chan struct{})
+	go func() {
+		a.executeSyncTransfer(run)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync transfer did not finish")
+	}
+	fyne.DoAndWait(func() {})
+
+	require.Equal(t, []string{vaultID + ":gui-session:Synced key:" + ssh.FingerprintSHA256(publicKey)}, client.added)
+	require.Empty(t, client.opened, "refresh must use the existing GUI authorization")
+	require.Contains(t, connectViewText(t, window.Content()), "Sync failed")
+}
+
+func TestExecuteSyncTransferLogsRefreshFailureWithoutChangingSyncResult(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	vaultID := vault.Accounts[0].ID
+	currentVault, err := store.LoadVault(vaultID, vault.Key())
+	require.NoError(t, err)
+	malformed, err := model.NewNote("Malformed SSH", "not an SSH key")
+	require.NoError(t, err)
+	malformed.Metadata.Type = model.SSHKeyItemType
+	malformed.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(currentVault, malformed))
+	manager := &pawsync.Manager{}
+	ctx := context.Background()
+	session, err := manager.StartManual(ctx, store, currentVault, "Local")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
+	plan := &pawsync.Plan{}
+	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	run := &syncConnectRun{
+		transferCtx:  ctx,
+		session:      session,
+		peer:         pawsync.Peer{Name: "Unreachable"},
+		vault:        vault,
+		reviewView:   &syncReviewView{plan: plan},
+		progressView: progress,
+	}
+	client := &lifecycleAgent{}
+	a := &app{
+		win:           window,
+		storage:       store,
+		vaultID:       "another-vault",
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+		syncRun:       run,
+	}
+	fyne.DoAndWait(func() { window.SetContent(progress.view) })
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	done := make(chan struct{})
+	go func() {
+		a.executeSyncTransfer(run)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync transfer did not finish")
+	}
+	fyne.DoAndWait(func() {})
+
+	require.Empty(t, client.added)
+	require.Empty(t, client.opened, "refresh must use the existing GUI authorization")
+	require.Contains(t, logs.String(), "could not refresh SSH keys in the agent")
+	require.Contains(t, logs.String(), "load SSH keys after Sync")
+	require.Contains(t, logs.String(), "invalid sync endpoint", "reconciliation errors must not replace the Sync result")
+	require.Contains(t, connectViewText(t, window.Content()), "Sync failed")
+}
+
+func TestExecuteSyncTransferAbortsWhenInitialAgentSnapshotFails(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	vaultID := vault.Accounts[0].ID
+	malformed, err := model.NewNote("Malformed SSH", "not an SSH key")
+	require.NoError(t, err)
+	malformed.Metadata.Type = model.SSHKeyItemType
+	malformed.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, malformed))
+	manager := &pawsync.Manager{}
+	ctx := context.Background()
+	session, err := manager.StartManual(ctx, store, vault, "Local")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
+	plan := &pawsync.Plan{}
+	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	run := &syncConnectRun{
+		transferCtx:  ctx,
+		session:      session,
+		peer:         pawsync.Peer{Name: "Unreachable"},
+		vault:        vault,
+		reviewView:   &syncReviewView{plan: plan},
+		progressView: progress,
+	}
+	client := &lifecycleAgent{}
+	a := &app{
+		win:           window,
+		storage:       store,
+		vaultID:       vaultID,
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+		syncRun:       run,
+	}
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	done := make(chan struct{})
+	go func() {
+		a.executeSyncTransfer(run)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync transfer did not finish")
+	}
+	fyne.DoAndWait(func() {})
+
+	require.Contains(t, logs.String(), "load SSH keys before Sync")
+	require.NotContains(t, logs.String(), "invalid sync endpoint")
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
+	require.Empty(t, client.opened)
+	require.Contains(t, connectViewText(t, window.Content()), "Sync failed")
+}
 
 func TestSyncConnectViewShowsDevicesAndStartsConnections(t *testing.T) {
 	app := fynetest.NewApp()

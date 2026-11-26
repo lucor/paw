@@ -15,10 +15,13 @@ import (
 	"time"
 
 	urfave "github.com/urfave/cli/v3"
+	"golang.org/x/crypto/ssh"
+	"rsc.io/qr"
+
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	pawsync "go.lucor.dev/paw/internal/sync"
-	"rsc.io/qr"
 )
 
 type syncInput struct {
@@ -124,7 +127,8 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 	if cmd.clone {
 		return cmd.runClone(ctx)
 	}
-	key, err := cmd.loadVaultKey(cmd.vaultName, cmd.getenv(paw.ENV_SESSION))
+	sessionID := cmd.getenv(paw.ENV_SESSION)
+	key, err := cmd.loadVaultKey(cmd.vaultName, sessionID)
 	if err != nil {
 		return fmt.Errorf("unlock vault: %w", err)
 	}
@@ -132,6 +136,11 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 	if err != nil {
 		return err
 	}
+	initialSSHKeys, err := pawsync.SSHAgentIdentities(cmd.storage, vault)
+	if err != nil {
+		return fmt.Errorf("load SSH keys before Sync: %w", err)
+	}
+	vaultID := vault.Accounts[0].ID
 	state, err := cmd.storage.LoadAppState()
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
@@ -153,6 +162,9 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 		}
 		runErr = errors.Join(runErr, manager.Stop())
 		runErr = errors.Join(runErr, session.Wait())
+		if refreshErr := cmd.refreshSSHAgentIdentities(key, vaultID, sessionID, initialSSHKeys); refreshErr != nil {
+			runErr = errors.Join(runErr, cmd.Warnf("could not refresh SSH keys in the agent: %v\n", refreshErr))
+		}
 	}()
 
 	items := make(chan syncInput, 1)
@@ -201,6 +213,61 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 		return err
 	}
 	return cmd.waitForSyncConnection(ctx, session, vault, trusted, items, link)
+}
+
+// refreshSSHAgentIdentities reconciles agent keys with the synchronized vault.
+func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID string, previous map[string]string) error {
+	var current map[string]string
+	var refreshErr error
+	vault, err := cmd.storage.LoadVault(vaultID, key)
+	if err != nil {
+		refreshErr = fmt.Errorf("reload vault after Sync: %w", err)
+	} else {
+		current, err = pawsync.SSHAgentIdentities(cmd.storage, vault)
+		if err != nil {
+			refreshErr = fmt.Errorf("load SSH keys after Sync: %w", err)
+		}
+	}
+
+	var removalClient agent.PawAgent
+	for blob, itemID := range previous {
+		if _, exists := current[blob]; exists {
+			continue
+		}
+		publicKey, err := ssh.ParsePublicKey([]byte(blob))
+		if err != nil {
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", itemID, err))
+			continue
+		}
+		if removalClient == nil {
+			removalClient, err = cmd.agentClient(cmd.storage.SocketAgentPath())
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("connect to agent to remove SSH keys: %w", err))
+				break
+			}
+		}
+		if err := removalClient.RemoveSSHKey(publicKey, vaultID); err != nil {
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", itemID, err))
+		}
+	}
+	if removalClient != nil {
+		refreshErr = errors.Join(refreshErr, removalClient.Close())
+	}
+
+	for blob, itemID := range current {
+		if _, exists := previous[blob]; exists {
+			continue
+		}
+		item, err := cmd.storage.LoadItem(vault, itemID)
+		if err != nil {
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", itemID, err))
+			continue
+		}
+		if err := cmd.command.registerSSHKey(model.SSHKeyItemType, sessionID, nil, item, vaultID); err != nil {
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("register SSH key %q with agent: %w", item.Title, err))
+		}
+	}
+	return refreshErr
 }
 
 // waitForSyncConnection handles discovered peers, pairing requests, and pasted links.

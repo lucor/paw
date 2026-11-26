@@ -25,6 +25,7 @@ import (
 	pawsync "go.lucor.dev/paw/internal/sync"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"go.lucor.dev/paw/internal/ui/widgets"
+	"golang.org/x/crypto/ssh"
 	"rsc.io/qr"
 )
 
@@ -105,6 +106,82 @@ type syncConnectRun struct {
 	transferCancel          context.CancelFunc
 	syncOutcomeOnce         sync.Once
 	syncOutcomeErr          error
+}
+
+// refreshSSHAgentIdentities reconciles one synchronized vault's SSH identities on the UI thread.
+// It must be called from a background goroutine, not the Fyne UI thread.
+func (a *app) refreshSSHAgentIdentities(vault *model.Vault, previous map[string]string) (refreshErr error) {
+	fyne.DoAndWait(func() {
+		vaultID := vault.Accounts[0].ID
+		var current map[string]string
+		refreshedVault, err := a.storage.LoadVault(vaultID, vault.Key())
+		if err != nil {
+			refreshErr = fmt.Errorf("reload vault after Sync: %w", err)
+		} else {
+			current, err = pawsync.SSHAgentIdentities(a.storage, refreshedVault)
+			if err != nil {
+				refreshErr = fmt.Errorf("load SSH keys after Sync: %w", err)
+			}
+		}
+
+		for blob, itemID := range previous {
+			if _, exists := current[blob]; exists {
+				continue
+			}
+			publicKey, err := ssh.ParsePublicKey([]byte(blob))
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", itemID, err))
+				continue
+			}
+			client := a.agentClient()
+			if client == nil {
+				continue
+			}
+			err = client.RemoveSSHKey(publicKey, vaultID)
+			a.invalidateAgentClient(err)
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", itemID, err))
+			}
+		}
+
+		if current == nil {
+			return
+		}
+		for blob, itemID := range current {
+			if _, exists := previous[blob]; exists {
+				continue
+			}
+			sessionID := a.agentSessions[vaultID]
+			if sessionID == "" {
+				return
+			}
+			item, err := a.storage.LoadItem(refreshedVault, itemID)
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", itemID, err))
+				continue
+			}
+			credential, err := item.SSHKey()
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("read SSH key %q: %w", item.Title, err))
+				continue
+			}
+			privateKey, _, err := model.ParseSSHKey(credential)
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("parse SSH key %q: %w", item.Title, err))
+				continue
+			}
+			client := a.agentClient()
+			if client == nil {
+				continue
+			}
+			err = client.AddSSHKey(privateKey, credential.KeyComment, vaultID, sessionID)
+			a.invalidateAgentClient(err)
+			if err != nil {
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("register SSH key %q with agent: %w", item.Title, err))
+			}
+		}
+	})
+	return refreshErr
 }
 
 func newSyncConnectView(
@@ -467,6 +544,48 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 	if run.ctx.Err() != nil {
 		return
 	}
+	var initialSSHKeys map[string]string
+	if !run.clone {
+		var err error
+		initialSSHKeys, err = pawsync.SSHAgentIdentities(a.storage, run.vault)
+		if err != nil {
+			slog.Warn("could not load SSH keys before Sync", "component", "ui.sync", "error", err)
+			fyne.Do(func() {
+				if a.syncRun == run {
+					run.view.SetStatus(err.Error(), true)
+				}
+			})
+			return
+		}
+	}
+	var incomingSyncStarted bool
+	var agentIdentitiesReconciled bool
+	var incomingSyncs <-chan string
+	reconcileIncomingSync := func() {
+		if run.clone {
+			return
+		}
+		if !incomingSyncStarted {
+			select {
+			case deviceName, ok := <-incomingSyncs:
+				if ok {
+					run.incomingSyncPeerName = deviceName
+					incomingSyncStarted = true
+				}
+			default:
+			}
+		}
+		if !incomingSyncStarted || agentIdentitiesReconciled {
+			return
+		}
+		if err := run.manager.Stop(); err != nil {
+			slog.Warn("could not stop Sync session", "component", "ui.sync", "error", err)
+		}
+		agentIdentitiesReconciled = true
+		if err := a.refreshSSHAgentIdentities(run.vault, initialSSHKeys); err != nil {
+			slog.Warn("could not refresh SSH keys in the agent", "component", "ui.sync", "error", err)
+		}
+	}
 	deviceName := run.deviceName
 	var err error
 	var session *pawsync.Session
@@ -484,6 +603,7 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 		})
 		return
 	}
+	incomingSyncs = session.IncomingSyncs()
 	defer func() {
 		if run.clone && !run.cloneSucceeded {
 			a.cleanupFailedClone(run, session)
@@ -496,6 +616,7 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 		if err := run.manager.Stop(); err != nil {
 			slog.Warn("could not stop Sync session", "component", "ui.sync", "error", err)
 		}
+		reconcileIncomingSync()
 	}()
 
 	known, err := a.syncKnownDevices(run, session)
@@ -522,7 +643,6 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 	knownByFingerprint := run.trustedByFingerprint
 	peers := session.Peers()
 	pairingRequests := session.PairingRequests()
-	incomingSyncs := session.IncomingSyncs()
 	syncProgress := session.SyncProgress()
 	syncOutcomes := session.SyncOutcomes()
 	cloneLost := session.CloneConnectionLost()
@@ -579,6 +699,7 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 			if terminal {
 				continue
 			}
+			incomingSyncStarted = true
 			run.incomingSyncPeerName = deviceName
 			if run.cloneWaiting {
 				fyne.Do(func() {
@@ -611,6 +732,7 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 				continue
 			}
 			terminal = true
+			reconcileIncomingSync()
 			if !successful && !run.cloneWaiting && session.SyncOutcomeCancelled() {
 				fyne.Do(func() {
 					if a.syncRun == run {
@@ -643,6 +765,7 @@ func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) 
 				continue
 			}
 			terminal = true
+			reconcileIncomingSync()
 			fyne.Do(func() {
 				if a.syncRun == run {
 					view := newSyncConnectionLostView(run.incomingSyncPeerName, func() {
@@ -1361,18 +1484,36 @@ func (a *app) executeSyncTransfer(run *syncConnectRun) {
 	if run.transferCtx == nil || run.reviewView == nil || run.progressView == nil {
 		return
 	}
-	result, err := run.session.ExecuteWithProgress(
-		run.transferCtx,
-		run.peer,
-		run.reviewView.plan,
-		func(entry pawsync.PlanEntry, started bool, transferErr error) {
-			fyne.Do(func() {
-				if a.syncRun == run {
-					run.progressView.Apply(entry, started, transferErr)
-				}
-			})
-		},
-	)
+	var result pawsync.ExecutionResult
+	var err error
+	progress := func(entry pawsync.PlanEntry, started bool, transferErr error) {
+		fyne.Do(func() {
+			if a.syncRun == run {
+				run.progressView.Apply(entry, started, transferErr)
+			}
+		})
+	}
+	var initialSSHKeys map[string]string
+	if !run.clone {
+		var snapshotErr error
+		initialSSHKeys, snapshotErr = pawsync.SSHAgentIdentities(a.storage, run.vault)
+		if snapshotErr != nil {
+			err = fmt.Errorf("load SSH keys before Sync: %w", snapshotErr)
+		}
+	}
+	if err == nil {
+		result, err = run.session.ExecuteWithProgress(
+			run.transferCtx,
+			run.peer,
+			run.reviewView.plan,
+			progress,
+		)
+		if !run.clone {
+			if refreshErr := a.refreshSSHAgentIdentities(run.vault, initialSSHKeys); refreshErr != nil {
+				slog.Warn("could not refresh SSH keys in the agent", "component", "ui.sync", "error", refreshErr)
+			}
+		}
+	}
 	var notifyErr error
 	if run.clone {
 		if err != nil {

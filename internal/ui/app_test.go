@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"crypto"
 	"errors"
 	"net"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
+	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
@@ -30,6 +32,9 @@ type lifecycleAgent struct {
 	revoked   []string
 	opened    []string
 	locked    []string
+	added     []string
+	beforeAdd func()
+	removed   []string
 	revokeErr error
 	closed    int
 }
@@ -55,6 +60,23 @@ func (a *lifecycleAgent) Close() error {
 func (a *lifecycleAgent) Unlock(vaultID string, _ *paw.Key, _ time.Duration) (string, error) {
 	a.opened = append(a.opened, vaultID)
 	return "session:" + vaultID, nil
+}
+
+func (a *lifecycleAgent) AddSSHKey(privateKey crypto.PrivateKey, comment, vaultID, sessionID string) error {
+	if a.beforeAdd != nil {
+		a.beforeAdd()
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		return err
+	}
+	a.added = append(a.added, vaultID+":"+sessionID+":"+comment+":"+ssh.FingerprintSHA256(signer.PublicKey()))
+	return nil
+}
+
+func (a *lifecycleAgent) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) error {
+	a.removed = append(a.removed, vaultID+":"+ssh.FingerprintSHA256(publicKey))
+	return nil
 }
 
 func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
@@ -172,7 +194,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
 	store := newShortSocketTestStorage(t)
-	server := agent.NewCLI()
+	server := agent.NewGUI(nil)
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketAgentPath(), server)
 	key, err := paw.MakeOneTimeKey()
@@ -190,9 +212,37 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 		unlockedVault: make(map[string]*model.Vault),
 		agentSessions: make(map[string]string),
 	}
+	a.client, err = agent.NewClient(store.SocketAgentPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.client.Close() })
 	a.setVaultView(vault, vaultID)
+	guiSessionID := a.agentSessions[vaultID]
+	require.NotEmpty(t, guiSessionID)
+	cliClient, err := agent.NewClient(store.SocketAgentPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cliClient.Close() })
+	cliSessionID, err := cliClient.Unlock(vaultID, vault.Key(), 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, cliSessionID)
+	cliSessions, err := cliClient.Sessions()
+	require.NoError(t, err)
+	cliSessionFound := false
+	for _, session := range cliSessions {
+		if session.ID == cliSessionID {
+			cliSessionFound = true
+			break
+		}
+	}
+	require.True(t, cliSessionFound, "the CLI lock must have an active CLI session to revoke")
+	window.SetContent(a.main)
 	require.NoError(t, cli.Run([]string{"paw", "cli", "lock", "Personal"}, store))
+	cliSessions, err = cliClient.Sessions()
+	require.NoError(t, err)
+	for _, session := range cliSessions {
+		require.NotEqual(t, cliSessionID, session.ID, "CLI lock must revoke its CLI session")
+	}
 	require.Same(t, vault, a.vault, "CLI lock does not change the GUI's unlocked vault state")
+	require.Same(t, a.main, window.Content(), "CLI lock does not replace the GUI's current vault view")
 }
 
 func TestVaultLocksRevokeGUIAgentAuthorizations(t *testing.T) {

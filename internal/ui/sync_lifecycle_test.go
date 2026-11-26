@@ -5,7 +5,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"net"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	pawsync "go.lucor.dev/paw/internal/sync"
 	"go.lucor.dev/paw/internal/test"
@@ -143,4 +148,188 @@ func TestSyncReviewTerminalActionsNotifyResponder(t *testing.T) {
 			require.Empty(t, manifest.Items)
 		})
 	}
+}
+
+func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+
+	receiverStore, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, receiverStore.Close()) })
+	receiverVault := test.CreateVault(t, receiverStore, "Receiver")
+	receiverID := receiverVault.Accounts[0].ID
+	receiverPublic, _, err := receiverStore.LoadOrCreateSyncIdentity(receiverVault)
+	require.NoError(t, err)
+
+	senderStore, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, senderStore.Close()) })
+	senderVault := test.CreateVault(t, senderStore, "Sender")
+	senderPublic, _, err := senderStore.LoadOrCreateSyncIdentity(senderVault)
+	require.NoError(t, err)
+	require.NoError(t, receiverStore.AddSyncPeer(receiverVault, storage.SyncPeer{
+		PublicKey: senderPublic.Bytes(),
+		Name:      "Sender",
+	}))
+	require.NoError(t, senderStore.AddSyncPeer(senderVault, storage.SyncPeer{
+		PublicKey: receiverPublic.Bytes(),
+		Name:      "Receiver",
+	}))
+	for _, title := range []string{"Incoming SSH key", "Another SSH key"} {
+		credential, err := GenerateSSHKey()
+		require.NoError(t, err)
+		credential.KeyComment = title
+		item, err := model.NewSSHKey(title, credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+		require.NoError(t, err)
+		item.Metadata.AddToAgent = true
+		require.NoError(t, senderStore.StoreItem(senderVault, item))
+	}
+
+	client := &lifecycleAgent{}
+	receiverPort := 0
+	listenerClosedAtAdd := false
+	client.beforeAdd = func() {
+		connection, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(receiverPort)), 50*time.Millisecond)
+		if err == nil {
+			_ = connection.Close()
+			return
+		}
+		listenerClosedAtAdd = errors.Is(err, syscall.ECONNREFUSED)
+	}
+	runCtx, stopRun := context.WithCancel(ctx)
+	run := &syncConnectRun{
+		deviceName:              "Receiver",
+		ctx:                     runCtx,
+		cancel:                  stopRun,
+		done:                    make(chan struct{}),
+		manager:                 &pawsync.Manager{},
+		vault:                   receiverVault,
+		trustedByFingerprint:    make(map[string]syncConnectDevice),
+		discoveredByFingerprint: make(map[string]syncConnectDevice),
+	}
+	a := &app{
+		win:           window,
+		storage:       receiverStore,
+		vault:         receiverVault,
+		vaultID:       receiverID,
+		agentSessions: map[string]string{receiverID: "gui-session"},
+		client:        client,
+		syncRun:       run,
+	}
+	fyne.DoAndWait(func() {
+		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		window.SetContent(run.view.view)
+	})
+	go a.runSyncConnect(run, nil)
+	t.Cleanup(func() {
+		stopRun()
+		select {
+		case <-run.done:
+		case <-time.After(5 * time.Second):
+			t.Error("receiver Sync session did not stop")
+		}
+	})
+
+	var receiver *pawsync.Session
+	require.Eventually(t, func() bool {
+		fyne.DoAndWait(func() { receiver = run.session })
+		return receiver != nil
+	}, 5*time.Second, 10*time.Millisecond)
+	receiverPort = receiver.Port()
+	var senderManager pawsync.Manager
+	sender, err := senderManager.StartManual(ctx, senderStore, senderVault, "Sender")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, senderManager.Stop()) })
+	_, peer, err := sender.ConnectLink(ctx, pawsync.ConnectionLink{
+		Host:        "127.0.0.1",
+		Port:        receiver.Port(),
+		Fingerprint: pawsync.Fingerprint(receiverPublic),
+	})
+	require.NoError(t, err)
+	peer.Name = "Receiver"
+	localManifest, err := pawsync.BuildManifest(ctx, senderStore, senderVault)
+	require.NoError(t, err)
+	remoteManifest, err := sender.RemoteManifest(ctx, peer)
+	require.NoError(t, err)
+	diff, err := pawsync.BuildDiff(localManifest, remoteManifest)
+	require.NoError(t, err)
+	plan, err := pawsync.BuildPlan(diff, localManifest, remoteManifest)
+	require.NoError(t, err)
+	transferCtx, cancelTransfer := context.WithCancel(ctx)
+	defer cancelTransfer()
+	cancelAfterFirstItem := false
+	result, err := sender.ExecuteWithProgress(transferCtx, peer, plan, func(_ pawsync.PlanEntry, started bool, transferErr error) {
+		if !started && transferErr == nil && !cancelAfterFirstItem {
+			cancelAfterFirstItem = true
+			cancelTransfer()
+		}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, result.Completed, 1)
+	require.NoError(t, sender.NotifySyncCancelled(ctx, peer))
+
+	var terminalViewText string
+	require.Eventually(t, func() bool {
+		fyne.DoAndWait(func() { terminalViewText = connectViewText(t, window.Content()) })
+		return strings.Contains(terminalViewText, "Sync cancelled")
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Contains(t, terminalViewText, "Sync cancelled")
+	require.True(t, listenerClosedAtAdd, "receiver listener must be closed when AddSSHKey is called")
+	require.Len(t, client.added, 1)
+	require.NoError(t, receiver.Wait())
+	require.True(t,
+		strings.HasPrefix(client.added[0], receiverID+":gui-session:Incoming SSH key:") ||
+			strings.HasPrefix(client.added[0], receiverID+":gui-session:Another SSH key:"),
+	)
+	require.Empty(t, client.opened, "receiver reconciliation must reuse the existing GUI authorization")
+}
+
+func TestRunSyncConnectAbortsWhenInitialAgentSnapshotFails(t *testing.T) {
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Receiver")
+	malformed, err := model.NewNote("Malformed SSH", "not an SSH key")
+	require.NoError(t, err)
+	malformed.Metadata.Type = model.SSHKeyItemType
+	malformed.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, malformed))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	run := &syncConnectRun{
+		deviceName:              "Receiver",
+		ctx:                     ctx,
+		cancel:                  cancel,
+		done:                    make(chan struct{}),
+		manager:                 &pawsync.Manager{},
+		vault:                   vault,
+		trustedByFingerprint:    make(map[string]syncConnectDevice),
+		discoveredByFingerprint: make(map[string]syncConnectDevice),
+	}
+	a := &app{win: window, storage: store, syncRun: run}
+	fyne.DoAndWait(func() {
+		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		window.SetContent(run.view.view)
+	})
+	go a.runSyncConnect(run, nil)
+	select {
+	case <-run.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("receiver Sync setup did not finish")
+	}
+	fyne.DoAndWait(func() {})
+
+	var status string
+	fyne.DoAndWait(func() { status = run.view.status.Text })
+	require.Contains(t, status, "SSH")
+	require.Nil(t, run.session, "Sync listener must not start without the initial SSH snapshot")
 }

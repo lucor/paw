@@ -159,9 +159,6 @@ func (a *app) restoreItemHistory(itemID string, index int, expected model.Histor
 		return
 	}
 	if changed {
-		if err := a.removeSSHKeyFromAgent(current); err != nil {
-			log.Println(err)
-		}
 		if a.audit != nil {
 			a.audit.MarkStale()
 		}
@@ -171,7 +168,7 @@ func (a *app) restoreItemHistory(itemID string, index int, expected model.Histor
 				dialog.ShowError(err, a.win)
 			}
 		}
-		if err := a.addSSHKeyToAgent(restored); err != nil {
+		if err := a.reconcileSSHKeyAgent(current, restored); err != nil {
 			log.Println(err)
 		}
 	}

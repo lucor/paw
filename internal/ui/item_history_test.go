@@ -14,8 +14,10 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestEntryDetailHistoryActionUsesExistingMetadataFooter(t *testing.T) {
@@ -238,6 +240,93 @@ func TestItemHistoryRestoreRejectsStaleSelection(t *testing.T) {
 	current, err = store.LoadItem(a.vault, item.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Current", current.Title)
+}
+
+func TestItemHistoryRestoreReconcilesSSHKeyAgent(t *testing.T) {
+	for _, testCase := range []struct {
+		name               string
+		currentAddToAgent  bool
+		restoredAddToAgent bool
+		replaceKey         bool
+		noOp               bool
+		stale              bool
+		wantAdded          int
+		wantRemoved        int
+	}{
+		{name: "unchanged identity", currentAddToAgent: true, restoredAddToAgent: true, wantAdded: 1},
+		{name: "replace key", currentAddToAgent: true, restoredAddToAgent: true, replaceKey: true, wantAdded: 2, wantRemoved: 1},
+		{name: "enable agent", restoredAddToAgent: true, wantAdded: 1},
+		{name: "disable agent", currentAddToAgent: true, wantAdded: 1, wantRemoved: 1},
+		{name: "no-op", currentAddToAgent: true, restoredAddToAgent: true, noOp: true, wantAdded: 1},
+		{name: "failed restore", currentAddToAgent: true, restoredAddToAgent: true, replaceKey: true, stale: true, wantAdded: 1},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			a, _, store, _ := newHistoryAppFixture(t)
+			currentKey, err := GenerateSSHKey()
+			require.NoError(t, err)
+			currentItem, err := model.NewSSHKey("Current", currentKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			currentItem.Metadata.AddToAgent = testCase.currentAddToAgent
+
+			restoredItem := *currentItem
+			restoredItem.Title = "Restored"
+			if testCase.replaceKey {
+				restoredKey, err := GenerateSSHKey()
+				require.NoError(t, err)
+				replacement, err := model.NewSSHKey("Restored", restoredKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+				require.NoError(t, err)
+				restoredItem = *replacement
+				restoredItem.ID = currentItem.ID
+			}
+			restoredItem.Metadata.AddToAgent = testCase.restoredAddToAgent
+			if testCase.noOp {
+				restoredItem = *currentItem
+			}
+			history, err := currentItem.History()
+			require.NoError(t, err)
+			require.NoError(t, history.AddSnapshot(&restoredItem, 100))
+			require.NoError(t, currentItem.SetHistory(history))
+			require.NoError(t, store.StoreItem(a.vault, currentItem))
+			storedItem, err := store.LoadItem(a.vault, currentItem.ID)
+			require.NoError(t, err)
+			storedHistory, err := storedItem.History()
+			require.NoError(t, err)
+			expected := storedHistory.Entries[0]
+			if testCase.stale {
+				storedHistory.Entries[0].Item.Title = "Changed after selection"
+				require.NoError(t, storedItem.SetHistory(storedHistory))
+				require.NoError(t, store.StoreItem(a.vault, storedItem))
+			}
+
+			client := &lifecycleAgent{}
+			a.client = client
+			a.agentSessions = map[string]string{a.vaultID: "gui-session"}
+			if testCase.currentAddToAgent {
+				require.NoError(t, a.addSSHKeyToAgent(currentItem))
+			}
+			addedBefore := append([]string(nil), client.added...)
+			removedBefore := append([]string(nil), client.removed...)
+			a.restoreItemHistory(currentItem.ID, 0, expected, nil)
+
+			require.Len(t, client.added, testCase.wantAdded)
+			require.Len(t, client.removed, testCase.wantRemoved)
+			if testCase.stale {
+				require.Equal(t, addedBefore, client.added)
+				require.Equal(t, removedBefore, client.removed)
+				require.NotNil(t, a.win.Canvas().Overlays().Top(), "failed restore should report the stale selection")
+			}
+			if testCase.replaceKey && !testCase.stale {
+				_, oldPublicKey, err := model.ParseSSHKey(currentKey)
+				require.NoError(t, err)
+				require.Equal(t, a.vaultID+":"+ssh.FingerprintSHA256(oldPublicKey), client.removed[0])
+				restoredCredential, err := restoredItem.SSHKey()
+				require.NoError(t, err)
+				_, restoredPublicKey, err := model.ParseSSHKey(restoredCredential)
+				require.NoError(t, err)
+				require.Equal(t, a.vaultID+":gui-session:"+restoredCredential.KeyComment+":"+ssh.FingerprintSHA256(restoredPublicKey), client.added[1])
+			}
+		})
+	}
 }
 
 func newHistoryAppFixture(t *testing.T) (*app, fyne.Window, *storage.FileStorage, *model.Item) {

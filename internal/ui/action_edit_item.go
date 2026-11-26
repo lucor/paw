@@ -4,8 +4,10 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -59,7 +61,7 @@ func (a *app) makeSSHKeyEditView(original *model.Item, isNew bool) fyne.CanvasOb
 			}
 			return
 		}
-		save := func() { a.saveEditedItem(original, item, isNew) }
+		save := func() { a.saveEditedItem(item, isNew) }
 		if !isNew && editor.KeyChanged() {
 			dialog.NewCustomConfirm("Replace SSH key?", "Replace", "Cancel", widget.NewLabel("The existing key will be replaced when you save."), func(replace bool) {
 				if replace {
@@ -117,7 +119,7 @@ func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObj
 			}
 			return
 		}
-		a.saveEditedItem(original, item, isNew)
+		a.saveEditedItem(item, isNew)
 	}
 	editor.TOTPSettings.OnTapped = func() {
 		showTOTPSettingsDialog(editor, a.win)
@@ -156,7 +158,7 @@ func (a *app) makePasswordEditView(original *model.Item, isNew bool) fyne.Canvas
 			}
 			return
 		}
-		a.saveEditedItem(original, item, isNew)
+		a.saveEditedItem(item, isNew)
 	}
 	editor.GenerateButton.OnTapped = func() {
 		settings := model.NewDefaultSettings()
@@ -196,7 +198,7 @@ func (a *app) makeNoteEditView(original *model.Item, isNew bool) fyne.CanvasObje
 			}
 			return
 		}
-		a.saveEditedItem(original, item, isNew)
+		a.saveEditedItem(item, isNew)
 	}
 	return editor.View
 }
@@ -213,7 +215,7 @@ func (a *app) confirmEditorBack(isDirty bool, returnBack func()) {
 	}, a.win).Show()
 }
 
-func (a *app) saveEditedItem(original, item *model.Item, isNew bool) {
+func (a *app) saveEditedItem(item *model.Item, isNew bool) {
 	if isNew {
 		summaries, err := a.vault.FilterItems(item.Title, item.Metadata.Type)
 		if err != nil {
@@ -228,12 +230,14 @@ func (a *app) saveEditedItem(original, item *model.Item, isNew bool) {
 		}
 	}
 	now := uint64(time.Now().UTC().Unix())
+	var previous *model.Item
 	if !isNew {
-		previous, err := a.storage.LoadItem(a.vault, item.ID)
+		loaded, err := a.storage.LoadItem(a.vault, item.ID)
 		if err != nil {
 			dialog.ShowError(err, a.win)
 			return
 		}
+		previous = loaded
 		if err := preservePersistedFiles(previous, item); err != nil {
 			dialog.ShowError(err, a.win)
 			return
@@ -251,18 +255,15 @@ func (a *app) saveEditedItem(original, item *model.Item, isNew bool) {
 	} else {
 		item.ModifiedAt = &now
 	}
-	if !isNew {
-		_ = a.removeSSHKeyFromAgent(original)
-	}
 	if err := a.storage.StoreItem(a.vault, item); err != nil {
 		dialog.ShowError(err, a.win)
 		return
 	}
+	if err := a.reconcileSSHKeyAgent(previous, item); err != nil {
+		log.Println(err)
+	}
 	if a.audit != nil {
 		a.audit.MarkStale()
-	}
-	if err := a.addSSHKeyToAgent(item); err != nil {
-		log.Println(err)
 	}
 	a.state.Modified = time.Unix(int64(now), 0).UTC()
 	if err := a.storage.StoreAppState(a.state); err != nil {
@@ -271,6 +272,38 @@ func (a *app) saveEditedItem(original, item *model.Item, isNew bool) {
 	}
 	a.refreshCurrentView()
 	a.showItemView(item)
+}
+
+// reconcileSSHKeyAgent applies a saved SSH item edit to the current vault session.
+func (a *app) reconcileSSHKeyAgent(previous, updated *model.Item) error {
+	previousSSHKey := previous != nil && previous.Metadata.Type == model.SSHKeyItemType
+	updatedSSHKey := updated.Metadata.Type == model.SSHKeyItemType
+	if !previousSSHKey && !updatedSSHKey {
+		return nil
+	}
+
+	samePublicKey := false
+	if previousSSHKey && updatedSSHKey {
+		previousCredential, previousErr := previous.SSHKey()
+		updatedCredential, updatedErr := updated.SSHKey()
+		if previousErr == nil && updatedErr == nil {
+			_, previousKey, previousErr := model.ParseSSHKey(previousCredential)
+			_, updatedKey, updatedErr := model.ParseSSHKey(updatedCredential)
+			if previousErr == nil && updatedErr == nil {
+				samePublicKey = bytes.Equal(previousKey.Marshal(), updatedKey.Marshal())
+			}
+		}
+	}
+
+	var reconcileErr error
+	if previousSSHKey && (!samePublicKey || previous.Metadata.AddToAgent && !updated.Metadata.AddToAgent) {
+		reconcileErr = errors.Join(reconcileErr, a.removeSSHKeyFromAgent(previous))
+	}
+	if updatedSSHKey && updated.Metadata.AddToAgent &&
+		!(previousSSHKey && samePublicKey && previous.Metadata.AddToAgent) {
+		reconcileErr = errors.Join(reconcileErr, a.addSSHKeyToAgent(updated))
+	}
+	return reconcileErr
 }
 
 func preservePersistedFiles(previous, proposed *model.Item) error {

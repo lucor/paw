@@ -4,19 +4,24 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
-	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/container"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	test "go.lucor.dev/paw/internal/test"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestDeleteItemUsesSharedDestructiveConfirmation(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	key, err := paw.MakeOneTimeKey()
 	require.NoError(t, err)
 	vault, err := model.NewVault(key, "Personal")
@@ -67,4 +72,204 @@ func TestDeleteItemUsesSharedDestructiveConfirmation(t *testing.T) {
 	}
 	require.Len(t, vault.Accounts[0].Items, 1, "failed deletion must preserve the item summary")
 	require.NotNil(t, window.Canvas().Overlays().Top(), "the storage error should be reported")
+}
+
+func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
+	newApp := func(t *testing.T, client *lifecycleAgent) (*app, *model.Vault, *storage.FileStorage) {
+		t.Helper()
+		fynetest.NewTempApp(t)
+		window := fynetest.NewTempWindow(t, nil)
+		store, err := storage.NewFileStorage(t.TempDir())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, store.Close()) })
+		vault := test.CreateVault(t, store, "Personal")
+		vaultID := vault.Accounts[0].ID
+		main := container.NewVScroll(widget.NewLabel("Vault"))
+		a := &app{
+			win:           window,
+			main:          main,
+			state:         &model.AppState{Settings: model.NewDefaultSettings()},
+			storage:       store,
+			unlockedVault: map[string]*model.Vault{vaultID: vault},
+			vault:         vault,
+			vaultID:       vaultID,
+			filter:        make(map[string]*vaultFilterOptions),
+			agentSessions: map[string]string{vaultID: "gui-session"},
+			client:        client,
+		}
+		window.SetContent(main)
+		t.Cleanup(func() {
+			a.closeItemDetail()
+			a.closeCodesView()
+		})
+		return a, vault, store
+	}
+	newSSHItem := func(t *testing.T, title string, enabled bool) *model.Item {
+		t.Helper()
+		key, err := GenerateSSHKey()
+		require.NoError(t, err)
+		key.KeyComment = title
+		item, err := model.NewSSHKey(title, key, "", model.PasswordSettings{Mode: paw.CustomPassword})
+		require.NoError(t, err)
+		item.Metadata.AddToAgent = enabled
+		return item
+	}
+	agentRecord := func(t *testing.T, vaultID, sessionID string, item *model.Item) string {
+		t.Helper()
+		credential, err := item.SSHKey()
+		require.NoError(t, err)
+		_, publicKey, err := model.ParseSSHKey(credential)
+		require.NoError(t, err)
+		return vaultID + ":" + sessionID + ":" + credential.KeyComment + ":" + ssh.FingerprintSHA256(publicKey)
+	}
+	for _, testCase := range []struct {
+		name            string
+		previousEnabled bool
+		updatedEnabled  bool
+		createNew       bool
+		replaceKey      bool
+		wantAdded       bool
+		wantRemoved     bool
+	}{
+		{name: "unchanged enabled key", previousEnabled: true, updatedEnabled: true},
+		{name: "unchanged disabled key"},
+		{name: "replaced enabled key", previousEnabled: true, updatedEnabled: true, replaceKey: true, wantAdded: true, wantRemoved: true},
+		{name: "changed disabled key", replaceKey: true, wantRemoved: true},
+		{name: "disabled key", previousEnabled: true, wantRemoved: true},
+		{name: "newly enabled key", updatedEnabled: true, wantAdded: true},
+		{name: "new enabled key", updatedEnabled: true, createNew: true, wantAdded: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			client := &lifecycleAgent{}
+			a, vault, store := newApp(t, client)
+			var original *model.Item
+			var updated *model.Item
+			if testCase.createNew {
+				updated = newSSHItem(t, "New key", testCase.updatedEnabled)
+			} else {
+				original = newSSHItem(t, "Existing key", testCase.previousEnabled)
+				require.NoError(t, store.StoreItem(vault, original))
+				loaded, err := store.LoadItem(vault, original.ID)
+				require.NoError(t, err)
+				updated = loaded
+				if testCase.replaceKey {
+					updated = newSSHItem(t, "Replacement key", testCase.updatedEnabled)
+					updated.ID = original.ID
+				} else {
+					updated.Title = "Edited title"
+					updated.Metadata.AddToAgent = testCase.updatedEnabled
+				}
+			}
+
+			a.saveEditedItem(updated, testCase.createNew)
+
+			if testCase.wantAdded {
+				require.Equal(t, []string{agentRecord(t, a.vaultID, "gui-session", updated)}, client.added)
+			} else {
+				require.Empty(t, client.added)
+			}
+			if testCase.wantRemoved {
+				require.Equal(t, []string{a.vaultID + ":" + fingerprintSSHItem(t, original)}, client.removed)
+			} else {
+				require.Empty(t, client.removed)
+			}
+		})
+	}
+}
+
+func TestSaveEditedSSHKeyDoesNotChangeAgentWhenStoreFails(t *testing.T) {
+	client := &lifecycleAgent{}
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	vaultID := vault.Accounts[0].ID
+	originalKey, err := GenerateSSHKey()
+	require.NoError(t, err)
+	originalKey.KeyComment = "Existing key"
+	original, err := model.NewSSHKey("Existing key", originalKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	original.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, original))
+	updatedKey, err := GenerateSSHKey()
+	require.NoError(t, err)
+	updatedKey.KeyComment = "Replacement key"
+	updated, err := model.NewSSHKey("Replacement key", updatedKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	updated.ID = original.ID
+	updated.Metadata.AddToAgent = true
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(widget.NewLabel("Vault")),
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		storage:       store,
+		vault:         vault,
+		vaultID:       vaultID,
+		filter:        make(map[string]*vaultFilterOptions),
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+	}
+	persistedBefore, err := store.LoadItem(vault, original.ID)
+	require.NoError(t, err)
+	stateHashBefore, err := persistedBefore.StateHash()
+	require.NoError(t, err)
+	vaultFile := filepath.Join(store.Root(), "storage", storage.FormatVaultID(vaultID), "vault.age")
+	require.NoError(t, os.Remove(vaultFile))
+	require.NoError(t, os.Mkdir(vaultFile, 0o700))
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(vaultFile)) })
+
+	a.saveEditedItem(updated, false)
+
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
+	persistedAfter, err := store.LoadItem(vault, original.ID)
+	require.NoError(t, err)
+	stateHashAfter, err := persistedAfter.StateHash()
+	require.NoError(t, err)
+	require.Equal(t, stateHashBefore, stateHashAfter, "failed edits must preserve the original persisted item")
+	require.NotNil(t, window.Canvas().Overlays().Top(), "storage errors should retain the existing error presentation")
+}
+
+func TestSaveEditedUnrelatedItemDoesNotChangeSSHAgent(t *testing.T) {
+	client := &lifecycleAgent{}
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	vaultID := vault.Accounts[0].ID
+	original, err := model.NewPassword("Login", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, original))
+	updated, err := store.LoadItem(vault, original.ID)
+	require.NoError(t, err)
+	updated.Title = "Updated password"
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(widget.NewLabel("Vault")),
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		storage:       store,
+		vault:         vault,
+		vaultID:       vaultID,
+		filter:        make(map[string]*vaultFilterOptions),
+		agentSessions: map[string]string{vaultID: "gui-session"},
+		client:        client,
+	}
+
+	a.saveEditedItem(updated, false)
+
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
+}
+
+func fingerprintSSHItem(t *testing.T, item *model.Item) string {
+	t.Helper()
+	credential, err := item.SSHKey()
+	require.NoError(t, err)
+	_, publicKey, err := model.ParseSSHKey(credential)
+	require.NoError(t, err)
+	return ssh.FingerprintSHA256(publicKey)
 }
