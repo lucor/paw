@@ -33,6 +33,8 @@ const (
 	SessionActionList
 	// SessionActionRevoke revokes one session for a vault.
 	SessionActionRevoke
+	// SessionActionDeleteVault removes all sessions and managed keys for a vault.
+	SessionActionDeleteVault
 )
 
 // Session authorizes agent operations for one vault until revoked or expired.
@@ -146,8 +148,30 @@ func (a *Agent) processSessionRequest(contents []byte) ([]byte, error) {
 			a.revokeSessionLocked(request.ID)
 		}
 		return nil, nil
+	case SessionActionDeleteVault:
+		return nil, a.DeleteVault(string(data))
 	}
 	return nil, fmt.Errorf("invalid action")
+}
+
+// DeleteVault removes every authorization and managed identity for vaultID.
+func (a *Agent) DeleteVault(vaultID string) error {
+	if vaultID == "" {
+		return fmt.Errorf("invalid request")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, s := range a.sessions {
+		if s.vaultName == vaultID {
+			a.revokeSessionLocked(id)
+		}
+	}
+	for blob, managed := range a.managedKeys {
+		if managed.vaultID == vaultID {
+			delete(a.managedKeys, blob)
+		}
+	}
+	return nil
 }
 
 type managedKeyRequest struct {

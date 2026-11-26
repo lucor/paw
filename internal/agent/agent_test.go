@@ -237,6 +237,86 @@ func TestVaultRevocationWhileSSHAgentLocked(t *testing.T) {
 	require.Empty(t, keys)
 }
 
+func TestDeleteVaultRemovesVaultSessionsAndManagedKeysWhileLocked(t *testing.T) {
+	server := NewCLI()
+	targetPublic, targetPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	targetKey, err := ssh.NewPublicKey(targetPublic)
+	require.NoError(t, err)
+	retainedPublic, retainedPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	retainedKey, err := ssh.NewPublicKey(retainedPublic)
+	require.NoError(t, err)
+	otherPublic, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	otherKey, err := ssh.NewPublicKey(otherPublic)
+	require.NoError(t, err)
+	externalPublic, externalPrivate, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	externalKey, err := ssh.NewPublicKey(externalPublic)
+	require.NoError(t, err)
+
+	guiSessionID, err := server.createSessionOwned(Session{Vault: "target"}, "gui-connection")
+	require.NoError(t, err)
+	cliSessionID, err := server.createSession(&Session{Vault: "target"})
+	require.NoError(t, err)
+	retainedSessionID, err := server.createSession(&Session{Vault: "target"})
+	require.NoError(t, err)
+	otherSessionID, err := server.createSession(&Session{Vault: "other"})
+	require.NoError(t, err)
+	require.NoError(t, server.addManagedKey(targetPrivate, "target", "target", string(guiSessionID)))
+	require.NoError(t, server.addManagedKey(targetPrivate, "target", "target", string(cliSessionID)))
+	require.NoError(t, server.addManagedKey(retainedPrivate, "retained", "target", string(retainedSessionID)))
+	server.mu.Lock()
+	server.revokeSessionLocked(string(retainedSessionID))
+	server.mu.Unlock()
+	require.NoError(t, server.addManagedKey(otherPrivate, "other", "other", string(otherSessionID)))
+	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: externalPrivate, Comment: "external"}))
+
+	require.Error(t, server.DeleteVault(""))
+	passphrase := []byte("agent passphrase")
+	require.NoError(t, server.Lock(passphrase))
+	request := append([]byte{SessionActionDeleteVault}, []byte("target")...)
+	_, err = server.Extension(SessionExtension, request)
+	require.NoError(t, err)
+	_, err = server.Extension(SessionExtension, request)
+	require.NoError(t, err, "deleting the same vault twice is safe")
+	server.mu.Lock()
+	locked := server.locked
+	_, guiSessionExists := server.sessions[string(guiSessionID)]
+	_, cliSessionExists := server.sessions[string(cliSessionID)]
+	_, retainedSessionExists := server.sessions[string(retainedSessionID)]
+	_, otherSessionExists := server.sessions[string(otherSessionID)]
+	_, targetKeyExists := server.managedKeys[string(targetKey.Marshal())]
+	_, retainedKeyExists := server.managedKeys[string(retainedKey.Marshal())]
+	server.mu.Unlock()
+	require.True(t, locked, "deleting a vault must preserve the agent lock state")
+	require.False(t, guiSessionExists, "deleting a vault revokes GUI sessions")
+	require.False(t, cliSessionExists, "deleting a vault revokes CLI sessions")
+	require.False(t, retainedSessionExists, "deleting a vault revokes every session")
+	require.True(t, otherSessionExists, "deleting a vault preserves other vault sessions")
+	require.False(t, targetKeyExists)
+	require.False(t, retainedKeyExists, "deleting a vault removes retained public identities")
+	require.NoError(t, server.Unlock(passphrase))
+
+	keys, err := server.List()
+	require.NoError(t, err)
+	loaded := make(map[string]bool)
+	for _, key := range keys {
+		loaded[string(key.Blob)] = true
+	}
+	require.False(t, loaded[string(targetKey.Marshal())])
+	require.False(t, loaded[string(retainedKey.Marshal())])
+	require.True(t, loaded[string(otherKey.Marshal())], "other vault keys remain loaded")
+	require.True(t, loaded[string(externalKey.Marshal())], "unmanaged SSH keys remain loaded")
+	_, err = server.Sign(targetKey, []byte("deleted vault key"))
+	require.Error(t, err)
+	_, err = server.Sign(otherKey, []byte("other vault key"))
+	require.NoError(t, err)
+	_, err = server.Sign(externalKey, []byte("unmanaged key"))
+	require.NoError(t, err)
+}
+
 func TestManagedKeysAreIsolatedByVaultAndSupportRemoval(t *testing.T) {
 	server := NewCLI()
 	firstPublic, firstPrivate, err := ed25519.GenerateKey(rand.Reader)

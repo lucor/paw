@@ -36,6 +36,8 @@ type lifecycleAgent struct {
 	beforeAdd func()
 	removed   []string
 	revokeErr error
+	deleted   []string
+	deleteErr error
 	closed    int
 }
 
@@ -45,6 +47,14 @@ func (a *lifecycleAgent) Revoke(vaultID, sessionID string) error {
 		return a.PawAgent.Revoke(vaultID, sessionID)
 	}
 	return a.revokeErr
+}
+
+func (a *lifecycleAgent) DeleteVault(vaultID string) error {
+	a.deleted = append(a.deleted, vaultID)
+	if a.PawAgent != nil {
+		return a.PawAgent.DeleteVault(vaultID)
+	}
+	return a.deleteErr
 }
 
 func (a *lifecycleAgent) Lock(vaultID string) error {

@@ -6,6 +6,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -14,7 +15,6 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -170,15 +170,12 @@ func (a *app) confirmDeleteVault(vaultID, name string) {
 			return
 		}
 		if c := a.agentClient(); c != nil {
-			if err := c.Lock(vaultID); err != nil {
+			if err := c.DeleteVault(vaultID); err != nil {
 				a.invalidateAgentClient(err)
-				if !agent.IsConnectionError(err) {
-					a.revokeAgentSession(vaultID)
-				}
-			} else {
-				a.revokeAgentSession(vaultID)
+				slog.Warn("could not delete vault from agent", "component", "ui", "error", err)
 			}
 		}
+		delete(a.agentSessions, vaultID)
 		delete(a.unlockedVault, vaultID)
 		vaults, err := a.storage.Vaults()
 		if err != nil {

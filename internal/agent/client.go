@@ -54,6 +54,7 @@ type PawSessionExtendedAgent interface {
 	Sessions() ([]Session, error)
 	Unlock(vaultName string, key *paw.Key, lifetime time.Duration) (string, error)
 	Revoke(vaultID, sessionID string) error
+	DeleteVault(vaultID string) error
 }
 
 // PawTypeExtendedAgent reports the mode of a Paw agent.
@@ -205,6 +206,13 @@ func (c *client) Revoke(vaultID, sessionID string) error {
 	}
 	message := append([]byte{SessionActionRevoke}, payload...)
 	_, err = c.extension(SessionExtension, message)
+	return err
+}
+
+// DeleteVault removes all sessions and managed keys for vaultID.
+func (c *client) DeleteVault(vaultID string) error {
+	request := append([]byte{SessionActionDeleteVault}, []byte(vaultID)...)
+	_, err := c.extension(SessionExtension, request)
 	return err
 }
 

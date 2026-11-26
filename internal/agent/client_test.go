@@ -143,4 +143,33 @@ func Test_Client(t *testing.T) {
 		_, err = sshClient.Sign(managedPublic, []byte("removed while locked"))
 		require.Error(t, err)
 	})
+
+	t.Run("delete vault", func(t *testing.T) {
+		vault := test.CreateVault(t, s, "client-delete-vault")
+		deleteVaultID := vault.Accounts[0].ID
+		sessionID, err := client.Unlock(deleteVaultID, vault.Key(), 0)
+		require.NoError(t, err)
+		_, managedPrivate, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		managedPublic, err := ssh.NewPublicKey(managedPrivate.Public())
+		require.NoError(t, err)
+		require.NoError(t, client.AddSSHKey(managedPrivate, "managed", deleteVaultID, sessionID))
+
+		passphrase := []byte("agent passphrase")
+		require.NoError(t, server.Lock(passphrase))
+		require.NoError(t, client.DeleteVault(deleteVaultID))
+		require.NoError(t, client.DeleteVault(deleteVaultID), "deleting the same vault twice is safe")
+		require.Error(t, client.DeleteVault(""), "empty vault IDs must be rejected")
+		require.NoError(t, server.Unlock(passphrase))
+		sessions, err := client.Sessions()
+		require.NoError(t, err)
+		for _, session := range sessions {
+			require.NotEqual(t, sessionID, session.ID)
+		}
+		keys, err := sshClient.List()
+		require.NoError(t, err)
+		for _, key := range keys {
+			require.NotEqual(t, managedPublic.Marshal(), key.Blob)
+		}
+	})
 }
