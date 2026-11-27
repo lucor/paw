@@ -170,6 +170,61 @@ func TestRestoreItemNoOpDoesNotWrite(t *testing.T) {
 	require.Len(t, history.Entries, 1)
 }
 
+func TestRestoreItemRejectsStorageLockContention(t *testing.T) {
+	store, vault, item := newItemWithOneHistoryEntry(t)
+	history, err := item.History()
+	require.NoError(t, err)
+	selected := history.Entries[0]
+	itemFile := itemPath(store, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+	vaultFile := vaultPath(store, vault.Accounts[0].ID)
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	_, changed, restoreErr := store.RestoreItem(vault, item.ID, 0, &selected, 60)
+	require.ErrorIs(t, restoreErr, ErrStorageBusy)
+	require.False(t, changed)
+	require.NoError(t, lock.Close())
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	require.Equal(t, beforeVault, afterVault)
+}
+
+func TestRestoreItemRejectsStaleVault(t *testing.T) {
+	store, vault, item := newItemWithOneHistoryEntry(t)
+	history, err := item.History()
+	require.NoError(t, err)
+	selected := history.Entries[0]
+	other, err := NewFileStorage(store.Root())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, other.Close()) })
+	stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	newer, err := model.NewNote("Newer", "committed")
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, newer))
+	itemFile := itemPath(store, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+	vaultFile := vaultPath(store, vault.Accounts[0].ID)
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	_, changed, restoreErr := other.RestoreItem(stale, item.ID, 0, &selected, 60)
+	require.ErrorIs(t, restoreErr, ErrStaleVault)
+	require.False(t, changed)
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	require.Equal(t, beforeVault, afterVault)
+}
+
 func TestRestoreItemRejectsStaleSelection(t *testing.T) {
 	store, vault, item := newItemWithOneHistoryEntry(t)
 	history, err := item.History()

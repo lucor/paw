@@ -21,15 +21,12 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	pawtest "go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
 func TestAuditReadsPasswordsFromCXFItems(t *testing.T) {
 	test.NewTempApp(t)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	settings := model.PasswordSettings{Mode: paw.CustomPassword}
 	login, err := model.NewLogin("Website", "dev@example.com", "password", settings)
 	require.NoError(t, err)
@@ -40,7 +37,7 @@ func TestAuditReadsPasswordsFromCXFItems(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	for _, item := range []*model.Item{login, password, note} {
 		summary, err := item.Summary()
 		require.NoError(t, err)
@@ -386,14 +383,10 @@ func TestCreatingVaultStopsEntryUpdates(t *testing.T) {
 func TestVaultEntryListWiring(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	item, err := model.NewNote("Example", "requested note")
 	require.NoError(t, err)
 	require.NoError(t, store.StoreItem(vault, item))
@@ -422,17 +415,9 @@ func TestSwitchingVaultsClearsActiveTagFilters(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	firstKey, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	first, err := model.NewVault(firstKey, "First")
-	require.NoError(t, err)
-	secondKey, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	second, err := model.NewVault(secondKey, "Second")
-	require.NoError(t, err)
+	first := pawtest.CreateVault(t, store, "First", model.DefaultVaultAppearance())
+	second := pawtest.CreateVault(t, store, "Second", model.DefaultVaultAppearance())
 	firstID, secondID := first.Accounts[0].ID, second.Accounts[0].ID
-	require.NoError(t, store.UpdateVaultIdentity(first, "First", model.DefaultVaultAppearance()))
-	require.NoError(t, store.UpdateVaultIdentity(second, "Second", model.DefaultVaultAppearance()))
 
 	a := &app{
 		win:           window,
@@ -508,11 +493,7 @@ func TestSingleVaultUnlockControls(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	a := &app{win: window, storage: store}
 	a.main = a.makeApp()
 	window.SetContent(a.main)
@@ -565,11 +546,7 @@ func TestUnlockAddVaultOptions(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	a := &app{win: window, storage: store}
 	a.main = a.makeApp()
 	window.SetContent(a.main)
@@ -648,13 +625,15 @@ func TestSelectedVaultUnlockReturnsToList(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
+	personal := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	pawtest.CreateVault(t, store, "Work", model.DefaultVaultAppearance())
+	infos, err := store.Vaults()
 	require.NoError(t, err)
-	for i, name := range []string{"Personal", "Work"} {
-		vault, err := model.NewVault(key, name)
-		require.NoError(t, err)
-		vault.Accounts[0].ID = []string{"AAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAAAAAAAQ"}[i]
-		require.NoError(t, store.UpdateVaultIdentity(vault, name, model.DefaultVaultAppearance()))
+	personalIndex := 0
+	for i, info := range infos {
+		if info.ID == personal.Accounts[0].ID {
+			personalIndex = i
+		}
 	}
 	a := &app{win: window, storage: store}
 	a.main = a.makeApp()
@@ -662,7 +641,7 @@ func TestSelectedVaultUnlockReturnsToList(t *testing.T) {
 	window.Show()
 	for _, object := range test.LaidOutObjects(a.main) {
 		if list, ok := object.(*widget.List); ok {
-			list.Select(0)
+			list.Select(personalIndex)
 			break
 		}
 	}

@@ -78,7 +78,7 @@ func TestTransferItemValidationAndExpectedState(t *testing.T) {
 		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
 	}
 	require.NoError(t, missingHistoryItem.AddFile(file))
-	require.NoError(t, missingStore.StoreItem(missingVault, missingHistoryItem))
+	require.Error(t, missingStore.StoreItem(missingVault, missingHistoryItem))
 	valid, err := missingStore.VerifyAttachment(missingVault, missingHistoryItem.ID, file)
 	require.NoError(t, err)
 	require.False(t, valid)

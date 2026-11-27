@@ -99,6 +99,30 @@ func TestRestorePreservesItemsAndCreatesCopy(t *testing.T) {
 	require.Len(t, vaults, 2)
 }
 
+// TestRestoreRejectsStorageLockContention leaves existing vaults and directories unchanged.
+func TestRestoreRejectsStorageLockContention(t *testing.T) {
+	source, store, _ := exportFixture(t)
+	var data bytes.Buffer
+	require.NoError(t, WriteCXF(context.Background(), &data, store, source))
+	backup, err := ReadPawBackup(context.Background(), &data, "")
+	require.NoError(t, err)
+
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+	beforeEntries, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+	beforeVault := snapshotVaultFiles(t, vaultRootPath(store, source.Accounts[0].ID))
+
+	restored, err := store.Restore(context.Background(), backup, "Restored", "master")
+	require.ErrorIs(t, err, ErrStorageBusy)
+	require.Nil(t, restored)
+	afterEntries, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+	require.Equal(t, beforeEntries, afterEntries)
+	require.Equal(t, beforeVault, snapshotVaultFiles(t, vaultRootPath(store, source.Accounts[0].ID)))
+}
+
 type cancelReservedRestoreContext struct {
 	context.Context
 	cancel context.CancelFunc
@@ -108,8 +132,11 @@ type cancelReservedRestoreContext struct {
 // Err cancels as soon as restore has reserved its unpublished vault directory.
 func (c cancelReservedRestoreContext) Err() error {
 	entries, _ := os.ReadDir(c.root)
-	if len(entries) > 0 {
-		c.cancel()
+	for _, entry := range entries {
+		if entry.IsDir() {
+			c.cancel()
+			break
+		}
 	}
 	return c.Context.Err()
 }
@@ -127,7 +154,8 @@ func TestRestoreCancellationRemovesUnpublishedVault(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	entries, err := os.ReadDir(storageRootPath(store))
 	require.NoError(t, err)
-	require.Empty(t, entries)
+	require.Len(t, entries, 1)
+	require.Equal(t, storageLockFileName, entries[0].Name())
 	vaults, err := store.Vaults()
 	require.NoError(t, err)
 	require.Empty(t, vaults)
@@ -194,7 +222,8 @@ func TestRestoreRejectsUnsupportedAndUnauthenticatedInput(t *testing.T) {
 	require.Empty(t, vaults)
 	entries, err := os.ReadDir(storageRootPath(store))
 	require.NoError(t, err)
-	require.Empty(t, entries)
+	require.Len(t, entries, 1)
+	require.Equal(t, storageLockFileName, entries[0].Name())
 }
 
 func TestRestoreDetectsLateAgeIntegrityFailure(t *testing.T) {

@@ -140,7 +140,10 @@ func openAttachmentDirectory(root *os.Root, itemID string) (*os.Root, error) {
 	itemPath := filepath.Join(itemsDirectoryName, filesystemID(itemID))
 	for _, path := range []string{itemsDirectoryName, itemPath, filepath.Join(itemPath, filesDirectoryName)} {
 		info, err := root.Lstat(path)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil, errors.New("encrypted files directory is unavailable")
 		}
 	}

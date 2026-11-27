@@ -85,6 +85,16 @@ func TestDeleteVaultRemovesDirectory(t *testing.T) {
 	require.NoDirExists(t, vaultRootPath(store, id))
 }
 
+func TestDeleteVaultRejectsStorageLockContention(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	directory := vaultRootPath(store, vault.Accounts[0].ID)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	require.ErrorIs(t, store.DeleteVault(vault.Accounts[0].ID), ErrStorageBusy)
+	require.NoError(t, lock.Close())
+	require.DirExists(t, directory)
+}
+
 // TestVaultsExcludesBackups checks invalid and backup directories are not listed.
 func TestVaultsExcludesBackups(t *testing.T) {
 	fileStore := newTestFileStorage(t)
@@ -169,6 +179,66 @@ func TestRenameVaultPreservesAppearance(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Renamed again", info.Name)
 	require.Equal(t, updatedAppearance, info.Appearance)
+}
+
+func TestVaultIdentityRejectsLockContention(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		t.Run(map[bool]string{false: "appearance", true: "rename"}[rename], func(t *testing.T) {
+			store, vault := newItemStoreVault(t)
+			vaultFile := vaultPath(store, vault.Accounts[0].ID)
+			metadataFile := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), vaultMetadataFileName)
+			beforeVault, err := os.ReadFile(vaultFile)
+			require.NoError(t, err)
+			beforeMetadata, err := os.ReadFile(metadataFile)
+			require.NoError(t, err)
+			lock, err := store.acquireStorageLock()
+			require.NoError(t, err)
+			defer lock.Close()
+			if rename {
+				err = store.RenameVault(vault, "Renamed")
+			} else {
+				err = store.UpdateVaultIdentity(vault, vault.Metadata.VaultName, model.VaultAppearance{Icon: "house", Color: "orange"})
+			}
+			require.ErrorIs(t, err, ErrStorageBusy)
+			afterVault, err := os.ReadFile(vaultFile)
+			require.NoError(t, err)
+			afterMetadata, err := os.ReadFile(metadataFile)
+			require.NoError(t, err)
+			require.Equal(t, beforeVault, afterVault)
+			require.Equal(t, beforeMetadata, afterMetadata)
+		})
+	}
+}
+
+func TestVaultIdentityRejectsStaleVault(t *testing.T) {
+	for _, rename := range []bool{false, true} {
+		t.Run(map[bool]string{false: "appearance", true: "rename"}[rename], func(t *testing.T) {
+			store, vault := newItemStoreVault(t)
+			other, err := NewFileStorage(store.Root())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, other.Close()) })
+			stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			require.NoError(t, store.UpdateVaultIdentity(vault, "Externally changed", model.DefaultVaultAppearance()))
+			beforeVault, err := os.ReadFile(vaultPath(store, vault.Accounts[0].ID))
+			require.NoError(t, err)
+			metadataFile := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), vaultMetadataFileName)
+			beforeMetadata, err := os.ReadFile(metadataFile)
+			require.NoError(t, err)
+			if rename {
+				err = other.RenameVault(stale, "Rejected rename")
+			} else {
+				err = other.UpdateVaultIdentity(stale, stale.Metadata.VaultName, model.VaultAppearance{Icon: "house", Color: "orange"})
+			}
+			require.ErrorIs(t, err, ErrStaleVault)
+			afterVault, err := os.ReadFile(vaultPath(store, vault.Accounts[0].ID))
+			require.NoError(t, err)
+			afterMetadata, err := os.ReadFile(metadataFile)
+			require.NoError(t, err)
+			require.Equal(t, beforeVault, afterVault)
+			require.Equal(t, beforeMetadata, afterMetadata)
+		})
+	}
 }
 
 // TestVaultsHidesUnpublishedIDDirectories checks missing metadata keeps new folders hidden.

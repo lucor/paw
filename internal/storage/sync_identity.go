@@ -34,6 +34,28 @@ func (s *FileStorage) LoadOrCreateSyncIdentity(vault *model.Vault) (*mldsa.Publi
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, fmt.Errorf("could not read Sync identity: %w", err)
 	}
+	_ = root.Close()
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer lock.Close()
+	root, err = s.syncVaultRoot(vault)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	data, err = root.ReadFile(syncIdentityFileName)
+	if err == nil {
+		privateKey, err := decryptSyncIdentity(vault, data)
+		if err != nil {
+			return nil, nil, err
+		}
+		return privateKey.PublicKey(), privateKey, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, fmt.Errorf("could not read Sync identity: %w", err)
+	}
 	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not generate Sync identity: %w", err)
@@ -49,6 +71,11 @@ func (s *FileStorage) StoreSyncIdentity(vault *model.Vault, privateKey *mldsa.Pr
 	if privateKey == nil {
 		return fmt.Errorf("sync identity is required")
 	}
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	root, err := s.syncVaultRoot(vault)
 	if err != nil {
 		return err

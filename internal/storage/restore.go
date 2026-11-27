@@ -383,6 +383,11 @@ func (s *FileStorage) Restore(ctx context.Context, backup *PawBackup, name, pass
 	if err != nil {
 		return nil, err
 	}
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	oldID := source.Accounts[0].ID
 	id := oldID
 	for {

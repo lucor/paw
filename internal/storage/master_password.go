@@ -27,6 +27,11 @@ func (s *FileStorage) ChangeMasterPassword(ctx context.Context, id, current, nex
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	root, err := s.openVaultRoot(id)
 	if err != nil {
 		return fmt.Errorf("open protected key directory: %w", err)

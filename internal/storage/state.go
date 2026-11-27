@@ -45,9 +45,37 @@ func (s *FileStorage) ensureDeviceName(state *model.AppState) (*model.AppState, 
 		state.Settings = model.NewDefaultSettings()
 	}
 	if state.Settings.DeviceName == "" {
-		state.Settings.DeviceName = devicename.Detect()
-		if err := s.StoreAppState(state); err != nil {
+		deviceName := devicename.Detect()
+		lock, err := s.acquireStorageLock()
+		if err != nil {
+			state.Settings.DeviceName = deviceName
 			return state, fmt.Errorf("save device name: %w", err)
+		}
+		defer lock.Close()
+
+		r, err := s.root.Open(appStateFileName)
+		if err == nil {
+			persisted := &model.AppState{}
+			err = json.UnmarshalRead(r, persisted)
+			closeErr := r.Close()
+			if err != nil {
+				return state, err
+			}
+			if closeErr != nil {
+				return state, fmt.Errorf("close app state: %w", closeErr)
+			}
+			state = persisted
+		} else if !os.IsNotExist(err) {
+			return state, fmt.Errorf("could not read URI: %w", err)
+		}
+		if state.Settings == nil {
+			state.Settings = model.NewDefaultSettings()
+		}
+		if state.Settings.DeviceName == "" {
+			state.Settings.DeviceName = deviceName
+			if err := s.writeAppState(state); err != nil {
+				return state, fmt.Errorf("save device name: %w", err)
+			}
 		}
 	}
 	return state, nil
@@ -55,6 +83,16 @@ func (s *FileStorage) ensureDeviceName(state *model.AppState) (*model.AppState, 
 
 // StoreAppState store the configuration into the underlying storage
 func (s *FileStorage) StoreAppState(appState *model.AppState) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return s.writeAppState(appState)
+}
+
+// writeAppState atomically persists app state while the caller holds the storage lock.
+func (s *FileStorage) writeAppState(appState *model.AppState) error {
 	return atomicWrite(s.root, appStateFileName, func(w io.Writer) error {
 		return json.MarshalWrite(w, appState, json.Deterministic(true), json.FormatNilSliceAsNull(true))
 	})

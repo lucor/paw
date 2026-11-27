@@ -80,11 +80,19 @@ func (s *FileStorage) VerifyAttachment(vault *model.Vault, itemID string, file c
 // ReceiveAttachment publishes a verified blob with its original ID, without replacement.
 // It returns true only when this call creates the blob.
 func (s *FileStorage) ReceiveAttachment(vault *model.Vault, itemID string, file cxf.File, src io.Reader) (bool, error) {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
 	root, err := s.syncVaultRoot(vault)
 	if err != nil {
 		return false, err
 	}
 	defer root.Close()
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return false, err
+	}
 	exists, err := s.VerifyAttachment(vault, itemID, file)
 	if err != nil {
 		return false, err
@@ -94,7 +102,7 @@ func (s *FileStorage) ReceiveAttachment(vault *model.Vault, itemID string, file 
 	}
 	_, _, err = storeVerifiedAttachment(root, vault.Key(), itemID, file.ID, src, &file)
 	if err != nil {
-		cleanupErr := s.CleanupAttachments(vault, itemID, []string{file.ID})
+		cleanupErr := s.cleanupAttachments(root, vault, itemID, []string{file.ID})
 		return false, errors.Join(err, cleanupErr)
 	}
 	return true, nil
@@ -102,6 +110,11 @@ func (s *FileStorage) ReceiveAttachment(vault *model.Vault, itemID string, file 
 
 // CleanupAttachments removes only supplied IDs unused by the committed item and History.
 func (s *FileStorage) CleanupAttachments(vault *model.Vault, itemID string, created []string) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	root, err := s.syncVaultRoot(vault)
 	if err != nil {
 		return err
@@ -110,6 +123,14 @@ func (s *FileStorage) CleanupAttachments(vault *model.Vault, itemID string, crea
 	if !isVaultID(itemID) {
 		return fmt.Errorf("invalid item ID")
 	}
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return err
+	}
+	return s.cleanupAttachments(root, vault, itemID, created)
+}
+
+// cleanupAttachments removes supplied IDs unused by the committed Item and History.
+func (s *FileStorage) cleanupAttachments(root *os.Root, vault *model.Vault, itemID string, created []string) error {
 	referenced := make(map[string]bool)
 	if vaultHasItem(vault, itemID) {
 		item, err := s.LoadItem(vault, itemID)

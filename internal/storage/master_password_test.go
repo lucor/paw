@@ -5,9 +5,12 @@ package storage
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestChangeMasterPasswordValidatesBeforeStorage(t *testing.T) {
@@ -34,4 +37,20 @@ func TestChangeMasterPasswordValidatesBeforeStorage(t *testing.T) {
 			require.ErrorContains(t, err, testCase.want)
 		})
 	}
+}
+
+func TestChangeMasterPasswordRejectsStorageLockContention(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault := test.CreateVaultWithPassword(t, store, "Personal", "current-password")
+	protectedKey := keyPath(store, vault.Accounts[0].ID)
+	before, err := os.ReadFile(protectedKey)
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+	err = store.ChangeMasterPassword(context.Background(), vault.Accounts[0].ID, "current-password", "next-password")
+	require.ErrorIs(t, err, ErrStorageBusy)
+	after, err := os.ReadFile(protectedKey)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }

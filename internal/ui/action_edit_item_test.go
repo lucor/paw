@@ -22,17 +22,13 @@ import (
 func TestDeleteItemUsesSharedDestructiveConfirmation(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	item, err := model.NewPassword("GitHub", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	require.NoError(t, store.StoreItem(vault, item))
 	a := &app{win: window, vault: vault, storage: store}
 

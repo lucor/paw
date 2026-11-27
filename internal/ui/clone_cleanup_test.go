@@ -20,7 +20,8 @@ func TestFailedCloneDeletesVaultAndRestoresView(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	vault := test.CreateVault(t, store, "Clone")
+	vault, marker, err := store.CreateCloneVault("Clone", "password")
+	require.NoError(t, err)
 	id := vault.Accounts[0].ID
 	window := test.NewTempWindow(t, nil)
 	previous := widget.NewLabel("Previous")
@@ -34,6 +35,7 @@ func TestFailedCloneDeletesVaultAndRestoresView(t *testing.T) {
 	}
 	run := &syncConnectRun{
 		cloneCreatedVault:   vault,
+		cloneMarker:         marker,
 		previousMainContent: previous,
 	}
 	require.NoError(t, a.cleanupFailedClone(run, nil))

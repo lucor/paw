@@ -217,6 +217,34 @@ func TestAttachmentSaveRejectsCorruptionWithoutPublishingTemporary(t *testing.T)
 
 }
 
+func TestOpenAttachmentDirectoryRejectsMissingAndUnsafePaths(t *testing.T) {
+	t.Run("missing directory", func(t *testing.T) {
+		_, root, itemID, _ := newAttachmentSaveRoot(t)
+		_, err := openAttachmentDirectory(root, itemID)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("non-directory entry", func(t *testing.T) {
+		_, root, itemID, _ := newAttachmentSaveRoot(t)
+		filesPath := filepath.Join(itemsDirectoryName, filesystemID(itemID), filesDirectoryName)
+		require.NoError(t, root.WriteFile(filesPath, nil, 0600))
+		_, err := openAttachmentDirectory(root, itemID)
+		require.Error(t, err)
+	})
+
+	t.Run("symbolic link", func(t *testing.T) {
+		_, root, itemID, _ := newAttachmentSaveRoot(t)
+		itemPath := filepath.Join(itemsDirectoryName, filesystemID(itemID))
+		require.NoError(t, root.Mkdir(filepath.Join(itemPath, "target"), 0700))
+		err := root.Symlink("target", filepath.Join(itemPath, filesDirectoryName))
+		if err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		_, err = openAttachmentDirectory(root, itemID)
+		require.Error(t, err)
+	})
+}
+
 // newAttachmentSaveRoot creates the real application/storage/vault layout without password derivation.
 func newAttachmentSaveRoot(t *testing.T) (*FileStorage, *os.Root, string, *paw.Key) {
 	t.Helper()

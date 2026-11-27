@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,6 +34,43 @@ func TestCreateVaultWithKeyStoresTheProvidedKey(t *testing.T) {
 	loadedVault, err = store.LoadVault(vault.Accounts[0].ID, loadedKey)
 	require.NoError(t, err)
 	require.Equal(t, "Personal", loadedVault.Metadata.VaultName)
+}
+
+func TestCreateVaultWithKeyRejectsStorageLockContention(t *testing.T) {
+	store := newTestFileStorage(t)
+	key, err := paw.GenerateKey()
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+	before, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+	vault, createErr := store.CreateVaultWithKey("Personal", key)
+	require.ErrorIs(t, createErr, ErrStorageBusy)
+	require.Nil(t, vault)
+	after, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func TestSaveVaultKeyRejectsStorageLockContention(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault := test.CreateVaultWithPassword(t, store, "Personal", "current-password")
+	key, err := paw.GenerateKey()
+	require.NoError(t, err)
+	recipient, err := test.NewPasswordRecipient("next-password")
+	require.NoError(t, err)
+	protectedKey := keyPath(store, vault.Accounts[0].ID)
+	before, err := os.ReadFile(protectedKey)
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+	err = store.SaveVaultKey(vault.Accounts[0].ID, key, recipient)
+	require.ErrorIs(t, err, ErrStorageBusy)
+	after, err := os.ReadFile(protectedKey)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }
 
 // TestDecryptVault checks encrypted files decode as complete CXF vaults.

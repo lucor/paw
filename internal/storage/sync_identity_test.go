@@ -109,6 +109,40 @@ func TestStoreSyncIdentityPreservesExistingIdentity(t *testing.T) {
 	require.True(t, identity.Equal(loaded))
 }
 
+func TestLoadExistingSyncIdentityDuringStorageLockContention(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault := test.CreateVault(t, store, "Personal")
+	publicKey, privateKey, err := store.LoadOrCreateSyncIdentity(vault)
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+
+	loadedPublicKey, loadedPrivateKey, err := store.LoadOrCreateSyncIdentity(vault)
+	require.NoError(t, err)
+	require.True(t, publicKey.Equal(loadedPublicKey))
+	require.True(t, privateKey.Equal(loadedPrivateKey))
+}
+
+func TestSyncIdentityWritesRejectStorageLockContention(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault := test.CreateVault(t, store, "Personal")
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+	before := snapshotVaultFiles(t, vaultRootPath(store, vault.Accounts[0].ID))
+
+	_, _, err = store.LoadOrCreateSyncIdentity(vault)
+	require.ErrorIs(t, err, ErrStorageBusy)
+	require.Equal(t, before, snapshotVaultFiles(t, vaultRootPath(store, vault.Accounts[0].ID)))
+
+	err = store.StoreSyncIdentity(vault, privateKey)
+	require.ErrorIs(t, err, ErrStorageBusy)
+	require.Equal(t, before, snapshotVaultFiles(t, vaultRootPath(store, vault.Accounts[0].ID)))
+}
+
 func TestSyncIdentityRequiresUnlockedVaultAndRejectsCorruption(t *testing.T) {
 	store := newTestFileStorage(t)
 	vault := test.CreateVault(t, store, "Personal")

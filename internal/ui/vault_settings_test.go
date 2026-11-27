@@ -19,6 +19,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	pawtest "go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -128,14 +129,10 @@ func TestDeleteLastVaultSuccessNavigatesToAddVault(t *testing.T) {
 func TestDeleteVaultUsesAgentDeleteAndPreservesOtherAuthorization(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	vaultID := vault.Accounts[0].ID
 	sessionID := "gui-session"
 	otherVaultID := "other-vault"
@@ -212,14 +209,10 @@ func TestDeleteVaultAgentErrorsDoNotUndoStorageDeletion(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			test.NewTempApp(t)
 			window := test.NewTempWindow(t, nil)
-			key, err := paw.MakeOneTimeKey()
-			require.NoError(t, err)
-			vault, err := model.NewVault(key, "Personal")
-			require.NoError(t, err)
 			store, err := storage.NewFileStorage(t.TempDir())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+			vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 			vaultID := vault.Accounts[0].ID
 			client := &lifecycleAgent{deleteErr: testCase.err}
 			otherVaultID := "other-vault"
@@ -262,18 +255,12 @@ func testDeleteVaultNavigation(t *testing.T, keepWork bool, expectedLabel string
 	t.Helper()
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	if keepWork {
-		work, err := model.NewVault(key, "Work")
-		require.NoError(t, err)
-		require.NoError(t, store.UpdateVaultIdentity(work, "Work", model.DefaultVaultAppearance()))
+		pawtest.CreateVault(t, store, "Work", model.DefaultVaultAppearance())
 	}
 	id := vault.Accounts[0].ID
 	a := &app{win: window, main: container.NewVScroll(nil), storage: store, vault: vault, vaultID: id, settingsVaultID: id, unlockedVault: map[string]*model.Vault{id: vault}}
@@ -318,14 +305,10 @@ func deleteVaultConfirmationButton(t *testing.T, window fyne.Window, text string
 func TestVaultIdentitySaveUpdatesSelectorAndPreservesSection(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	id := vault.Accounts[0].ID
 	a := &app{win: window, main: container.NewVScroll(nil), storage: store, vault: vault, vaultID: id, vaultSection: 1, unlockedVault: map[string]*model.Vault{id: vault}, filter: make(map[string]*vaultFilterOptions)}
 	a.showVaultSettingsView()
@@ -339,7 +322,7 @@ func TestVaultIdentitySaveUpdatesSelectorAndPreservesSection(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, infos, 1)
 	require.Equal(t, "Work", infos[0].Name)
-	stored, err := store.LoadVault(id, key)
+	stored, err := store.LoadVault(id, vault.Key())
 	require.NoError(t, err)
 	require.Equal(t, "Work", stored.Metadata.VaultName)
 	require.Equal(t, "Work", vault.Metadata.VaultName)

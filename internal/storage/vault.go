@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +23,36 @@ import (
 func (s *FileStorage) DeleteVault(vaultID string) error {
 	if !isVaultID(vaultID) {
 		return fmt.Errorf("invalid vault ID")
+	}
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	vaultRoot, err := s.openVaultRoot(vaultID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	marker, markerErr := vaultRoot.OpenFile(clonePendingFileName, os.O_RDWR, 0)
+	if markerErr == nil {
+		if err := tryLockStorageFile(marker); err != nil {
+			_ = marker.Close()
+			_ = vaultRoot.Close()
+			return err
+		}
+		if err := marker.Close(); err != nil {
+			_ = vaultRoot.Close()
+			return err
+		}
+	} else if !errors.Is(markerErr, os.ErrNotExist) {
+		_ = vaultRoot.Close()
+		return markerErr
+	}
+	if err := vaultRoot.Close(); err != nil {
+		return err
 	}
 	if err := s.root.RemoveAll(vaultDirectory(vaultID)); err != nil {
 		return fmt.Errorf("could not delete the vault: %w", err)
@@ -67,25 +96,23 @@ func (s *FileStorage) Vaults() ([]model.VaultInfo, error) {
 			continue
 		}
 		name := entry.Name()
-		if before, ok := strings.CutSuffix(name, identityBackupSuffix); ok {
-			name = before
-			if !isFilesystemVaultID(name) {
-				continue
-			}
-			activeExists, err := s.directoryExists(filepath.Join(storageRootName, name))
-			if err != nil {
-				return nil, err
-			}
-			if activeExists {
-				continue
-			}
-		}
 		if !isFilesystemVaultID(name) {
 			continue
 		}
 		vaultRoot, err := s.openNamedVaultRoot(entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("could not open vault directory: %w", err)
+		}
+		_, markerErr := vaultRoot.Lstat(clonePendingFileName)
+		if markerErr == nil {
+			if err := vaultRoot.Close(); err != nil {
+				return nil, fmt.Errorf("could not close pending clone vault: %w", err)
+			}
+			continue
+		}
+		if !errors.Is(markerErr, os.ErrNotExist) {
+			closeErr := vaultRoot.Close()
+			return nil, errors.Join(fmt.Errorf("could not inspect clone marker: %w", markerErr), closeErr)
 		}
 		data, readErr := vaultRoot.ReadFile(vaultMetadataFileName)
 		closeErr := vaultRoot.Close()
@@ -115,12 +142,14 @@ func (s *FileStorage) CreateVault(name, password string, appearances ...model.Va
 	if err != nil {
 		return nil, err
 	}
-	return s.createVaultWithKey(name, key, recipient, false, appearances...)
+	vault, _, err := s.createVaultWithKey(name, key, recipient, false, appearances...)
+	return vault, err
 }
 
 // CreateVaultWithKey creates a vault encrypted with the supplied Paw key.
 func (s *FileStorage) CreateVaultWithKey(name string, key *paw.Key, appearances ...model.VaultAppearance) (*model.Vault, error) {
-	return s.createVaultWithKey(name, key, nil, false, appearances...)
+	vault, _, err := s.createVaultWithKey(name, key, nil, false, appearances...)
+	return vault, err
 }
 
 // SaveVaultKey protects a vault's Paw key for password-based unlocking.
@@ -135,6 +164,11 @@ func (s *FileStorage) SaveVaultKey(vaultID string, key *paw.Key, recipient *age.
 	if err := key.WriteEncrypted(&keyData, recipient); err != nil {
 		return fmt.Errorf("could not protect vault key: %w", err)
 	}
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	vaultRoot, err := s.openVaultRoot(vaultID)
 	if err != nil {
 		return fmt.Errorf("could not open vault directory: %w", err)
@@ -146,81 +180,112 @@ func (s *FileStorage) SaveVaultKey(vaultID string, key *paw.Key, recipient *age.
 	})
 }
 
-// CreateCloneVault creates a vault marked for removal until the clone completes.
-func (s *FileStorage) CreateCloneVault(name, password string, appearances ...model.VaultAppearance) (*model.Vault, error) {
+// CreateCloneVault creates a pending clone and returns its locked marker handle.
+// The caller must pass the handle to CompleteClone or DeleteCloneVault.
+func (s *FileStorage) CreateCloneVault(name, password string, appearances ...model.VaultAppearance) (*model.Vault, *os.File, error) {
 	return s.createVault(name, password, true, appearances...)
 }
 
-func (s *FileStorage) createVault(name, password string, clonePending bool, appearances ...model.VaultAppearance) (*model.Vault, error) {
+func (s *FileStorage) createVault(name, password string, clonePending bool, appearances ...model.VaultAppearance) (*model.Vault, *os.File, error) {
 	key, err := paw.GenerateKey()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recipient, err := age.NewScryptRecipient(password)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return s.createVaultWithKey(name, key, recipient, clonePending, appearances...)
 }
 
-func (s *FileStorage) createVaultWithKey(name string, key *paw.Key, recipient *age.ScryptRecipient, clonePending bool, appearances ...model.VaultAppearance) (*model.Vault, error) {
+func (s *FileStorage) createVaultWithKey(name string, key *paw.Key, recipient *age.ScryptRecipient, clonePending bool, appearances ...model.VaultAppearance) (result *model.Vault, cloneMarker *os.File, resultErr error) {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer lock.Close()
+	var vaultID string
+	vaultCreated := false
+	var markerHandle *os.File
+	defer func() {
+		if !clonePending || resultErr == nil {
+			return
+		}
+		if markerHandle != nil {
+			resultErr = errors.Join(resultErr, markerHandle.Close())
+			markerHandle = nil
+		}
+		if vaultCreated {
+			resultErr = errors.Join(resultErr, s.root.RemoveAll(vaultDirectory(vaultID)))
+		}
+	}()
 	if key == nil {
-		return nil, fmt.Errorf("key is required")
+		return nil, nil, fmt.Errorf("key is required")
 	}
 	vault, err := model.NewVault(key, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	id := vault.Accounts[0].ID
-	if err := s.root.Mkdir(vaultDirectory(id), 0o700); err != nil {
-		return nil, fmt.Errorf("could not create vault directory: %w", err)
+	vaultID = vault.Accounts[0].ID
+	if err := s.root.Mkdir(vaultDirectory(vaultID), 0o700); err != nil {
+		return nil, nil, fmt.Errorf("could not create vault directory: %w", err)
 	}
-	vaultRoot, err := s.openVaultRoot(id)
+	vaultCreated = true
+	vaultRoot, err := s.openVaultRoot(vaultID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer vaultRoot.Close()
 	if clonePending {
-		marker, err := vaultRoot.OpenFile(clonePendingFileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		markerHandle, err = vaultRoot.OpenFile(clonePendingFileName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 		if err != nil {
-			return nil, fmt.Errorf("could not mark incomplete clone: %w", err)
+			return nil, nil, fmt.Errorf("could not mark incomplete clone: %w", err)
 		}
-		if err := marker.Close(); err != nil {
-			return nil, fmt.Errorf("could not close incomplete clone marker: %w", err)
+		if err := tryLockStorageFile(markerHandle); err != nil {
+			closeErr := markerHandle.Close()
+			markerHandle = nil
+			return nil, nil, errors.Join(fmt.Errorf("could not lock incomplete clone marker: %w", err), closeErr)
 		}
 	}
 	if err := vaultRoot.Mkdir(itemsDirectoryName, 0o700); err != nil {
-		return nil, fmt.Errorf("could not create item storage directory: %w", err)
+		return nil, nil, fmt.Errorf("could not create item storage directory: %w", err)
 	}
 	if err := vaultRoot.Mkdir(identitiesDirectoryName, 0o700); err != nil {
-		return nil, fmt.Errorf("could not create identity storage directory: %w", err)
+		return nil, nil, fmt.Errorf("could not create identity storage directory: %w", err)
 	}
 	if recipient != nil {
 		var keyData bytes.Buffer
 		if err := key.WriteEncrypted(&keyData, recipient); err != nil {
-			return nil, fmt.Errorf("could not protect vault key: %w", err)
+			return nil, nil, fmt.Errorf("could not protect vault key: %w", err)
 		}
 		if err := atomicWrite(vaultRoot, scryptIdentityPath(), func(w io.Writer) error {
 			_, err := w.Write(keyData.Bytes())
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("could not store vault key: %w", err)
+			return nil, nil, fmt.Errorf("could not store vault key: %w", err)
 		}
 	}
 	if err := s.storeEncryptedInRoot(vaultRoot, vaultFileName, vault.Key(), vault); err != nil {
-		return nil, fmt.Errorf("could not store vault: %w", err)
+		return nil, nil, fmt.Errorf("could not store vault: %w", err)
 	}
-	info := model.VaultInfo{ID: id, Name: name, Appearance: requestedVaultAppearance(appearances)}
+	info := model.VaultInfo{ID: vaultID, Name: name, Appearance: requestedVaultAppearance(appearances)}
 	if err := atomicWrite(vaultRoot, vaultMetadataFileName, func(w io.Writer) error { return writeVaultMetadata(w, info) }); err != nil {
-		return nil, fmt.Errorf("could not publish vault metadata: %w", err)
+		return nil, nil, fmt.Errorf("could not publish vault metadata: %w", err)
 	}
-	return vault, nil
+	return vault, markerHandle, nil
 }
 
 // LoadVault reads and decrypts a vault.
 func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, error) {
 	if !isVaultID(vaultID) {
 		return nil, fmt.Errorf("invalid vault ID")
+	}
+	lock, lockErr := s.acquireStorageLock()
+	if lockErr != nil && !errors.Is(lockErr, ErrStorageBusy) {
+		return nil, lockErr
+	}
+	if lockErr == nil {
+		defer lock.Close()
 	}
 	data, err := s.readVaultData(vaultID, key)
 	if err != nil {
@@ -233,8 +298,11 @@ func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, err
 	if vault.Accounts[0].ID != vaultID {
 		return nil, fmt.Errorf("vault ID does not match requested ID")
 	}
-	if err := s.migrateItemLayout(vault); err != nil {
-		return nil, fmt.Errorf("could not migrate vault item storage: %w", err)
+	if err := s.validateItemLayout(vault); err != nil {
+		return nil, fmt.Errorf("could not validate vault item storage: %w", err)
+	}
+	if errors.Is(lockErr, ErrStorageBusy) {
+		return vault, nil
 	}
 	root, err := s.openVaultRoot(vaultID)
 	if err != nil {
@@ -257,11 +325,31 @@ func (s *FileStorage) readVaultData(vaultID string, key *paw.Key) ([]byte, error
 
 // RenameVault updates the encrypted vault name and its catalog entry.
 func (s *FileStorage) RenameVault(vault *model.Vault, name string) error {
-	return s.UpdateVaultIdentity(vault, name, s.vaultAppearance(vault.Accounts[0].ID))
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return err
+	}
+	return s.updateVaultIdentity(vault, name, s.vaultAppearance(vault.Accounts[0].ID))
 }
 
 // UpdateVaultIdentity updates the encrypted name and public appearance metadata.
 func (s *FileStorage) UpdateVaultIdentity(vault *model.Vault, name string, appearance model.VaultAppearance) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return err
+	}
+	return s.updateVaultIdentity(vault, name, appearance)
+}
+
+func (s *FileStorage) updateVaultIdentity(vault *model.Vault, name string, appearance model.VaultAppearance) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("vault name is required")
 	}

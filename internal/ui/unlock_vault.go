@@ -121,12 +121,6 @@ func (u *UnlockVault) unlock() {
 
 	password := u.password.Text
 	u.unlockDone = make(chan struct{})
-	needsMigration, err := u.store.VaultKeyNeedsMigration(u.info.ID)
-	if err != nil {
-		u.showError(err)
-		close(u.unlockDone)
-		return
-	}
 	u.password.Disable()
 	u.button.Disable()
 	u.passwordError.Hide()
@@ -134,11 +128,7 @@ func (u *UnlockVault) unlock() {
 	u.activity.Show()
 	u.activity.Start()
 	u.message.Importance = widget.MediumImportance
-	if needsMigration {
-		u.message.SetText("Upgrading vault encryption…")
-	} else {
-		u.message.SetText("Unlocking vault…")
-	}
+	u.message.SetText("Unlocking vault…")
 	u.message.Show()
 	u.Refresh()
 

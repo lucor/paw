@@ -24,8 +24,16 @@ import (
 
 // AddAttachment encrypts and commits one attachment through the normal Item history flow.
 func (s *FileStorage) AddAttachment(vault *model.Vault, itemID, name string, src io.Reader) (cxf.File, error) {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return cxf.File{}, err
+	}
+	defer lock.Close()
 	if vault == nil || vault.Key() == nil {
 		return cxf.File{}, fmt.Errorf("cannot add attachment: unlocked vault is required")
+	}
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return cxf.File{}, err
 	}
 	current, err := s.LoadItem(vault, itemID)
 	if err != nil {
@@ -61,7 +69,7 @@ func (s *FileStorage) AddAttachment(vault *model.Vault, itemID, name string, src
 	if !changed {
 		return cxf.File{}, fmt.Errorf("attachment did not change Item")
 	}
-	if err := s.StoreItem(vault, updated); err != nil {
+	if err := s.storeItem(vault, updated); err != nil {
 		return cxf.File{}, fmt.Errorf("cannot commit attachment: %w", err)
 	}
 	return file, nil
@@ -116,8 +124,16 @@ func (s *FileStorage) SaveAttachment(vault *model.Vault, itemID, fileID, destina
 
 // RemoveAttachment removes one file credential and records the change in Item history.
 func (s *FileStorage) RemoveAttachment(vault *model.Vault, itemID, fileID string) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if vault == nil || vault.Key() == nil {
 		return fmt.Errorf("cannot remove attachment: unlocked vault is required")
+	}
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return err
 	}
 	current, err := s.LoadItem(vault, itemID)
 	if err != nil {
@@ -136,7 +152,7 @@ func (s *FileStorage) RemoveAttachment(vault *model.Vault, itemID, fileID string
 	if !changed {
 		return nil
 	}
-	return s.StoreItem(vault, updated)
+	return s.storeItem(vault, updated)
 }
 
 const (
@@ -194,6 +210,11 @@ func loadItemInRoot(root *os.Root, vault *model.Vault, itemID, stateHash string)
 
 // StoreItem saves a CXF item and updates its vault summary.
 func (s *FileStorage) StoreItem(vault *model.Vault, item *model.Item) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	return s.storeItem(vault, item)
 }
 
@@ -207,6 +228,11 @@ func (s *FileStorage) RestoreItem(
 	expected *model.HistoryEntry,
 	now uint64,
 ) (*model.Item, bool, error) {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return nil, false, err
+	}
+	defer lock.Close()
 	if vault == nil {
 		return nil, false, fmt.Errorf("cannot restore item: vault is required")
 	}
@@ -215,6 +241,9 @@ func (s *FileStorage) RestoreItem(
 	}
 	if !vaultHasItem(vault, itemID) {
 		return nil, false, fmt.Errorf("cannot restore item: item is not in the vault")
+	}
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return nil, false, err
 	}
 	current, err := s.LoadItem(vault, itemID)
 	if err != nil {
@@ -227,24 +256,15 @@ func (s *FileStorage) RestoreItem(
 	if !changed {
 		return current, false, nil
 	}
-	root, err := s.openVaultRoot(vault.Accounts[0].ID)
-	if err != nil {
-		return nil, false, err
-	}
-	err = verifyItemAttachments(root, vault.Key(), restored)
-	_ = root.Close()
-	if err != nil {
-		return nil, false, fmt.Errorf("cannot restore Item with unavailable attachments: %w", err)
-	}
-	if err := s.StoreItem(vault, restored); err != nil {
+	if err := s.storeItem(vault, restored); err != nil {
 		return nil, false, fmt.Errorf("cannot persist restored item: %w", err)
 	}
 	return restored, true, nil
 }
 
-// verifyItemAttachments authenticates every blob referenced by an Item before restoring it.
+// verifyItemAttachments authenticates every blob referenced by an Item.
 func verifyItemAttachments(root *os.Root, key *paw.Key, item *model.Item) error {
-	files, err := item.Files()
+	files, err := itemAttachmentReferences(item)
 	if err != nil {
 		return err
 	}
@@ -291,12 +311,18 @@ func (s *FileStorage) storeItem(vault *model.Vault, item *model.Item) error {
 	if err := item.Validate(); err != nil {
 		return fmt.Errorf("could not prepare item: %w", err)
 	}
+	if err := s.checkVaultCurrent(vault); err != nil {
+		return err
+	}
 	id := vault.Accounts[0].ID
 	root, err := s.openVaultRoot(id)
 	if err != nil {
 		return fmt.Errorf("could not open vault: %w", err)
 	}
 	defer root.Close()
+	if err := verifyItemAttachments(root, vault.Key(), item); err != nil {
+		return fmt.Errorf("cannot store Item with unavailable attachments: %w", err)
+	}
 
 	updated, err := prepareItemVault(vault, item)
 	if err != nil {
@@ -348,8 +374,16 @@ func (s *FileStorage) storeItem(vault *model.Vault, item *model.Item) error {
 
 // deleteItem commits removal of the summary before cleaning up physical versions.
 func (s *FileStorage) deleteItem(vault *model.Vault, itemID string) error {
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	updated, err := prepareItemDeleteVault(vault, itemID)
 	if err != nil {
+		return err
+	}
+	if err := s.checkVaultCurrent(vault); err != nil {
 		return err
 	}
 	id := updated.Accounts[0].ID

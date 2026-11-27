@@ -81,12 +81,6 @@ func (cmd *UnlockCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-	if key.Migrated() {
-		if err := base.Infof("Upgraded vault encryption to post-quantum age.\n"); err != nil {
-			return err
-		}
-	}
-
 	vault, err := base.loadVault(key)
 	if err != nil {
 		return err

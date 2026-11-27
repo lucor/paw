@@ -113,14 +113,21 @@ func (cmd *SyncCmd) runClone(ctx context.Context) (result error) {
 	if err := cmd.Infof("Creating %s...\n", safeTerminalText(cloneName)); err != nil {
 		return err
 	}
-	vault, err := cmd.storage.CreateCloneVault(cloneName, password)
+	vault, marker, err := cmd.storage.CreateCloneVault(cloneName, password)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if !successful {
-			if err := cmd.storage.DeleteVault(vault.Accounts[0].ID); err != nil {
-				result = errors.Join(result, fmt.Errorf("delete incomplete clone: %w", err))
+			var deleteErr error
+			if marker != nil {
+				deleteErr = cmd.storage.DeleteCloneVault(vault.Accounts[0].ID, marker)
+				marker = nil
+			} else {
+				deleteErr = cmd.storage.DeleteVault(vault.Accounts[0].ID)
+			}
+			if deleteErr != nil {
+				result = errors.Join(result, fmt.Errorf("delete incomplete clone: %w", deleteErr))
 			}
 		}
 	}()
@@ -168,8 +175,10 @@ func (cmd *SyncCmd) runClone(ctx context.Context) (result error) {
 	if err != nil {
 		return fmt.Errorf("clone interrupted after %d of %d items: %w", len(execution.Completed), len(plan.Entries), err)
 	}
-	if err := cmd.storage.CompleteClone(vault.Accounts[0].ID); err != nil {
-		return fmt.Errorf("complete cloned vault: %w", err)
+	completeErr := cmd.storage.CompleteClone(vault.Accounts[0].ID, marker)
+	marker = nil
+	if completeErr != nil {
+		return fmt.Errorf("complete cloned vault: %w", completeErr)
 	}
 	successful = true
 	return nil

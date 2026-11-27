@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -85,6 +86,7 @@ type syncConnectRun struct {
 	previousVaultID         string
 	previousMainContent     fyne.CanvasObject
 	cloneCreatedVault       *model.Vault
+	cloneMarker             *os.File
 	cloneSucceeded          bool
 	cloneCleanupFailed      bool
 	clonePairingRemoved     bool
@@ -1051,18 +1053,20 @@ func (a *app) createCloneVault(run *syncConnectRun, name, password string) {
 		a.finishCloneCreation(run, err)
 		return
 	}
-	vault, err := a.storage.CreateCloneVault(name, password)
+	vault, marker, err := a.storage.CreateCloneVault(name, password)
 	if err != nil {
 		a.finishCloneCreation(run, err)
 		return
 	}
 	run.cloneCreatedVault = vault
+	run.cloneMarker = marker
 	if err := run.session.AttachCloneVault(vault); err != nil {
-		if deleteErr := a.storage.DeleteVault(vault.Accounts[0].ID); deleteErr != nil {
+		if deleteErr := a.storage.DeleteCloneVault(vault.Accounts[0].ID, run.cloneMarker); deleteErr != nil {
 			err = errors.Join(err, deleteErr)
 		} else {
 			run.cloneCreatedVault = nil
 		}
+		run.cloneMarker = nil
 		a.finishCloneCreation(run, err)
 		return
 	}
@@ -1523,7 +1527,9 @@ func (a *app) executeSyncTransfer(run *syncConnectRun) {
 			}
 		} else {
 			if vault := run.cloneCreatedVault; vault != nil {
-				if completeErr := a.storage.CompleteClone(vault.Accounts[0].ID); completeErr != nil {
+				completeErr := a.storage.CompleteClone(vault.Accounts[0].ID, run.cloneMarker)
+				run.cloneMarker = nil
+				if completeErr != nil {
 					err = fmt.Errorf("could not complete cloned vault: %w", completeErr)
 					cleanupErr := a.cleanupFailedClone(run, run.session)
 					if cleanupErr != nil {
@@ -1577,7 +1583,14 @@ func (a *app) cleanupFailedClone(run *syncConnectRun, session *pawsync.Session) 
 	var cleanupErr error
 	if vault := run.cloneCreatedVault; vault != nil {
 		vaultID := vault.Accounts[0].ID
-		if err := a.storage.DeleteVault(vaultID); err != nil {
+		var err error
+		if run.cloneMarker != nil {
+			err = a.storage.DeleteCloneVault(vaultID, run.cloneMarker)
+			run.cloneMarker = nil
+		} else {
+			err = a.storage.DeleteVault(vaultID)
+		}
+		if err != nil {
 			run.cloneCleanupFailed = true
 			cleanupErr = errors.Join(cleanupErr, err)
 			slog.Error("could not delete incomplete Clone vault", "component", "ui.sync", "error", err)

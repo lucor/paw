@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 
 	"fyne.io/fyne/v2"
 	"go.lucor.dev/paw/internal/paw"
@@ -20,8 +19,7 @@ import (
 
 // FileStorage stores encrypted vault data in one local application directory.
 type FileStorage struct {
-	root        *os.Root
-	syncPeersMu sync.Mutex
+	root *os.Root
 }
 
 // NewFileStorage opens an application directory and keeps its root open. An empty

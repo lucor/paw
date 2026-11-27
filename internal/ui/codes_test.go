@@ -20,6 +20,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	pawtest "go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -204,17 +205,12 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	firstLogin := codeLoginFixture(t, "GitHub", true)
 	firstLogin.Metadata.Favicon = &model.Favicon{Host: "github.com"}
 	secondLogin := codeLoginFixture(t, "Other login", false)
-	firstVault := codeVaultFixture(t, "Personal", firstLogin, secondLogin)
 	workLogin := codeLoginFixture(t, "Work Git", true)
-	secondVault := codeVaultFixture(t, "Work", workLogin)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	for _, vault := range []*model.Vault{firstVault, secondVault} {
-		// Storage creates summaries with committed version hashes.
-		vault.Accounts[0].Items = vault.Accounts[0].Items[:0]
-		require.NoError(t, store.UpdateVaultIdentity(vault, vault.Metadata.VaultName, model.DefaultVaultAppearance()))
-	}
+	firstVault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	secondVault := pawtest.CreateVault(t, store, "Work", model.DefaultVaultAppearance())
 	require.NoError(t, store.StoreItem(firstVault, firstLogin))
 	require.NoError(t, store.StoreItem(firstVault, secondLogin))
 	require.NoError(t, store.StoreItem(secondVault, workLogin))
@@ -258,20 +254,6 @@ func codeLoginFixture(t *testing.T, title string, withTOTP bool) *model.Item {
 		item.Credentials = append(item.Credentials, raw)
 	}
 	return item
-}
-
-func codeVaultFixture(t *testing.T, name string, items ...*model.Item) *model.Vault {
-	t.Helper()
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, name)
-	require.NoError(t, err)
-	for _, item := range items {
-		summary, err := item.Summary()
-		require.NoError(t, err)
-		vault.Accounts[0].Items = append(vault.Accounts[0].Items, *summary)
-	}
-	return vault
 }
 
 func testTOTPCredential() cxf.TOTP {

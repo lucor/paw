@@ -26,7 +26,6 @@ func (s *FileStorage) LogFilePath() string { return logFilePath(s) }
 const (
 	storageRootName         = "storage"
 	vaultBackupSuffix       = ".bck"
-	keyFileName             = "key.age"
 	identitiesDirectoryName = "identities"
 	identityFileName        = "scrypt.age"
 	vaultFileName           = "vault.age"
@@ -36,6 +35,7 @@ const (
 	clonePendingFileName    = "clone-pending"
 	appStateFileName        = "paw.json"
 	lockFileName            = "paw.lock"
+	storageLockFileName     = "storage.lock"
 	logFileName             = "paw.log"
 	socketFileName          = "agent.sock"
 	namedPipe               = `\\.\pipe\paw`
@@ -64,10 +64,6 @@ func keyPath(s *FileStorage, vaultID string) string {
 // scryptIdentityPath returns the password-protected identity path within a vault.
 func scryptIdentityPath() string {
 	return filepath.Join(identitiesDirectoryName, identityFileName)
-}
-
-func legacyKeyPath(s *FileStorage, vaultID string) string {
-	return filepath.Join(vaultRootPath(s, vaultID), keyFileName)
 }
 
 // vaultPath returns the encrypted vault index file path.

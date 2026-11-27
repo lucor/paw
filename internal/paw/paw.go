@@ -28,7 +28,6 @@ var (
 
 type Key struct {
 	ageIdentity age.Identity
-	migrated    bool
 }
 
 // GenerateKey generates a hybrid age key for a Paw vault.
@@ -57,15 +56,10 @@ func MakeKey(password string, w io.Writer) (key *Key, err error) {
 
 // LoadKey decrypts a hybrid age identity from the reader using the provided password.
 func LoadKey(password string, r io.Reader) (key *Key, err error) {
-	return loadKey(password, r, true)
+	return loadKey(password, r)
 }
 
-// LoadLegacyKey decrypts a legacy X25519 age identity for automatic migration.
-func LoadLegacyKey(password string, r io.Reader) (*Key, error) {
-	return loadKey(password, r, false)
-}
-
-func loadKey(password string, r io.Reader, hybrid bool) (key *Key, err error) {
+func loadKey(password string, r io.Reader) (key *Key, err error) {
 
 	wrapErr := func(err error) error {
 		return fmt.Errorf("paw: loadkey error: %w", err)
@@ -96,22 +90,11 @@ func loadKey(password string, r io.Reader, hybrid bool) (key *Key, err error) {
 	}
 	switch identity := ageIdentities[0].(type) {
 	case *age.HybridIdentity:
-		if hybrid {
-			return &Key{
-				ageIdentity: identity,
-			}, nil
-		}
-	case *age.X25519Identity:
-		if !hybrid {
-			return &Key{
-				ageIdentity: identity,
-			}, nil
-		}
+		return &Key{
+			ageIdentity: identity,
+		}, nil
 	}
-	if hybrid {
-		return nil, wrapErr(fmt.Errorf("hybrid age identity required"))
-	}
-	return nil, wrapErr(fmt.Errorf("legacy X25519 age identity required"))
+	return nil, wrapErr(fmt.Errorf("hybrid age identity required"))
 }
 
 // Decrypt decrypts the message
@@ -123,8 +106,6 @@ func (k *Key) Decrypt(src io.Reader) (io.Reader, error) {
 func (k *Key) Encrypt(dst io.Writer) (io.WriteCloser, error) {
 	switch identity := k.ageIdentity.(type) {
 	case *age.HybridIdentity:
-		return age.Encrypt(dst, identity.Recipient())
-	case *age.X25519Identity:
 		return age.Encrypt(dst, identity.Recipient())
 	default:
 		return nil, fmt.Errorf("unsupported age identity type")
@@ -141,15 +122,9 @@ func (k *Key) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	if identity, err := age.ParseHybridIdentity(v); err == nil {
-		*k = Key{
-			ageIdentity: identity,
-		}
-		return nil
-	}
-	identity, err := age.ParseX25519Identity(v)
+	identity, err := age.ParseHybridIdentity(v)
 	if err != nil {
-		return fmt.Errorf("invalid native age identity")
+		return fmt.Errorf("invalid hybrid age identity: %w", err)
 	}
 	*k = Key{ageIdentity: identity}
 	return nil
@@ -190,18 +165,10 @@ func (k *Key) String() string {
 	switch identity := k.ageIdentity.(type) {
 	case *age.HybridIdentity:
 		return identity.String()
-	case *age.X25519Identity:
-		return identity.String()
 	default:
 		return "unsupported age identity"
 	}
 }
-
-// Migrated reports whether loading this key automatically migrated its vault.
-func (k *Key) Migrated() bool { return k.migrated }
-
-// MarkMigrated records that loading this key completed a vault identity migration.
-func (k *Key) MarkMigrated() { k.migrated = true }
 
 // Version returns the Paw's version
 func Version() string {

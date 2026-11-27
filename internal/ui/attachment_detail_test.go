@@ -173,7 +173,8 @@ func TestAttachmentRemoveFailureIsReported(t *testing.T) {
 	test.Tap(detailIconButton(view, "Remove report.pdf"))
 	test.Tap(detailButton(window.Canvas().Overlays().Top(), "Remove attachment"))
 	message := strings.Join(auditTexts(window.Canvas().Overlays().Top()), "\n")
-	require.Contains(t, message, "could not open item")
+	require.Contains(t, message, "storage.lock")
+	require.Contains(t, message, "file already closed")
 }
 
 func TestAttachmentTransferDefersVaultLockUntilTransferCompletes(t *testing.T) {

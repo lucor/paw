@@ -22,6 +22,7 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestAddSubcommandValidation(t *testing.T) {
@@ -308,8 +309,7 @@ func addTestCommand(t *testing.T) (*command, *model.Vault) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	vault, err := store.CreateVault("Personal", "test vault password")
-	require.NoError(t, err)
+	vault := test.CreateVaultWithPassword(t, store, "Personal", "test vault password")
 	base := &command{
 		storage:  store,
 		now:      time.Now,

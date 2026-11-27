@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 )
 
 type lockAgentStub struct {
@@ -30,8 +31,7 @@ func TestLockInvalidatesSelectedVaultWithoutPromptOrOutput(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	vault, err := store.CreateVault("Personal", "password")
-	require.NoError(t, err)
+	vault := test.CreateVault(t, store, "Personal")
 	agentStub := &lockAgentStub{}
 	p := newPrompter(strings.NewReader(""), io.Discard)
 	p.readPassword = func() ([]byte, error) {
@@ -58,8 +58,7 @@ func TestLockReturnsAgentError(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	_, err = store.CreateVault("Personal", "password")
-	require.NoError(t, err)
+	test.CreateVault(t, store, "Personal")
 	wantErr := errors.New("agent lock failed")
 	agentStub := &lockAgentStub{err: wantErr}
 	base := &command{

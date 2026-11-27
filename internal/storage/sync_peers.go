@@ -65,8 +65,11 @@ func (s *FileStorage) AddSyncPeer(vault *model.Vault, peer SyncPeer) error {
 	if err := validateSyncPeer(peer); err != nil {
 		return err
 	}
-	s.syncPeersMu.Lock()
-	defer s.syncPeersMu.Unlock()
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	peers, err := s.ListSyncPeers(vault)
 	if err != nil {
 		return err
@@ -101,8 +104,11 @@ func validateSyncPeer(peer SyncPeer) error {
 
 // RemoveSyncPeer removes a trusted peer by its public key.
 func (s *FileStorage) RemoveSyncPeer(vault *model.Vault, publicKey []byte) error {
-	s.syncPeersMu.Lock()
-	defer s.syncPeersMu.Unlock()
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	peers, err := s.ListSyncPeers(vault)
 	if err != nil {
 		return err

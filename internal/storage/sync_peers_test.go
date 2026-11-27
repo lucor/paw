@@ -74,3 +74,27 @@ func TestSyncPeersReadFailureDoesNotOverwriteTrust(t *testing.T) {
 	}))
 	require.Equal(t, []byte("corrupt"), mustReadFile(t, path))
 }
+
+func TestSyncPeersLockContentionPreservesPeerListAndAllowsReading(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault := test.CreateVault(t, store, "Personal")
+	existingIdentity, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	existingPeer := SyncPeer{PublicKey: existingIdentity.PublicKey().Bytes(), Name: "Existing device"}
+	require.NoError(t, store.AddSyncPeer(vault, existingPeer))
+	newIdentity, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	newPeer := SyncPeer{PublicKey: newIdentity.PublicKey().Bytes(), Name: "New device"}
+	path := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), syncPeersFileName)
+	before := mustReadFile(t, path)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+
+	peers, err := store.ListSyncPeers(vault)
+	require.NoError(t, err)
+	require.Equal(t, []SyncPeer{existingPeer}, peers)
+	require.ErrorIs(t, store.AddSyncPeer(vault, newPeer), ErrStorageBusy)
+	require.ErrorIs(t, store.RemoveSyncPeer(vault, existingPeer.PublicKey), ErrStorageBusy)
+	require.Equal(t, before, mustReadFile(t, path))
+}

@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/iotest"
 
@@ -100,6 +102,127 @@ func TestReceiveAttachmentCleansUpAfterInterruptedRead(t *testing.T) {
 	require.False(t, valid)
 }
 
+func TestSyncCleanupPreventsCommittingItemWithMissingAttachment(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	item, err := model.NewNote("Attachment", "content")
+	require.NoError(t, err)
+	fileID, err := model.NewFileID()
+	require.NoError(t, err)
+	content := []byte("attachment data")
+	digest := sha256.Sum256(content)
+	file := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            fileID,
+		Name:          "attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	require.NoError(t, item.AddFile(file))
+	created, err := store.ReceiveAttachment(vault, item.ID, file, bytes.NewReader(content))
+	require.NoError(t, err)
+	require.True(t, created)
+
+	other, err := NewFileStorage(store.Root())
+	require.NoError(t, err)
+	defer other.Close()
+	loadedVault, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	attachmentPath := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(item.ID), filesDirectoryName, attachmentFilename(file.ID))
+	require.NoFileExists(t, attachmentPath)
+	vaultFile := vaultPath(store, vault.Accounts[0].ID)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	beforeCaller := *loadedVault
+	beforeCaller.Accounts = cloneVaultAccounts(loadedVault.Accounts)
+
+	storeErr := other.StoreItem(loadedVault, item)
+	require.Error(t, storeErr, "StoreItem must reject an Item that references a missing attachment")
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	require.Equal(t, beforeCaller, *loadedVault)
+	require.NoFileExists(t, attachmentPath)
+
+	current, err := model.NewNote("Historical attachment", "updated content")
+	require.NoError(t, err)
+	historical, err := model.NewNote("Historical attachment", "content")
+	require.NoError(t, err)
+	historical.ID = current.ID
+	historicalFileID, err := model.NewFileID()
+	require.NoError(t, err)
+	historicalFile := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            historicalFileID,
+		Name:          "historical attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	require.NoError(t, historical.AddFile(historicalFile))
+	history, err := current.History()
+	require.NoError(t, err)
+	require.NoError(t, history.AddSnapshot(historical, 1))
+	require.NoError(t, current.SetHistory(history))
+
+	historicalAttachmentPath := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(current.ID), filesDirectoryName, attachmentFilename(historicalFile.ID))
+	beforeVault, err = os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	storeErr = other.StoreItem(loadedVault, current)
+	require.Error(t, storeErr, "StoreItem must reject an Item with a missing historical attachment")
+	afterVault, err = os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	require.NoFileExists(t, historicalAttachmentPath)
+}
+
+func TestReceiveAttachmentRejectsStorageLockContentionWithoutCreatingFiles(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	content := []byte("attachment data")
+	digest := sha256.Sum256(content)
+	file := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            testAttachmentID(t),
+		Name:          "attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	itemID := testAttachmentID(t)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+
+	created, err := store.ReceiveAttachment(vault, itemID, file, bytes.NewReader(content))
+	require.ErrorIs(t, err, ErrStorageBusy)
+	require.False(t, created)
+	require.NoDirExists(t, filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(itemID)))
+}
+
+func TestReceiveAttachmentRejectsStaleVaultWithoutCreatingFiles(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	other, err := NewFileStorage(store.Root())
+	require.NoError(t, err)
+	defer other.Close()
+	stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	newerItem, err := model.NewNote("New item", "committed after the stale read")
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, newerItem))
+	content := []byte("attachment data")
+	digest := sha256.Sum256(content)
+	file := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            testAttachmentID(t),
+		Name:          "attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	itemID := testAttachmentID(t)
+
+	created, err := store.ReceiveAttachment(stale, itemID, file, bytes.NewReader(content))
+	require.ErrorIs(t, err, ErrStaleVault)
+	require.False(t, created)
+	require.NoDirExists(t, filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(itemID)))
+}
+
 func TestAttachmentTransferRequiresUnlockedVault(t *testing.T) {
 	store := newTestFileStorage(t)
 	itemID := testAttachmentID(t)
@@ -119,4 +242,66 @@ func TestAttachmentTransferRequiresUnlockedVault(t *testing.T) {
 	t.Run("cleanup", func(t *testing.T) {
 		require.ErrorContains(t, store.CleanupAttachments(locked, itemID, nil), "unlocked vault")
 	})
+}
+
+func TestCleanupAttachmentsRejectsStorageLockContention(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	item := newStorageTestItem(t, store, vault, "Attachment")
+	content := []byte("uncommitted attachment")
+	digest := sha256.Sum256(content)
+	file := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            testAttachmentID(t),
+		Name:          "attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	created, err := store.ReceiveAttachment(vault, item.ID, file, bytes.NewReader(content))
+	require.NoError(t, err)
+	require.True(t, created)
+	path := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(item.ID), filesDirectoryName, attachmentFilename(file.ID))
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	defer lock.Close()
+
+	require.ErrorIs(t, store.CleanupAttachments(vault, item.ID, []string{file.ID}), ErrStorageBusy)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func TestCleanupAttachmentsRejectsStaleVault(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	item := newStorageTestItem(t, store, vault, "Attachment")
+	other, err := NewFileStorage(store.Root())
+	require.NoError(t, err)
+	defer other.Close()
+	stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	content := []byte("uncommitted attachment")
+	digest := sha256.Sum256(content)
+	file := cxf.File{
+		Type:          cxf.CredentialTypeFile,
+		ID:            testAttachmentID(t),
+		Name:          "attachment",
+		DecryptedSize: uint64(len(content)),
+		IntegrityHash: base64.RawURLEncoding.EncodeToString(digest[:]),
+	}
+	created, err := store.ReceiveAttachment(vault, item.ID, file, bytes.NewReader(content))
+	require.NoError(t, err)
+	require.True(t, created)
+	newerItem, err := model.NewNote("New item", "committed after the stale read")
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, newerItem))
+	path := filepath.Join(vaultRootPath(store, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(item.ID), filesDirectoryName, attachmentFilename(file.ID))
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	err = other.CleanupAttachments(stale, item.ID, []string{file.ID})
+	require.ErrorIs(t, err, ErrStaleVault)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }

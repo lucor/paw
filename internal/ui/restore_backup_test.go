@@ -16,6 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	pawtest "go.lucor.dev/paw/internal/test"
 )
 
 func TestRestoreReviewShowsBackupMetadataAndValidatesNewVault(t *testing.T) {
@@ -26,11 +27,7 @@ func TestRestoreReviewShowsBackupMetadataAndValidatesNewVault(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	flow := &restoreFlow{window: window, store: store, back: func() {}, restored: func(*model.Vault) {}}
 	created := uint64(1705055040)
 	exported := uint64(time.Date(2026, time.October, 30, 0, 0, 0, 0, time.UTC).Unix())

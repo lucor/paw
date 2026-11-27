@@ -22,6 +22,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
+	pawtest "go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -134,16 +135,8 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 			window := driver.NewWindow("Paw")
 			t.Cleanup(window.Close)
 			store := newShortSocketTestStorage(t)
-			key, err := paw.MakeOneTimeKey()
-			require.NoError(t, err)
-			first, err := model.NewVault(key, "First")
-			require.NoError(t, err)
-			require.NoError(t, store.UpdateVaultIdentity(first, "First", model.DefaultVaultAppearance()))
-			secondKey, err := paw.MakeOneTimeKey()
-			require.NoError(t, err)
-			second, err := model.NewVault(secondKey, "Second")
-			require.NoError(t, err)
-			require.NoError(t, store.UpdateVaultIdentity(second, "Second", model.DefaultVaultAppearance()))
+			first := pawtest.CreateVault(t, store, "First", model.DefaultVaultAppearance())
+			second := pawtest.CreateVault(t, store, "Second", model.DefaultVaultAppearance())
 			sshKey, err := GenerateSSHKey()
 			require.NoError(t, err)
 			item, err := model.NewSSHKey("Managed", sshKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
@@ -207,11 +200,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	server := agent.NewGUI(nil)
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketAgentPath(), server)
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	vaultID := vault.Accounts[0].ID
 	a := &app{
 		win:           window,
@@ -222,8 +211,9 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 		unlockedVault: make(map[string]*model.Vault),
 		agentSessions: make(map[string]string),
 	}
-	a.client, err = agent.NewClient(store.SocketAgentPath())
+	client, err := agent.NewClient(store.SocketAgentPath())
 	require.NoError(t, err)
+	a.client = client
 	t.Cleanup(func() { _ = a.client.Close() })
 	a.setVaultView(vault, vaultID)
 	guiSessionID := a.agentSessions[vaultID]
@@ -320,11 +310,7 @@ func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
 	store, err := storage.NewFileStorage(filepath.Join(tempRoot, "s"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	vault, err := model.NewVault(key, "Personal")
-	require.NoError(t, err)
-	require.NoError(t, store.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()))
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 
 	firstAgent := agent.NewCLI()
 	firstServer := startTestAgentServer(t, store.SocketAgentPath(), firstAgent)
@@ -504,15 +490,8 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	key, err := paw.MakeOneTimeKey()
-	require.NoError(t, err)
-	first, err := model.NewVault(key, "First")
-	require.NoError(t, err)
-	last, err := model.NewVault(key, "Last")
-	require.NoError(t, err)
-	for _, vault := range []*model.Vault{first, last} {
-		require.NoError(t, store.UpdateVaultIdentity(vault, vault.Metadata.VaultName, model.DefaultVaultAppearance()))
-	}
+	pawtest.CreateVault(t, store, "First", model.DefaultVaultAppearance())
+	last := pawtest.CreateVault(t, store, "Last", model.DefaultVaultAppearance())
 	state := &model.AppState{Settings: model.NewDefaultSettings()}
 	state.Settings.LastVaultID = last.Accounts[0].ID
 	application := &app{win: window, storage: store, state: state}
@@ -614,14 +593,10 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 			store, err := storage.NewFileStorage(t.TempDir())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			key, err := paw.MakeOneTimeKey()
-			require.NoError(t, err)
 			vaults := make([]*model.Vault, 0, testCase.vaultCount)
 			for index := 0; index < testCase.vaultCount; index++ {
 				name := []string{"Personal", "Work"}[index]
-				vault, err := model.NewVault(key, name)
-				require.NoError(t, err)
-				require.NoError(t, store.UpdateVaultIdentity(vault, name, model.DefaultVaultAppearance()))
+				vault := pawtest.CreateVault(t, store, name, model.DefaultVaultAppearance())
 				vaults = append(vaults, vault)
 			}
 			available, err := store.Vaults()

@@ -270,6 +270,8 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 		require.Equal(t, "sha1", credentials.TOTP.Algorithm)
 		require.Equal(t, uint16(paw.TOTPDigitsDefault), credentials.TOTP.Digits)
 		require.Equal(t, uint16(paw.TOTPIntervalDefault), credentials.TOTP.Period)
+		vault = loaded
+		item = updated
 	}
 }
 

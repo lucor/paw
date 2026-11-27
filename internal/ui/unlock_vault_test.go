@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -21,12 +21,12 @@ import (
 )
 
 func TestUnlockVaultWrapsDetailedStorageErrors(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	view := NewUnlockVault(model.VaultInfo{
 		ID:   "AAAAAAAAAAAAAAAAAAAAAA",
 		Name: "Personal",
 	}, nil, nil, nil, nil, nil)
-	window := test.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(360, 640))
 	window.Show()
 	message := "could not migrate vault item storage: verify legacy Item: Item version StateHash mismatch"
@@ -38,7 +38,7 @@ func TestUnlockVaultWrapsDetailedStorageErrors(t *testing.T) {
 }
 
 func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Unlock")
 	t.Cleanup(window.Close)
@@ -53,7 +53,7 @@ func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
 	var chooseAnother *widget.Button
 	foundHeading := false
 	foundPasswordLabel := false
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		switch control := object.(type) {
 		case *widget.Entry:
 			if control.Password {
@@ -97,7 +97,7 @@ func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
 	require.False(t, unlock.Disabled(), "retry remains enabled with the preserved password")
 	require.NotNil(t, chooseAnother)
 	require.False(t, chooseAnother.Disabled(), "Choose another vault remains available")
-	test.LaidOutObjects(window.Content())
+	fynetest.LaidOutObjects(window.Content())
 	passwordTop := app.Driver().AbsolutePositionForObject(password).Y
 	errorTop := app.Driver().AbsolutePositionForObject(view.passwordError).Y
 	unlockTop := app.Driver().AbsolutePositionForObject(unlock).Y
@@ -111,36 +111,36 @@ func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
 }
 
 func TestUnlockVaultChooseAnotherClearsPassword(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	chosen := false
 	view := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, nil, nil, func() { chosen = true })
-	window := test.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
 	window.Show()
 	view.password.SetText("previous vault password")
 
 	var chooseAnother *widget.Button
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Choose another vault" {
 			chooseAnother = button
 			break
 		}
 	}
 	require.NotNil(t, chooseAnother)
-	test.Tap(chooseAnother)
+	fynetest.Tap(chooseAnother)
 	require.True(t, chosen)
 	require.Empty(t, view.password.Text, "leaving for the vault selector clears the previous password")
 }
 
 func TestUnlockVaultUnrelatedFailureDoesNotShowIncorrectPassword(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 	view := NewUnlockVault(model.VaultInfo{ID: "AAAAAAAAAAAAAAAAAAAAAA", Name: "Personal"}, store, nil, nil, nil, nil)
-	window := test.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
 	window.Show()
 	view.password.SetText("master password")
-	test.Tap(view.button)
+	fynetest.Tap(view.button)
 	waitForUnlock(t, view)
 	require.True(t, view.message.Visible())
 	require.NotEmpty(t, view.message.Text)
@@ -148,8 +148,8 @@ func TestUnlockVaultUnrelatedFailureDoesNotShowIncorrectPassword(t *testing.T) {
 	require.Empty(t, view.password.Text, "unrelated failures keep the existing clear-on-error behavior")
 }
 
-func TestUnlockVaultShowsAutomaticMigrationStatusWithoutBlockingUI(t *testing.T) {
-	test.NewTempApp(t)
+func TestUnlockVaultShowsUnsupportedLegacyIdentityError(t *testing.T) {
+	fynetest.NewTempApp(t)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -166,8 +166,9 @@ func TestUnlockVaultShowsAutomaticMigrationStatusWithoutBlockingUI(t *testing.T)
 		view.unlock()
 		status = view.message.Text
 	})
-	require.Equal(t, "Upgrading vault encryption…", status)
+	require.Equal(t, "Unlocking vault…", status)
 	waitForUnlock(t, view)
+	require.Contains(t, view.message.Text, "Paw v0.34.0")
 }
 
 func waitForUnlock(t *testing.T, view *UnlockVault) {
@@ -180,15 +181,15 @@ func waitForUnlock(t *testing.T, view *UnlockVault) {
 }
 
 func TestUnlockVaultContentStaysAboveViewportCenter(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	window.Resize(fyne.NewSize(440, 800))
 	view := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, nil, nil)
 	window.SetContent(view)
 	window.Show()
 
 	var unlock *widget.Button
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Unlock" {
 			unlock = button
 			break
@@ -204,7 +205,7 @@ func TestUnlockVaultContentStaysAboveViewportCenter(t *testing.T) {
 func unlockViewText(t *testing.T, view fyne.CanvasObject) string {
 	t.Helper()
 	var text []string
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if label, ok := object.(*widget.Label); ok && label.Text != "" {
 			text = append(text, label.Text)
 		}

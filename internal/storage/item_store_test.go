@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -27,6 +28,10 @@ func TestStoreCXFItem(t *testing.T) {
 	vaultExtension := jsontext.Value(`{"name":"example.com/vault","value":"Preserved vault data"}`)
 	vault.Accounts[0].Extensions = append(vault.Accounts[0].Extensions, vaultExtension)
 	vault.Timestamp = 1
+	root, err := storage.openVaultRoot(vault.Accounts[0].ID)
+	require.NoError(t, err)
+	require.NoError(t, storage.storeEncryptedInRoot(root, vaultFileName, key, vault))
+	require.NoError(t, root.Close())
 	item, err := model.NewNote("Original title", "Synthetic note secret")
 	require.NoError(t, err)
 	item.Tags = []string{"work", "Personal"}
@@ -139,7 +144,66 @@ func TestAddAttachmentCommitsBlobAndHistory(t *testing.T) {
 	require.NoError(t, root.Close())
 }
 
-func TestAddAttachmentCommitFailureKeepsPreviousItemUsable(t *testing.T) {
+func TestAddAttachmentRejectsStorageLockContention(t *testing.T) {
+	storage, vault := newItemStoreVault(t)
+	item, err := model.NewNote("Locked", "original content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, item))
+	vaultFile := vaultPath(storage, vault.Accounts[0].ID)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	itemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	filesDir := filepath.Join(filepath.Dir(itemFile), filesDirectoryName)
+
+	lock, err := storage.acquireStorageLock()
+	require.NoError(t, err)
+	_, err = storage.AddAttachment(vault, item.ID, "blocked.bin", bytes.NewReader([]byte("blocked")))
+	require.ErrorIs(t, err, ErrStorageBusy)
+	require.NoError(t, lock.Close())
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	require.NoDirExists(t, filesDir)
+}
+
+func TestAddAttachmentRejectsStaleVault(t *testing.T) {
+	storage, vault := newItemStoreVault(t)
+	item, err := model.NewNote("Stale", "original content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, item))
+	other, err := NewFileStorage(storage.Root())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, other.Close()) })
+	stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	newer, err := model.NewNote("Newer", "committed content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, newer))
+	vaultFile := vaultPath(storage, vault.Accounts[0].ID)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	itemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	filesDir := filepath.Join(filepath.Dir(itemFile), filesDirectoryName)
+
+	_, err = other.AddAttachment(stale, item.ID, "stale.bin", bytes.NewReader([]byte("stale")))
+	require.ErrorIs(t, err, ErrStaleVault)
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	require.NoDirExists(t, filesDir)
+}
+
+func TestAddAttachmentUnreadableVaultKeepsPreviousItemUsable(t *testing.T) {
 	storage, vault := newItemStoreVault(t)
 	item, err := model.NewNote("commit failure", "old content")
 	require.NoError(t, err)
@@ -164,12 +228,8 @@ func TestAddAttachmentCommitFailureKeepsPreviousItemUsable(t *testing.T) {
 	files, err := after.Files()
 	require.NoError(t, err)
 	require.Empty(t, files)
-	root, err := storage.openVaultRoot(vault.Accounts[0].ID)
-	require.NoError(t, err)
-	filesDir := filepath.Join(itemsDirectoryName, filesystemID(item.ID), filesDirectoryName)
-	entries := readAttachmentEntries(t, root, filesDir)
-	require.Len(t, entries, 1, "failed commit may leave one unreferenced encrypted blob")
-	require.NoError(t, root.Close())
+	filesDir := filepath.Join(vaultRootPath(storage, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(item.ID), filesDirectoryName)
+	require.NoDirExists(t, filesDir)
 }
 
 func TestRemoveAttachmentCommitFailureKeepsReferenceAndBlob(t *testing.T) {
@@ -198,6 +258,89 @@ func TestRemoveAttachmentCommitFailureKeepsReferenceAndBlob(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, info.Mode().IsRegular())
 	require.NoError(t, root.Close())
+}
+
+func TestRemoveAttachmentRejectsStorageLockContention(t *testing.T) {
+	storage, vault := newItemStoreVault(t)
+	item, err := model.NewNote("Locked", "original content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, item))
+	file, err := storage.AddAttachment(vault, item.ID, "file.bin", bytes.NewReader([]byte("payload")))
+	require.NoError(t, err)
+	current, err := storage.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	vaultFile := vaultPath(storage, vault.Accounts[0].ID)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	itemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, current))
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	blobFile := filepath.Join(filepath.Dir(itemFile), filesDirectoryName, attachmentFilename(file.ID))
+	beforeBlob, err := os.ReadFile(blobFile)
+	require.NoError(t, err)
+
+	lock, err := storage.acquireStorageLock()
+	require.NoError(t, err)
+	require.ErrorIs(t, storage.RemoveAttachment(vault, item.ID, file.ID), ErrStorageBusy)
+	require.NoError(t, lock.Close())
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	afterBlob, err := os.ReadFile(blobFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeBlob, afterBlob)
+	current, err = storage.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	files, err := current.Files()
+	require.NoError(t, err)
+	require.Equal(t, []cxf.File{file}, files)
+}
+
+func TestRemoveAttachmentRejectsStaleVault(t *testing.T) {
+	storage, vault := newItemStoreVault(t)
+	item, err := model.NewNote("Stale", "original content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, item))
+	file, err := storage.AddAttachment(vault, item.ID, "file.bin", bytes.NewReader([]byte("payload")))
+	require.NoError(t, err)
+	other, err := NewFileStorage(storage.Root())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, other.Close()) })
+	stale, err := other.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	newer, err := model.NewNote("Newer", "committed content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, newer))
+	current, err := storage.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	vaultFile := vaultPath(storage, vault.Accounts[0].ID)
+	beforeVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	itemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, current))
+	beforeItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	blobFile := filepath.Join(filepath.Dir(itemFile), filesDirectoryName, attachmentFilename(file.ID))
+	beforeBlob, err := os.ReadFile(blobFile)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, other.RemoveAttachment(stale, item.ID, file.ID), ErrStaleVault)
+	afterVault, err := os.ReadFile(vaultFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeVault, afterVault)
+	afterItem, err := os.ReadFile(itemFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, afterItem)
+	afterBlob, err := os.ReadFile(blobFile)
+	require.NoError(t, err)
+	require.Equal(t, beforeBlob, afterBlob)
+	current, err = storage.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	files, err := current.Files()
+	require.NoError(t, err)
+	require.Equal(t, []cxf.File{file}, files)
 }
 
 func TestStoreItemHashNeverEntersCompleteItem(t *testing.T) {
@@ -292,45 +435,81 @@ func TestStoreItemEditsPreserveHistoryOrderAndStateHash(t *testing.T) {
 	assertStoredCXFItem(t, storage, vault, reopened)
 }
 
-// TestStoreCXFItemFailures checks file errors preserve item-first write order and memory.
+// TestStoreCXFItemFailures checks storage failures preserve vault state and caller memory.
 func TestStoreCXFItemFailures(t *testing.T) {
 	for _, phase := range []string{"item", "vault"} {
 		t.Run(phase, func(t *testing.T) {
+			if phase == "vault" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("vault commit permission failure requires a non-root Unix process")
+			}
+
 			storage, vault := newItemStoreVault(t)
 			item, err := model.NewNote("Original", "Original content")
 			require.NoError(t, err)
 			require.NoError(t, storage.StoreItem(vault, item))
-			vault.Metadata.VaultName = "Unsaved name"
+			require.NoError(t, storage.UpdateVaultIdentity(vault, "Unsaved name", storage.vaultAppearance(vault.Accounts[0].ID)))
 			before, err := json.Marshal(&vault.Header, json.Deterministic(true))
 			require.NoError(t, err)
 			vaultFile := vaultPath(storage, vault.Accounts[0].ID)
 			beforeFile, err := os.ReadFile(vaultFile)
 			require.NoError(t, err)
+			oldItemPath := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+			beforeItemFile, err := os.ReadFile(oldItemPath)
+			require.NoError(t, err)
 			item.Title = "Edited title"
+			beforeCallerItem, err := json.Marshal(item, json.Deterministic(true))
+			require.NoError(t, err)
 			failingPath := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
 			if phase == "vault" {
-				failingPath = vaultFile
+				// renameio stages item files in the vault root, so read-only permissions block StoreItem before the vault commit.
+				root, err := storage.openVaultRoot(vault.Accounts[0].ID)
+				require.NoError(t, err)
+				require.NoError(t, storage.storeEncryptedInRoot(root, itemRelativePath(item.ID, testItemStateHash(t, item)), vault.Key(), item))
+				require.NoError(t, root.Close())
+				vaultDirectory := filepath.Dir(vaultFile)
+				require.NoError(t, os.Chmod(filepath.Join(vaultDirectory, itemsDirectoryName), 0o700))
+				require.NoError(t, os.Chmod(filepath.Dir(oldItemPath), 0o700))
+				require.NoError(t, os.Chmod(vaultDirectory, 0o500))
+				t.Cleanup(func() { _ = os.Chmod(vaultDirectory, 0o700) })
+			} else {
+				require.NoError(t, os.Mkdir(failingPath, 0700))
 			}
-			if phase == "vault" {
-				require.NoError(t, os.Remove(failingPath))
-			}
-			require.NoError(t, os.Mkdir(failingPath, 0700))
 			err = storage.StoreItem(vault, item)
+			if phase == "vault" {
+				require.NoError(t, os.Chmod(filepath.Dir(vaultFile), 0o700))
+			}
 			require.Error(t, err)
 			if phase == "item" {
 				require.ErrorContains(t, err, "collision")
 				actual, err := os.ReadFile(vaultFile)
 				require.NoError(t, err)
 				require.Equal(t, beforeFile, actual)
+				actual, err = os.ReadFile(oldItemPath)
+				require.NoError(t, err)
+				require.Equal(t, beforeItemFile, actual)
 			} else {
 				require.ErrorContains(t, err, "after item was saved")
-				actual := readStoredCXFItem(t, storage, vault, item.ID)
-				require.Equal(t, "Original", actual.Title)
+				actual, err := os.ReadFile(vaultFile)
+				require.NoError(t, err)
+				require.Equal(t, beforeFile, actual)
+				actual, err = os.ReadFile(oldItemPath)
+				require.NoError(t, err)
+				require.Equal(t, beforeItemFile, actual)
+				newItemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
+				newItemData, err := os.ReadFile(newItemFile)
+				require.NoError(t, err)
+				newItem, err := decryptItem(vault.Key(), bytes.NewReader(newItemData), item.ID)
+				require.NoError(t, err)
+				require.Equal(t, item.Item, newItem.Item)
+				require.Equal(t, item.Metadata, newItem.Metadata)
 			}
 			after, err := json.Marshal(&vault.Header, json.Deterministic(true))
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			require.Equal(t, "Unsaved name", vault.Metadata.VaultName)
+			afterCallerItem, err := json.Marshal(item, json.Deterministic(true))
+			require.NoError(t, err)
+			require.Equal(t, beforeCallerItem, afterCallerItem)
 		})
 	}
 }
@@ -355,7 +534,7 @@ func TestStoreCXFItemValidatesBeforeWriting(t *testing.T) {
 			case "key":
 				vault = &model.Vault{Header: vault.Header, Metadata: vault.Metadata}
 			}
-			err = storage.storeItem(vault, item)
+			err = storage.StoreItem(vault, item)
 			require.Error(t, err)
 			after, err := os.ReadFile(vaultFile)
 			require.NoError(t, err)
@@ -395,6 +574,10 @@ func TestDeleteCXFItem(t *testing.T) {
 func TestDeleteCXFItemFailures(t *testing.T) {
 	for _, phase := range []string{"item", "vault"} {
 		t.Run(phase, func(t *testing.T) {
+			if phase == "vault" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("vault commit permission failure requires a non-root Unix process")
+			}
+
 			storage, vault := newItemStoreVault(t)
 			item, err := model.NewNote("Title", "Content")
 			require.NoError(t, err)
@@ -402,26 +585,36 @@ func TestDeleteCXFItemFailures(t *testing.T) {
 			before, err := json.Marshal(&vault.Header, json.Deterministic(true))
 			require.NoError(t, err)
 			vaultFile := vaultPath(storage, vault.Accounts[0].ID)
+			beforeFile, err := os.ReadFile(vaultFile)
+			require.NoError(t, err)
 			itemFile := itemPath(storage, vault.Accounts[0].ID, item.ID, testItemStateHash(t, item))
 			failingPath := itemFile
 			if phase == "vault" {
-				failingPath = vaultFile
-			}
-			require.NoError(t, os.Remove(failingPath))
-			require.NoError(t, os.Mkdir(failingPath, 0700))
-			if phase == "item" {
+				vaultDirectory := filepath.Dir(vaultFile)
+				require.NoError(t, os.Chmod(filepath.Join(vaultDirectory, itemsDirectoryName), 0o700))
+				require.NoError(t, os.Chmod(filepath.Dir(itemFile), 0o700))
+				require.NoError(t, os.Chmod(vaultDirectory, 0o500))
+				t.Cleanup(func() { _ = os.Chmod(vaultDirectory, 0o700) })
+			} else {
+				require.NoError(t, os.Remove(failingPath))
+				require.NoError(t, os.Mkdir(failingPath, 0700))
 				require.NoError(t, os.WriteFile(filepath.Join(failingPath, "blocker"), nil, 0600))
 			}
 
 			err = storage.DeleteItem(vault, item.ID)
+			if phase == "vault" {
+				require.NoError(t, os.Chmod(filepath.Dir(vaultFile), 0o700))
+			}
 			if phase == "item" {
 				require.NoError(t, err)
 				require.Empty(t, vault.Accounts[0].Items)
 				require.FileExists(t, filepath.Join(failingPath, "blocker"))
 				return
 			} else {
-				require.Error(t, err)
 				require.ErrorContains(t, err, "after item was deleted")
+				actual, err := os.ReadFile(vaultFile)
+				require.NoError(t, err)
+				require.Equal(t, beforeFile, actual)
 				require.FileExists(t, itemFile)
 			}
 			after, marshalErr := json.Marshal(&vault.Header, json.Deterministic(true))
@@ -444,7 +637,7 @@ func TestPrepareItemVaultIsolated(t *testing.T) {
 	storage, vault := newItemStoreVault(t)
 	item, err := model.NewNote("Original", "Content")
 	require.NoError(t, err)
-	require.NoError(t, storage.storeItem(vault, item))
+	require.NoError(t, storage.StoreItem(vault, item))
 	vault.Metadata.VaultName = "Updated name"
 	item.Title = "Updated title"
 	before, err := json.Marshal(&vault.Header, json.Deterministic(true))
