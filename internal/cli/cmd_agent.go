@@ -67,24 +67,21 @@ func (cmd *AgentCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	s := base.storage
 	switch cmd.agentCommand {
 	case agentStartSubCmd:
-		c, err := base.agentClient(s.SocketAgentPath())
+		c, err := base.agentClient(s.SocketPawPath())
 		if err == nil {
-			t, err := c.Type()
-			if err == nil {
+			t, typeErr := c.Type()
+			_ = c.Close()
+			if typeErr == nil {
 				return fmt.Errorf("agent of type %s is already running", t)
 			}
 		}
-
-		socketPath, err := s.PrepareAgentSocket()
-		if err != nil {
-			return fmt.Errorf("could not prepare agent socket: %w", err)
-		}
-		return base.startAgent(socketPath)
+		return base.startAgent(s)
 	case agentSessionsSubCmd:
-		c, err := base.agentClient(s.SocketAgentPath())
+		c, err := base.agentClient(s.SocketPawPath())
 		if err != nil {
 			return err
 		}
+		defer c.Close()
 		sessions, err := c.Sessions()
 		if err != nil {
 			return err

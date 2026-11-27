@@ -111,7 +111,7 @@ func (cmd *RemoveCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		return err
 	}
 	if cmd.itemType == model.SSHKeyItemType && agentRemovalErr == nil {
-		agentClient, err := base.agentClient(s.SocketAgentPath())
+		agentClient, err := base.agentClient(s.SocketPawPath())
 		if err != nil {
 			agentRemovalErr = err
 		} else {

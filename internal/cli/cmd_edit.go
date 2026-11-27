@@ -310,7 +310,7 @@ func (cmd *command) revokePreviousSSHKey(itemType model.ItemType, previous, upda
 	if bytes.Equal(previousPublicKey.Marshal(), updatedPublicKey.Marshal()) && (!previous.Metadata.AddToAgent || updated.Metadata.AddToAgent) {
 		return nil
 	}
-	agentClient, err := cmd.agentClient(cmd.storage.SocketAgentPath())
+	agentClient, err := cmd.agentClient(cmd.storage.SocketPawPath())
 	if err != nil {
 		return err
 	}
@@ -346,7 +346,7 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 			return nil
 		}
 	}
-	agentClient, err := cmd.agentClient(cmd.storage.SocketAgentPath())
+	agentClient, err := cmd.agentClient(cmd.storage.SocketPawPath())
 	if err != nil {
 		return err
 	}

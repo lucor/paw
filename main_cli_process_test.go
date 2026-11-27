@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
-	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
 const (
@@ -45,22 +43,9 @@ func TestCLIProcessHelper(t *testing.T) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(cli.ExitCodeApplicationError)
 		}
-		listener, err := net.Listen("unix", store.SocketAgentPath())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(cli.ExitCodeApplicationError)
-		}
-		server := agent.NewCLI()
 		go func() {
-			for {
-				connection, err := listener.Accept()
-				if err != nil {
-					return
-				}
-				go func() {
-					defer connection.Close()
-					_ = sshagent.ServeAgent(server, connection)
-				}()
+			if err := agent.Run(agent.NewCLI(), store); err != nil {
+				fmt.Fprintln(os.Stderr, err)
 			}
 		}()
 	}

@@ -58,18 +58,16 @@ const (
 const vaultReferenceHelp = "VAULT can be a vault name, full ID, or unique ID prefix (at least 7 characters)."
 
 // newCommand builds the root CLI command and its subcommands.
-func newCommand(storage *storage.FileStorage, in io.Reader, out, errOut io.Writer) *urfave.Command {
+func newCommand(store *storage.FileStorage, in io.Reader, out, errOut io.Writer) *urfave.Command {
 	base := &command{
-		storage:     storage,
+		storage:     store,
 		prompter:    newPrompter(in, errOut),
 		out:         out,
 		errOut:      errOut,
 		agentClient: agent.NewClient,
-		startAgent: func(socketPath string) error {
+		startAgent: func(store *storage.FileStorage) error {
 			a := agent.NewCLI()
-			defer a.Close()
-			agent.Run(a, socketPath)
-			return nil
+			return agent.Run(a, store)
 		},
 		clipboard: func(ctx context.Context, data []byte) error {
 			if err := initClipboard(); err != nil {
@@ -316,9 +314,10 @@ func shortVaultID(id string) string {
 
 // loadVaultKeyWithSession loads a vault key, using the agent session when provided.
 func (base *command) loadVaultKeyWithSession(vaultName string, sessionID string) (*paw.Key, error) {
-	client, err := base.agentClient(base.storage.SocketAgentPath())
+	client, err := base.agentClient(base.storage.SocketPawPath())
 	if err != nil {
 		return nil, err
 	}
+	defer client.Close()
 	return client.Key(vaultName, sessionID)
 }

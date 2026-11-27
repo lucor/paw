@@ -52,7 +52,7 @@ func (h *UnlockVaultHandler) Serve(res *Response, req *Request) {
 		res.Error = err
 		return
 	}
-	c, err := agent.NewClient(s.SocketAgentPath())
+	c, err := agent.NewClient(s.SocketPawPath())
 	if err != nil {
 		res.Error = fmt.Errorf("paw agent not available: %w", err)
 		return

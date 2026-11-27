@@ -49,9 +49,10 @@ func (cmd *LockCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		return err
 	}
 	base.vaultID = info.ID
-	c, err := base.agentClient(s.SocketAgentPath())
+	c, err := base.agentClient(s.SocketPawPath())
 	if err != nil {
 		return fmt.Errorf("agent not available: %w", err)
 	}
+	defer c.Close()
 	return c.Lock(base.vaultID)
 }

@@ -117,21 +117,14 @@ func run() int {
 	// agent could be already running (e.g. from CLI)
 	// if not, start it
 	var agentType agent.Type
-	c, err := agent.NewClient(s.SocketAgentPath())
+	c, err := agent.NewClient(s.SocketPawPath())
 	if err == nil {
 		agentType, _ = c.Type()
 		_ = c.Close()
 	}
 
 	// start the GUI agent if not already running
-	var socketPath string
-	if agentType.IsZero() {
-		socketPath, err = s.PrepareAgentSocket()
-		if err != nil {
-			slog.Error("could not prepare agent socket", "component", "app", "error", err)
-			socketPath = ""
-		}
-	}
+	var server *agent.Server
 
 	// create window and run the app
 	w := fyneApp.NewWindow(ui.AppTitle)
@@ -139,8 +132,21 @@ func run() int {
 	w.Resize(fyne.NewSize(ui.DefaultWindowWidth, ui.DefaultWindowHeight))
 	content, unlockVault := ui.MakeApp(s, w)
 	w.SetContent(content)
-	if socketPath != "" {
-		go agent.Run(agent.NewGUI(unlockVault), socketPath)
+	if agentType.IsZero() {
+		guiAgent := agent.NewGUI(unlockVault)
+		server, err = agent.Start(guiAgent, s)
+		if err != nil {
+			_ = guiAgent.Close()
+			fmt.Fprintf(os.Stderr, "Paw could not start its agent: %v\n", err)
+			return cli.ExitCodeApplicationError
+		}
+	}
+	if server != nil {
+		go func() {
+			if err := server.Serve(); err != nil {
+				slog.Error("agent stopped", "component", "app", "error", err)
+			}
+		}()
 	}
 	w.ShowAndRun()
 	return cli.ExitCodeSuccess

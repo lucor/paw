@@ -6,16 +6,29 @@ package storage
 import (
 	"encoding/base32"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 )
+
+// ErrSocketInUse indicates that an agent socket is already accepting connections.
+var ErrSocketInUse = errors.New("agent socket is already in use; stop or restart the existing agent")
+
+// ErrInvalidSocketPath indicates that a socket path exists but is not a Unix socket.
+var ErrInvalidSocketPath = errors.New("agent socket path is not a Unix socket")
 
 // SocketAgentPath returns the socket agent path.
 func (s *FileStorage) SocketAgentPath() string { return socketAgentPath(s) }
+
+// SocketPawPath returns the Paw control socket path.
+func (s *FileStorage) SocketPawPath() string { return socketPawPath(s) }
 
 // LockFilePath returns the lock file path.
 func (s *FileStorage) LockFilePath() string { return lockFilePath(s) }
@@ -38,7 +51,9 @@ const (
 	storageLockFileName     = "storage.lock"
 	logFileName             = "paw.log"
 	socketFileName          = "agent.sock"
+	pawSocketFileName       = "paw.sock"
 	namedPipe               = `\\.\pipe\paw`
+	pawNamedPipe            = `\\.\pipe\paw-control`
 )
 
 // storageRootPath returns the directory containing vaults.
@@ -130,6 +145,14 @@ func socketAgentPath(s *FileStorage) string {
 	return filepath.Join(s.Root(), socketFileName)
 }
 
+// socketPawPath returns the platform-specific address used by Paw control.
+func socketPawPath(s *FileStorage) string {
+	if runtime.GOOS == "windows" {
+		return pawNamedPipe
+	}
+	return filepath.Join(s.Root(), pawSocketFileName)
+}
+
 // lockFilePath returns the application lock file path.
 func lockFilePath(s *FileStorage) string {
 	return filepath.Join(s.Root(), lockFileName)
@@ -152,16 +175,66 @@ func (s *FileStorage) OpenLogFile(override string) (io.WriteCloser, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
-// PrepareAgentSocket removes a stale socket and ensures its parent directory exists.
-func (s *FileStorage) PrepareAgentSocket() (string, error) {
-	path := socketAgentPath(s)
-	if runtime.GOOS == "windows" {
-		return path, nil
+// PrepareAgentSockets locks startup, removes stale Unix sockets, and returns both paths and the lock.
+// The caller must close startupLock immediately after binding both listeners.
+func (s *FileStorage) PrepareAgentSockets() (sshPath, pawPath string, startupLock *os.File, retErr error) {
+	if retErr = secureSocketDirectory(s); retErr != nil {
+		return "", "", nil, retErr
 	}
-	if err := s.root.Remove(socketFileName); err != nil && !os.IsNotExist(err) {
-		return "", err
+	startupLock, retErr = s.acquireStorageLock()
+	if retErr != nil {
+		return "", "", nil, retErr
 	}
-	return path, nil
+	if runtime.GOOS != "windows" {
+		for _, socketName := range []string{socketFileName, pawSocketFileName} {
+			if retErr = s.prepareUnixSocket(socketName); retErr != nil {
+				_ = startupLock.Close()
+				return "", "", nil, retErr
+			}
+		}
+	}
+	return socketAgentPath(s), socketPawPath(s), startupLock, nil
+}
+
+// prepareUnixSocket removes only a confirmed stale Unix socket.
+func (s *FileStorage) prepareUnixSocket(socketName string) error {
+	path := filepath.Join(s.Root(), socketName)
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not inspect socket path %q: %w", path, err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%w: %q", ErrInvalidSocketPath, path)
+	}
+
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("%w: %q", ErrSocketInUse, path)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("could not check socket %q: %w", path, err)
+	}
+	current, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not recheck socket path %q: %w", path, err)
+	}
+	if !os.SameFile(info, current) || current.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("socket path %q changed during startup", path)
+	}
+	if err := s.root.Remove(socketName); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // WriteNativeManifest writes a browser integration manifest to its OS-selected location.

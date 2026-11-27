@@ -148,7 +148,7 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 
 			server := agent.NewCLI()
 			t.Cleanup(func() { _ = server.Close() })
-			listener, err := net.Listen("unix", store.SocketAgentPath())
+			listener, err := net.Listen("unix", store.SocketPawPath())
 			require.NoError(t, err)
 			defer listener.Close()
 			go func() {
@@ -199,7 +199,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	store := newShortSocketTestStorage(t)
 	server := agent.NewGUI(nil)
 	t.Cleanup(func() { _ = server.Close() })
-	startTestAgentServer(t, store.SocketAgentPath(), server)
+	startTestAgentServer(t, store.SocketPawPath(), server)
 	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	vaultID := vault.Accounts[0].ID
 	a := &app{
@@ -211,14 +211,14 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 		unlockedVault: make(map[string]*model.Vault),
 		agentSessions: make(map[string]string),
 	}
-	client, err := agent.NewClient(store.SocketAgentPath())
+	client, err := agent.NewClient(store.SocketPawPath())
 	require.NoError(t, err)
 	a.client = client
 	t.Cleanup(func() { _ = a.client.Close() })
 	a.setVaultView(vault, vaultID)
 	guiSessionID := a.agentSessions[vaultID]
 	require.NotEmpty(t, guiSessionID)
-	cliClient, err := agent.NewClient(store.SocketAgentPath())
+	cliClient, err := agent.NewClient(store.SocketPawPath())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cliClient.Close() })
 	cliSessionID, err := cliClient.Unlock(vaultID, vault.Key(), 0)
@@ -313,7 +313,7 @@ func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
 	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 
 	firstAgent := agent.NewCLI()
-	firstServer := startTestAgentServer(t, store.SocketAgentPath(), firstAgent)
+	firstServer := startTestAgentServer(t, store.SocketPawPath(), firstAgent)
 	t.Cleanup(func() { _ = firstAgent.Close() })
 	a := &app{
 		win:           window,
@@ -338,7 +338,7 @@ func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
 	require.Same(t, cachedClient, a.client, "locking should leave the connected agent client cached")
 	firstServer.close()
 	secondAgent := agent.NewCLI()
-	secondServer := startTestAgentServer(t, store.SocketAgentPath(), secondAgent)
+	secondServer := startTestAgentServer(t, store.SocketPawPath(), secondAgent)
 	t.Cleanup(func() { secondServer.close(); _ = secondAgent.Close() })
 	a.setVaultView(vault, vault.Accounts[0].ID)
 	require.NotNil(t, a.client, "authorization should reconnect to the restarted agent")

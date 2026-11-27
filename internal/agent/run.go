@@ -15,49 +15,171 @@
 package agent
 
 import (
+	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"go.lucor.dev/paw/internal/storage"
 	"golang.org/x/term"
 )
 
-// Run listens on socketPath and serves agent requests until the process exits.
-func Run(a *Agent, socketPath string) {
+// Server serves SSH and Paw control requests through their bound sockets.
+type Server struct {
+	agent         *Agent
+	sshListener   net.Listener
+	pawListener   net.Listener
+	connectionsMu sync.Mutex
+	connections   map[net.Conn]struct{}
+	handlers      sync.WaitGroup
+}
+
+// Start prepares and binds both sockets while holding the storage startup lock.
+func Start(a *Agent, store *storage.FileStorage) (*Server, error) {
+	sshSocketPath, pawSocketPath, startupLock, err := store.PrepareAgentSockets()
+	if err != nil {
+		return nil, err
+	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		log.Println("Warning: paw-agent is meant to run as a background daemon.")
 		log.Println("Running multiple instances is likely to lead to conflicts.")
 		log.Println("Consider using the launchd or systemd services.")
 	}
-	c := make(chan os.Signal, 1)
+	sshListener, pawListener, err := listenBoth(sshSocketPath, pawSocketPath)
+	if err != nil {
+		_ = startupLock.Close()
+		return nil, err
+	}
+	if err := startupLock.Close(); err != nil {
+		_ = sshListener.Close()
+		_ = pawListener.Close()
+		return nil, fmt.Errorf("release agent startup lock: %w", err)
+	}
+	return &Server{
+		agent:       a,
+		sshListener: sshListener,
+		pawListener: pawListener,
+		connections: make(map[net.Conn]struct{}),
+	}, nil
+}
 
+func listenBoth(sshSocketPath, pawSocketPath string) (net.Listener, net.Listener, error) {
+	sshListener, err := listen(sshSocketPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen on SSH agent socket: %w; stop or restart the existing agent if its socket is active", err)
+	}
+	pawListener, err := listen(pawSocketPath)
+	if err != nil {
+		_ = sshListener.Close()
+		return nil, nil, fmt.Errorf("listen on Paw control socket: %w; stop or restart the existing agent if its socket is active", err)
+	}
+	return sshListener, pawListener, nil
+}
+
+// Serve accepts SSH and Paw control connections until a listener fails.
+func (s *Server) Serve() error {
+	defer s.agent.Close()
+	c := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	signalDone := make(chan struct{})
 	signal.Notify(c, syscall.SIGHUP)
 	go func() {
-		for range c {
-			a.Close()
+		defer close(signalDone)
+		for {
+			select {
+			case <-c:
+				_ = s.agent.Close()
+			case <-done:
+				return
+			}
 		}
 	}()
 
-	l, err := listen(socketPath)
-	if err != nil {
-		log.Fatalln("Failed to listen on socket:", err)
-	}
+	serveErr := make(chan error, 2)
+	var acceptLoops sync.WaitGroup
+	acceptLoops.Add(2)
+	go func() {
+		defer acceptLoops.Done()
+		s.serveListener(s.sshListener, false, serveErr)
+	}()
+	go func() {
+		defer acceptLoops.Done()
+		s.serveListener(s.pawListener, true, serveErr)
+	}()
+	err := <-serveErr
+	_ = s.sshListener.Close()
+	_ = s.pawListener.Close()
+	close(done)
+	signal.Stop(c)
+	<-signalDone
+	acceptLoops.Wait()
+	s.closeConnections()
+	s.handlers.Wait()
+	return err
+}
 
+// serveListener accepts and tracks client connections until the listener fails.
+func (s *Server) serveListener(listener net.Listener, control bool, serveErr chan<- error) {
 	for {
-		c, err := l.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			type temporary interface {
 				Temporary() bool
 			}
 			if err, ok := err.(temporary); ok && err.Temporary() {
 				log.Println("Temporary Accept error, sleeping 1s:", err)
-				time.Sleep(1 * time.Second)
+				time.Sleep(time.Second)
 				continue
 			}
-			log.Fatalln("Failed to accept connections:", err)
+			serveErr <- fmt.Errorf("accept agent connection: %w", err)
+			return
 		}
-		go a.serveConn(c)
+		s.connectionsMu.Lock()
+		s.connections[conn] = struct{}{}
+		s.connectionsMu.Unlock()
+		s.handlers.Add(1)
+		go func(conn net.Conn, control bool) {
+			defer s.handlers.Done()
+			defer s.untrackConnection(conn)
+			if control {
+				s.agent.serveConn(conn)
+			} else {
+				s.agent.serveSSHConn(conn)
+			}
+		}(conn, control)
 	}
+}
+
+// untrackConnection removes a connection after its handler exits.
+func (s *Server) untrackConnection(conn net.Conn) {
+	s.connectionsMu.Lock()
+	delete(s.connections, conn)
+	s.connectionsMu.Unlock()
+}
+
+// closeConnections closes a snapshot of all established client connections.
+func (s *Server) closeConnections() {
+	s.connectionsMu.Lock()
+	connections := make([]net.Conn, 0, len(s.connections))
+	for conn := range s.connections {
+		connections = append(connections, conn)
+	}
+	s.connectionsMu.Unlock()
+	for _, conn := range connections {
+		_ = conn.Close()
+	}
+}
+
+// Run starts the agent and serves both sockets until a listener fails.
+func Run(a *Agent, store *storage.FileStorage) error {
+	server, err := Start(a, store)
+	if err != nil {
+		_ = a.Close()
+		return err
+	}
+	return server.Serve()
 }

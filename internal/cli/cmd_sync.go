@@ -240,7 +240,7 @@ func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID s
 			continue
 		}
 		if removalClient == nil {
-			removalClient, err = cmd.agentClient(cmd.storage.SocketAgentPath())
+			removalClient, err = cmd.agentClient(cmd.storage.SocketPawPath())
 			if err != nil {
 				refreshErr = errors.Join(refreshErr, fmt.Errorf("connect to agent to remove SSH keys: %w", err))
 				break

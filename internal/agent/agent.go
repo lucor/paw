@@ -455,6 +455,24 @@ func (a *Agent) serveConn(c net.Conn) {
 	a.revokeOwner(owner)
 }
 
+// serveSSHConn serves standard SSH agent operations without exposing Paw extensions.
+func (a *Agent) serveSSHConn(c net.Conn) {
+	defer c.Close()
+	if err := sshagent.ServeAgent(sshOnlyAgent{ExtendedAgent: a}, c); err != io.EOF {
+		log.Println("SSH agent client connection ended with error:", err)
+	}
+}
+
+// sshOnlyAgent exposes standard SSH agent operations and rejects extensions.
+type sshOnlyAgent struct {
+	sshagent.ExtendedAgent
+}
+
+// Extension rejects every extension request on an SSH-only connection.
+func (sshOnlyAgent) Extension(string, []byte) ([]byte, error) {
+	return nil, sshagent.ErrExtensionUnsupported
+}
+
 // connectionAgent associates GUI-created sessions with their client connection.
 type connectionAgent struct {
 	*Agent

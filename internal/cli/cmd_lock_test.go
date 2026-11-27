@@ -27,6 +27,8 @@ func (stub *lockAgentStub) Lock(vaultID string) error {
 	return stub.err
 }
 
+func (stub *lockAgentStub) Close() error { return nil }
+
 func TestLockInvalidatesSelectedVaultWithoutPromptOrOutput(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)

@@ -93,7 +93,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 		a.state.Settings = model.NewDefaultSettings()
 	}
 	a.autoLock = newBackgroundAutoLock(a.lockAllVaults)
-	if c, err := agent.NewClient(s.SocketAgentPath()); err == nil {
+	if c, err := agent.NewClient(s.SocketPawPath()); err == nil {
 		a.client = c
 	}
 	a.configureAutoLock(a.state.Settings.AutoLock)
@@ -127,7 +127,7 @@ func (a *app) agentClient() agent.PawAgent {
 	if a.client != nil {
 		return a.client
 	}
-	c, err := agent.NewClient(a.storage.SocketAgentPath())
+	c, err := agent.NewClient(a.storage.SocketPawPath())
 	if err != nil {
 		slog.Warn("agent not available", "component", "ui", "error", err)
 		return nil

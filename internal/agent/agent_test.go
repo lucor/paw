@@ -51,6 +51,71 @@ func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestSSHOnlyConnectionSupportsStandardOperationsAndRejectsPawExtensions(t *testing.T) {
+	server := NewGUI(nil)
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		server.serveSSHConn(serverConn)
+		close(done)
+	}()
+	defer func() {
+		_ = clientConn.Close()
+		<-done
+	}()
+	client := sshagent.NewClient(clientConn)
+
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	require.NoError(t, client.Add(sshagent.AddedKey{PrivateKey: private, Comment: "external"}))
+	keys, err := client.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	publicKey, err := ssh.NewPublicKey(private.Public())
+	require.NoError(t, err)
+	data := []byte("wire-level signing")
+	signature, err := client.SignWithFlags(publicKey, data, sshagent.SignatureFlags(0))
+	require.NoError(t, err)
+	require.NoError(t, publicKey.Verify(data, signature))
+
+	for _, extension := range []string{SessionExtension, ManagedKeyExtension, TypeExtension} {
+		_, err := client.Extension(extension, nil)
+		require.ErrorIs(t, err, sshagent.ErrExtensionUnsupported, extension)
+	}
+}
+
+func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	vaultID := "canonical-vault-id"
+	var server *Agent
+	server = NewGUI(func(requestedVaultID string) error {
+		sessionID, err := server.createSession(&Session{Vault: requestedVaultID})
+		if err != nil {
+			return err
+		}
+		return server.addManagedKey(private, "managed", requestedVaultID, string(sessionID))
+	})
+	prepareInactiveManagedKey(t, server, publicKey, private, vaultID)
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		server.serveSSHConn(serverConn)
+		close(done)
+	}()
+	defer func() {
+		_ = clientConn.Close()
+		<-done
+	}()
+
+	data := []byte("wire-level on-demand unlock")
+	signature, err := sshagent.NewClient(clientConn).Sign(publicKey, data)
+	require.NoError(t, err)
+	require.NoError(t, publicKey.Verify(data, signature))
+}
+
 func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)

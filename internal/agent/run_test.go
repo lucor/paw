@@ -1,0 +1,275 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package agent
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/storage"
+	"golang.org/x/crypto/ssh"
+	sshagent "golang.org/x/crypto/ssh/agent"
+)
+
+func TestRunClosesSSHListenerWhenPawListenerCannotBind(t *testing.T) {
+	sshPath, pawPath := testSocketPaths(t)
+	pawListener, err := listen(pawPath)
+	require.NoError(t, err)
+	defer pawListener.Close()
+
+	_, _, err = listenBoth(sshPath, pawPath)
+	require.Error(t, err)
+
+	sshListener, err := listen(sshPath)
+	require.NoError(t, err)
+	require.NoError(t, sshListener.Close())
+}
+
+func TestSeparateAgentSocketsShareState(t *testing.T) {
+	store := newAgentTestStorage(t)
+	serverAgent := NewCLI()
+	server, err := Start(serverAgent, store)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = server.sshListener.Close()
+		_ = server.pawListener.Close()
+		_ = serverAgent.Close()
+	})
+	_, _, startupLock, err := store.PrepareAgentSockets()
+	if runtime.GOOS == "windows" {
+		require.NoError(t, err, "named pipe availability is checked while binding listeners")
+		require.NoError(t, startupLock.Close())
+		secondAgent := NewCLI()
+		_, err = Start(secondAgent, store)
+		require.Error(t, err)
+		require.NoError(t, secondAgent.Close())
+	} else {
+		require.ErrorIs(t, err, storage.ErrSocketInUse, "startup must release the storage lock after binding both listeners")
+		require.Nil(t, startupLock)
+	}
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- server.Serve() }()
+
+	controlClient, err := NewClient(store.SocketPawPath())
+	require.NoError(t, err)
+	defer controlClient.Close()
+	sshConn, err := dialWithTimeout(store.SocketAgentPath(), time.Second)
+	require.NoError(t, err)
+	sshClient := sshagent.NewClient(sshConn)
+	defer sshConn.Close()
+
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	vaultID := "shared-vault"
+	sessionID, err := controlClient.Unlock(vaultID, nil, 0)
+	require.NoError(t, err)
+	require.NoError(t, controlClient.AddSSHKey(private, "managed", vaultID, sessionID))
+	keys, err := sshClient.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, publicKey.Marshal(), keys[0].Blob)
+	data := []byte("shared agent state")
+	signature, err := sshClient.Sign(publicKey, data)
+	require.NoError(t, err)
+	require.NoError(t, publicKey.Verify(data, signature))
+	for _, extension := range []string{SessionExtension, ManagedKeyExtension, TypeExtension} {
+		_, err := sshClient.Extension(extension, nil)
+		require.ErrorIs(t, err, sshagent.ErrExtensionUnsupported, extension)
+	}
+	_ = server.sshListener.Close()
+	_ = server.pawListener.Close()
+	require.Error(t, <-serveResult)
+}
+
+func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T) {
+	store := newAgentTestStorage(t)
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+
+	unlockStarted := make(chan struct{})
+	continueUnlock := make(chan struct{})
+	var serverAgent *Agent
+	serverAgent = NewGUI(func(vaultID string) error {
+		close(unlockStarted)
+		<-continueUnlock
+		sessionID, err := serverAgent.createSession(&Session{Vault: vaultID})
+		if err != nil {
+			return err
+		}
+		return serverAgent.addManagedKey(private, "managed", vaultID, string(sessionID))
+	})
+	server, err := Start(serverAgent, store)
+	require.NoError(t, err)
+	serveResult := make(chan error, 1)
+	serveDone := make(chan struct{})
+	go func() {
+		serveResult <- server.Serve()
+		close(serveDone)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-continueUnlock:
+		default:
+			close(continueUnlock)
+		}
+		_ = server.sshListener.Close()
+		_ = server.pawListener.Close()
+		select {
+		case <-serveDone:
+		case <-time.After(2 * time.Second):
+			t.Error("server did not stop during cleanup")
+		}
+	})
+
+	controlClient, err := NewClient(store.SocketPawPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = controlClient.Close() })
+	sshConn, err := dialWithTimeout(store.SocketAgentPath(), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sshConn.Close() })
+	sshClient := sshagent.NewClient(sshConn)
+
+	vaultID := "shutdown-vault"
+	_, err = controlClient.Type()
+	require.NoError(t, err)
+	sessionID, err := serverAgent.createSession(&Session{Vault: vaultID})
+	require.NoError(t, err)
+	require.NoError(t, serverAgent.addManagedKey(private, "managed", vaultID, string(sessionID)))
+	serverAgent.mu.Lock()
+	serverAgent.revokeSessionLocked(string(sessionID))
+	serverAgent.mu.Unlock()
+
+	signResult := make(chan error, 1)
+	go func() {
+		_, err := sshClient.Sign(publicKey, []byte("shutdown while unlocking"))
+		signResult <- err
+	}()
+	select {
+	case <-unlockStarted:
+	case <-time.After(time.Second):
+		t.Fatal("on-demand unlock did not start")
+	}
+
+	require.NoError(t, server.sshListener.Close())
+	select {
+	case err := <-signResult:
+		require.Error(t, err, "shutdown must close the established SSH connection")
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSH client remained blocked after its connection was closed")
+	}
+	select {
+	case err := <-serveResult:
+		t.Fatalf("server returned before the in-flight unlock finished: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	close(continueUnlock)
+	select {
+	case err := <-serveResult:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not finish after the on-demand unlock completed")
+	}
+	_, err = sshClient.List()
+	require.Error(t, err)
+	_, err = controlClient.Type()
+	require.Error(t, err)
+	serverAgent.mu.Lock()
+	sessionCount := len(serverAgent.sessions)
+	serverAgent.mu.Unlock()
+	require.Zero(t, sessionCount, "final Agent.Close must revoke sessions created by an in-flight handler")
+}
+
+func TestConcurrentAgentStartupBindsOnlyOneSocketPair(t *testing.T) {
+	firstStore := newAgentTestStorage(t)
+	secondStore, err := storage.NewFileStorage(firstStore.Root())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, secondStore.Close()) })
+	start := make(chan struct{})
+	results := make(chan struct {
+		server *Server
+		agent  *Agent
+		err    error
+	}, 2)
+	for _, store := range []*storage.FileStorage{firstStore, secondStore} {
+		go func(store *storage.FileStorage) {
+			<-start
+			a := NewCLI()
+			server, err := Start(a, store)
+			results <- struct {
+				server *Server
+				agent  *Agent
+				err    error
+			}{server: server, agent: a, err: err}
+		}(store)
+	}
+	close(start)
+	first := <-results
+	second := <-results
+	successes := 0
+	for _, result := range []struct {
+		server *Server
+		agent  *Agent
+		err    error
+	}{first, second} {
+		if result.err == nil {
+			successes++
+			_, _, startupLock, err := firstStore.PrepareAgentSockets()
+			if runtime.GOOS == "windows" {
+				require.NoError(t, err)
+				require.NoError(t, startupLock.Close())
+			} else {
+				require.ErrorIs(t, err, storage.ErrSocketInUse)
+				require.Nil(t, startupLock)
+			}
+			_ = result.server.sshListener.Close()
+			_ = result.server.pawListener.Close()
+		} else {
+			require.Error(t, result.err)
+		}
+		require.NoError(t, result.agent.Close())
+	}
+	require.Equal(t, 1, successes)
+}
+
+func newAgentTestStorage(t *testing.T) *storage.FileStorage {
+	t.Helper()
+	tempDir := os.TempDir()
+	if runtime.GOOS == "darwin" {
+		tempDir = "/tmp"
+	}
+	root, err := os.MkdirTemp(tempDir, "paw-agent-start-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	store, err := storage.NewFileStorage(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
+}
+
+func testSocketPaths(t *testing.T) (string, string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+		return `\\.\pipe\paw-test-ssh-` + suffix, `\\.\pipe\paw-test-control-` + suffix
+	}
+	tempDir := os.TempDir()
+	if runtime.GOOS == "darwin" {
+		tempDir = "/tmp"
+	}
+	root, err := os.MkdirTemp(tempDir, "paw-run-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	return root + "/agent.sock", root + "/paw.sock"
+}

@@ -6,7 +6,9 @@
 package agent
 
 import (
+	"fmt"
 	"net"
+	"os"
 	"time"
 )
 
@@ -17,5 +19,13 @@ func dialWithTimeout(socketPath string, timeout time.Duration) (net.Conn, error)
 
 // listen listens on the unix socket
 func listen(socketPath string) (net.Listener, error) {
-	return net.Listen("unix", socketPath)
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, fmt.Errorf("restrict agent socket permissions: %w", err)
+	}
+	return listener, nil
 }

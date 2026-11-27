@@ -31,7 +31,7 @@ type command struct {
 	out            io.Writer
 	errOut         io.Writer
 	agentClient    func(string) (agent.PawAgent, error)
-	startAgent     func(string) error
+	startAgent     func(*storage.FileStorage) error
 	clipboard      func(context.Context, []byte) error
 	readFile       func(string) ([]byte, error)
 	getenv         func(string) string

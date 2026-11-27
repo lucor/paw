@@ -6,7 +6,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +45,13 @@ func (stub agentTypeStub) Type() (agent.Type, error) {
 	return stub.typeName, nil
 }
 
+func (agentTypeStub) Close() error { return nil }
+
 func (stub sessionsAgentStub) Sessions() ([]agent.Session, error) {
 	return stub.sessions, nil
 }
+
+func (sessionsAgentStub) Close() error { return nil }
 
 func TestAgentCommandKeepsOnlySupportedSubcommands(t *testing.T) {
 	cmd := newAgentCommand(&command{})
@@ -52,7 +59,10 @@ func TestAgentCommandKeepsOnlySupportedSubcommands(t *testing.T) {
 }
 
 func TestAgentStartReturnsAlreadyRunningErrorWithoutOutput(t *testing.T) {
-	store, err := storage.NewFileStorage(filepath.Join(t.TempDir(), "data"))
+	root, err := os.MkdirTemp(os.TempDir(), "paw-agent-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	store, err := storage.NewFileStorage(root)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -62,7 +72,7 @@ func TestAgentStartReturnsAlreadyRunningErrorWithoutOutput(t *testing.T) {
 		agentClient: func(string) (agent.PawAgent, error) {
 			return agentTypeStub{typeName: agent.CLI}, nil
 		},
-		startAgent: func(string) error {
+		startAgent: func(*storage.FileStorage) error {
 			started = true
 			return nil
 		},
@@ -75,7 +85,10 @@ func TestAgentStartReturnsAlreadyRunningErrorWithoutOutput(t *testing.T) {
 }
 
 func TestAgentStartRunsInForegroundAndReturnsStartError(t *testing.T) {
-	store, err := storage.NewFileStorage(filepath.Join(t.TempDir(), "data"))
+	root, err := os.MkdirTemp(os.TempDir(), "paw-agent-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	store, err := storage.NewFileStorage(root)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -86,9 +99,9 @@ func TestAgentStartRunsInForegroundAndReturnsStartError(t *testing.T) {
 		agentClient: func(string) (agent.PawAgent, error) {
 			return nil, errors.New("agent unavailable")
 		},
-		startAgent: func(socketPath string) error {
+		startAgent: func(startStore *storage.FileStorage) error {
 			started = true
-			require.Equal(t, store.SocketAgentPath(), socketPath)
+			require.Equal(t, store.Root(), startStore.Root())
 			return startFailure
 		},
 	}
@@ -97,6 +110,43 @@ func TestAgentStartRunsInForegroundAndReturnsStartError(t *testing.T) {
 	require.Empty(t, out)
 	require.Empty(t, stderr)
 	require.True(t, started)
+}
+
+func TestAgentStartRequiresRestartWhenOnlySSHSockIsActive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this test uses a Unix socket")
+	}
+	tempDir := os.TempDir()
+	if runtime.GOOS == "darwin" {
+		tempDir = "/tmp"
+	}
+	root, err := os.MkdirTemp(tempDir, "paw-agent-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	store, err := storage.NewFileStorage(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	listener, err := net.Listen("unix", store.SocketAgentPath())
+	require.NoError(t, err)
+	defer listener.Close()
+
+	started := false
+	base := &command{
+		storage: store,
+		agentClient: func(string) (agent.PawAgent, error) {
+			return nil, errors.New("Paw control socket unavailable")
+		},
+		startAgent: func(startStore *storage.FileStorage) error {
+			started = true
+			return agent.Run(agent.NewCLI(), startStore)
+		},
+	}
+	_, _, err = executeSubcommand(t, []string{"agent", "start"}, newAgentCommand, base, "")
+	require.ErrorContains(t, err, "stop or restart the existing agent")
+	require.True(t, started)
+	conn, err := net.Dial("unix", store.SocketAgentPath())
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
 }
 
 func TestAgentSessionsOutput(t *testing.T) {

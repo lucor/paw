@@ -25,17 +25,20 @@ func Test_Client(t *testing.T) {
 
 	server := agent.NewCLI()
 	defer server.Close()
-	go agent.Run(server, s.SocketAgentPath())
 
 	vault := test.CreateVault(t, s, "client-test")
+	go func() { _ = agent.Run(server, s) }()
 	vaultID := vault.Accounts[0].ID
 	key := vault.Key()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	publicKey, err := ssh.NewPublicKey(public)
 	require.NoError(t, err)
-	client, err := agent.NewClient(s.SocketAgentPath())
-	require.NoError(t, err)
+	var client agent.PawAgent
+	require.Eventually(t, func() bool {
+		client, err = agent.NewClient(s.SocketPawPath())
+		return err == nil
+	}, time.Second, 10*time.Millisecond)
 	defer client.Close()
 	sshClient := server
 

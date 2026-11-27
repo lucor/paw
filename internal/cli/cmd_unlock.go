@@ -72,10 +72,11 @@ func (cmd *UnlockCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 func (cmd *UnlockCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	base := cmd.command
 	s := base.storage
-	c, err := base.agentClient(s.SocketAgentPath())
+	c, err := base.agentClient(s.SocketPawPath())
 	if err != nil {
 		return fmt.Errorf("agent not available: %w", err)
 	}
+	defer c.Close()
 
 	key, err := cmd.loadVaultKey(cmd.vaultName, base.getenv(paw.ENV_SESSION))
 	if err != nil {

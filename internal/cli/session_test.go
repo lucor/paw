@@ -44,7 +44,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	s := store
-	listener, err := net.Listen("unix", s.SocketAgentPath())
+	listener, err := net.Listen("unix", s.SocketPawPath())
 	require.NoError(t, err)
 	server := agent.NewCLI()
 	var connections []net.Conn
@@ -71,12 +71,12 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		server.Close()
 	})
 
-	client, err := agent.NewClient(s.SocketAgentPath())
+	client, err := agent.NewClient(s.SocketPawPath())
 	require.NoError(t, err)
 	p := newPrompter(strings.NewReader(""), io.Discard)
 	p.readPassword = func() ([]byte, error) { return []byte("synthetic-password"), nil }
 	base := &command{storage: store, prompter: p, now: time.Now, getenv: os.Getenv, readFile: os.ReadFile,
-		agentClient: func(string) (agent.PawAgent, error) { return client, nil }}
+		agentClient: func(string) (agent.PawAgent, error) { return agent.NewClient(s.SocketPawPath()) }}
 	created, diagnostics, err := executeSubcommand(t, []string{"init", "personal"}, newInitCommand, base, "")
 	require.NoError(t, err)
 	require.Empty(t, created)
@@ -229,7 +229,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 	require.Contains(t, revealed, "Token:   synthetic-token\n")
 	clipboardBase := &command{
 		storage:     s,
-		agentClient: func(string) (agent.PawAgent, error) { return client, nil },
+		agentClient: func(string) (agent.PawAgent, error) { return agent.NewClient(s.SocketPawPath()) },
 	}
 	var copied string
 	clipboardBase.clipboard = func(_ context.Context, value []byte) error { copied = string(value); return nil }
@@ -327,7 +327,11 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.NotContains(t, errOut, "ssh-")
 		t.Setenv(paw.ENV_SESSION, session)
 		base.agentClient = func(string) (agent.PawAgent, error) {
-			return sshFailureAgent{PawAgent: client, err: errors.New("agent refused key")}, nil
+			failureClient, err := agent.NewClient(s.SocketPawPath())
+			if err != nil {
+				return nil, err
+			}
+			return sshFailureAgent{PawAgent: failureClient, err: errors.New("agent refused key")}, nil
 		}
 		warningOut, warningErr, err := executeSubcommand(t, []string{"unlock", "personal"}, newUnlockCommand, base, "")
 		require.NoError(t, err)
@@ -337,7 +341,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.NotContains(t, warningOut, "agent refused key")
 		require.Contains(t, warningErr, "could not add SSH key \"deploy\" to the agent: agent refused key")
 		require.NotContains(t, warningErr, "ssh-")
-		base.agentClient = func(string) (agent.PawAgent, error) { return client, nil }
+		base.agentClient = func(string) (agent.PawAgent, error) { return agent.NewClient(s.SocketPawPath()) }
 		sessions, err := client.Sessions()
 		require.NoError(t, err)
 		require.Len(t, sessions, 3)
@@ -375,15 +379,19 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.Empty(t, startErr)
 		base.agentClient = func(string) (agent.PawAgent, error) { return nil, errors.New("not running") }
 		started := false
-		base.startAgent = func(path string) error { started = true; require.Equal(t, s.SocketAgentPath(), path); return nil }
+		base.startAgent = func(startStore *storage.FileStorage) error {
+			started = true
+			require.Equal(t, s.Root(), startStore.Root())
+			return agent.Run(agent.NewCLI(), startStore)
+		}
 		startOut, startErr, err = executeSubcommand(t, []string{"agent", "start"}, newAgentCommand, base, "")
-		require.NoError(t, err)
+		require.ErrorContains(t, err, "already in use")
 		require.Empty(t, startOut)
 		require.Empty(t, startErr)
 		require.True(t, started)
 		_, err = os.Lstat(s.SocketAgentPath())
 		require.ErrorIs(t, err, os.ErrNotExist)
-		base.agentClient = func(string) (agent.PawAgent, error) { return client, nil }
+		base.agentClient = func(string) (agent.PawAgent, error) { return agent.NewClient(s.SocketPawPath()) }
 		out, diagnostics, err = executeSubcommand(t, []string{"lock", "personal"}, newLockCommand, base, "")
 		require.NoError(t, err)
 		require.Empty(t, out)
