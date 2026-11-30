@@ -7,9 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- ui: integrate the SSH agent with vault locking and on-demand vault unlock for SSH signing.
+- cli: manage vault authorization sessions with configurable lifetimes and automatically load configured SSH keys.
+
 ### Changed
 
-- storage: use Paw v0.34.0 to migrate legacy vault identities and item layouts, and recover interrupted identity or item migrations before upgrading.
+- agent: separate the SSH agent endpoint from Paw control access so SSH agent forwarding cannot invoke vault control operations.
+- agent: restrict local socket and named pipe access to the current user.
+- storage: remove support for legacy vault identity and item layout migrations.
+
+### Fixed
+
+- storage: reject stale vault updates instead of overwriting newer persisted changes.
+- agent: keep SSH key authorizations consistent with vault locking, item changes, history restoration, synchronization, and vault deletion.
+- agent: prevent unresponsive control connections from blocking requests indefinitely.
+- ui: report when SSH-agent cleanup cannot be confirmed after vault deletion.
+- ui: defer navigation until Sync shuts down, restore menus and shortcuts, and honor pending vault locks after cancellation.
+
+**Upgrade note:** Use Paw v0.34.0 to migrate legacy vault identities and item layouts, and recover interrupted identity or item migrations before upgrading. Restart any running Paw agent when upgrading.
 
 ## 0.34.0 - 24 Nov 2026
 
