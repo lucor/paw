@@ -437,9 +437,8 @@ func (a *app) showCloneView() {
 }
 
 func (a *app) openSyncConnect(clone bool) {
-	previous := a.syncRun
-	if previous != nil {
-		previous.cancel()
+	if a.syncRun != nil {
+		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var previousMainContent fyne.CanvasObject
@@ -485,13 +484,9 @@ func (a *app) openSyncConnect(clone bool) {
 	})
 	run.view = view
 	a.syncRun = run
+	a.clearMainMenu()
 	a.win.SetContent(view.view)
-
-	var previousDone <-chan struct{}
-	if previous != nil {
-		previousDone = previous.done
-	}
-	go a.runSyncConnect(run, previousDone)
+	go a.runSyncConnect(run)
 }
 
 func (a *app) closeSyncConnect() {
@@ -511,38 +506,49 @@ func (a *app) stopSyncConnectBefore(next func()) bool {
 	if run == nil {
 		return false
 	}
-	var current fyne.CanvasObject
-	if a.win != nil {
-		current = a.win.Content()
+	if run.ctx != nil && run.ctx.Err() != nil {
+		return true
 	}
-	a.syncRun = nil
 	if run.pairingView != nil {
 		run.pairingView.Stop()
 	}
 	run.view.SetReady(false)
 	run.view.SetStatus("Stopping Sync…", false)
 	run.cancel()
-	go func() {
-		<-run.done
-		fyne.Do(func() {
-			if a.syncRun != nil || (a.win != nil && a.win.Content() != current) {
-				return
-			}
-			next()
-		})
-	}()
+	finish := func() {
+		if a.syncRun != run {
+			return
+		}
+		a.syncRun = nil
+		a.updateMainMenu()
+		a.makeSysTray()
+		if a.pendingLockAllVaults {
+			a.pendingLock = false
+			a.pendingLockAllVaults = false
+			a.lockAllVaults()
+			return
+		}
+		if a.pendingLock {
+			a.pendingLock = false
+			a.lockVault()
+			return
+		}
+		next()
+	}
+	select {
+	case <-run.done:
+		finish()
+	default:
+		go func() {
+			<-run.done
+			fyne.Do(finish)
+		}()
+	}
 	return true
 }
 
-func (a *app) runSyncConnect(run *syncConnectRun, previousDone <-chan struct{}) {
+func (a *app) runSyncConnect(run *syncConnectRun) {
 	defer close(run.done)
-	if previousDone != nil {
-		select {
-		case <-previousDone:
-		case <-run.ctx.Done():
-			return
-		}
-	}
 	if run.ctx.Err() != nil {
 		return
 	}

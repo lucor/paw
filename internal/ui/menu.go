@@ -60,6 +60,10 @@ func (a *app) makeMainMenu() *fyne.MainMenu {
 }
 
 func (a *app) updateMainMenu() {
+	if a.syncRun != nil {
+		a.clearMainMenu()
+		return
+	}
 	if _, ok := fyne.CurrentApp().(desktop.App); !ok {
 		return
 	}
@@ -103,6 +107,9 @@ func (a *app) makeVaultMenuItems() []*fyne.MenuItem {
 		if isDesktop && i < 9 {
 			shortcut := &desktop.CustomShortcut{KeyName: fyne.KeyName(fmt.Sprint(i + 1)), Modifier: fyne.KeyModifierControl}
 			a.win.Canvas().AddShortcut(shortcut, func(shortcut fyne.Shortcut) {
+				if a.syncRun != nil {
+					return
+				}
 				a.setVaultViewByInfo(info, nil, chooseAnother)
 			})
 			mi[i].Shortcut = shortcut

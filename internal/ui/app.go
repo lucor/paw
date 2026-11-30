@@ -439,7 +439,9 @@ func (a *app) lockVault() {
 		a.pendingLock = true
 		return
 	}
-	if a.stopSyncConnectBefore(a.lockVault) {
+	if a.syncRun != nil {
+		a.pendingLock = true
+		a.stopSyncConnectBefore(a.lockVault)
 		return
 	}
 	a.revokeAgentSession(a.vaultID)
@@ -466,7 +468,10 @@ func (a *app) lockAllVaults() {
 		a.pendingLockAllVaults = true
 		return
 	}
-	if a.stopSyncConnectBefore(a.lockAllVaults) {
+	if a.syncRun != nil {
+		a.pendingLock = true
+		a.pendingLockAllVaults = true
+		a.stopSyncConnectBefore(a.lockAllVaults)
 		return
 	}
 	if a.cancelAgentUnlock != nil {

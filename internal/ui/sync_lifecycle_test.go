@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -22,6 +24,29 @@ import (
 	pawsync "go.lucor.dev/paw/internal/sync"
 	"go.lucor.dev/paw/internal/test"
 )
+
+type syncViewRefreshBarrier struct {
+	fyne.CanvasObject
+	refreshed chan struct{}
+}
+
+func (v *syncViewRefreshBarrier) Refresh() {
+	v.CanvasObject.Refresh()
+	select {
+	case v.refreshed <- struct{}{}:
+	default:
+	}
+}
+
+func syncViewText(view fyne.CanvasObject) string {
+	var text strings.Builder
+	for _, object := range fynetest.LaidOutObjects(view) {
+		if label, ok := object.(*widget.Label); ok {
+			text.WriteString(label.Text)
+		}
+	}
+	return text.String()
+}
 
 func TestSyncReviewTerminalActionsNotifyResponder(t *testing.T) {
 	for _, tc := range []struct {
@@ -93,7 +118,13 @@ func TestSyncReviewTerminalActionsNotifyResponder(t *testing.T) {
 				vault:          plannerVault,
 				finishRequests: make(chan struct{}, 1),
 			}
-			a := &app{win: window, syncRun: run, storage: plannerStore, vault: plannerVault}
+			a := &app{
+				win:     window,
+				main:    container.NewVScroll(widget.NewLabel("Planner")),
+				syncRun: run,
+				storage: plannerStore,
+				vault:   plannerVault,
+			}
 			fyne.DoAndWait(func() {
 				run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
 				window.SetContent(run.view.view)
@@ -212,8 +243,23 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 		trustedByFingerprint:    make(map[string]syncConnectDevice),
 		discoveredByFingerprint: make(map[string]syncConnectDevice),
 	}
+	contentUpdates := make(chan fyne.CanvasObject, 16)
+	terminalViewUpdates := make(chan string, 1)
+	shutdownWindow := &syncShutdownWindow{
+		Window:         window,
+		contentUpdates: contentUpdates,
+		onContentSet: func(content fyne.CanvasObject) {
+			text := syncViewText(content)
+			if strings.Contains(text, "Sync cancelled") {
+				select {
+				case terminalViewUpdates <- text:
+				default:
+				}
+			}
+		},
+	}
 	a := &app{
-		win:           window,
+		win:           shutdownWindow,
 		storage:       receiverStore,
 		vault:         receiverVault,
 		vaultID:       receiverID,
@@ -221,11 +267,20 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 		client:        client,
 		syncRun:       run,
 	}
+	viewRefreshed := make(chan struct{}, 1)
 	fyne.DoAndWait(func() {
 		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		run.view.view = &syncViewRefreshBarrier{
+			CanvasObject: run.view.view,
+			refreshed:    viewRefreshed,
+		}
 		window.SetContent(run.view.view)
 	})
-	go a.runSyncConnect(run, nil)
+	select {
+	case <-viewRefreshed:
+	default:
+	}
+	go a.runSyncConnect(run)
 	t.Cleanup(func() {
 		stopRun()
 		select {
@@ -235,11 +290,13 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 		}
 	})
 
-	var receiver *pawsync.Session
-	require.Eventually(t, func() bool {
-		fyne.DoAndWait(func() { receiver = run.session })
-		return receiver != nil
-	}, 5*time.Second, 10*time.Millisecond)
+	select {
+	case <-viewRefreshed:
+	case <-ctx.Done():
+		t.Fatal("receiver Sync session did not become ready")
+	}
+	receiver := run.session
+	require.NotNil(t, receiver)
 	receiverPort = receiver.Port()
 	var senderManager pawsync.Manager
 	sender, err := senderManager.StartManual(ctx, senderStore, senderVault, "Sender")
@@ -274,10 +331,11 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 	require.NoError(t, sender.NotifySyncCancelled(ctx, peer))
 
 	var terminalViewText string
-	require.Eventually(t, func() bool {
-		fyne.DoAndWait(func() { terminalViewText = connectViewText(t, window.Content()) })
-		return strings.Contains(terminalViewText, "Sync cancelled")
-	}, 5*time.Second, 10*time.Millisecond)
+	select {
+	case terminalViewText = <-terminalViewUpdates:
+	case <-ctx.Done():
+		t.Fatal("receiver did not show the cancelled Sync view")
+	}
 	require.Contains(t, terminalViewText, "Sync cancelled")
 	require.True(t, listenerClosedAtAdd, "receiver listener must be closed when AddSSHKey is called")
 	require.Len(t, client.added, 1)
@@ -320,7 +378,7 @@ func TestRunSyncConnectAbortsWhenInitialAgentSnapshotFails(t *testing.T) {
 		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
 		window.SetContent(run.view.view)
 	})
-	go a.runSyncConnect(run, nil)
+	go a.runSyncConnect(run)
 	select {
 	case <-run.done:
 	case <-time.After(5 * time.Second):

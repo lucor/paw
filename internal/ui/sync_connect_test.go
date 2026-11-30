@@ -938,6 +938,20 @@ func reviewHash(value int) string {
 	return fmt.Sprintf("%064x", value)
 }
 
+type syncShutdownWindow struct {
+	fyne.Window
+	contentUpdates chan fyne.CanvasObject
+	onContentSet   func(fyne.CanvasObject)
+}
+
+func (w *syncShutdownWindow) SetContent(content fyne.CanvasObject) {
+	w.Window.SetContent(content)
+	if w.onContentSet != nil {
+		w.onContentSet(content)
+	}
+	w.contentUpdates <- content
+}
+
 func TestSyncNavigationWaitsForSessionShutdown(t *testing.T) {
 	fynetest.NewTempApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -955,6 +969,7 @@ func TestSyncNavigationWaitsForSessionShutdown(t *testing.T) {
 	})
 	require.True(t, stopping)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Same(t, run, a.syncRun, "Sync remains active while shutdown is pending")
 	select {
 	case <-next:
 		t.Fatal("navigation continued before the Sync session stopped")
@@ -966,6 +981,219 @@ func TestSyncNavigationWaitsForSessionShutdown(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("navigation did not continue after the Sync session stopped")
 	}
+	require.Nil(t, a.syncRun, "Sync state is cleared only after shutdown")
+}
+
+func TestSyncNavigationContinuesAfterAsyncViewUpdateDuringShutdown(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &syncConnectRun{
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+	}
+	a := &app{win: window, syncRun: run}
+	navigatedView := widget.NewLabel("Vault")
+	fyne.DoAndWait(func() { window.SetContent(run.view.view) })
+
+	navigationComplete := make(chan struct{})
+	var stopping bool
+	fyne.DoAndWait(func() {
+		stopping = a.stopSyncConnectBefore(func() {
+			window.SetContent(navigatedView)
+			close(navigationComplete)
+		})
+	})
+	require.True(t, stopping)
+
+	callbackComplete := make(chan struct{})
+	go func() {
+		fyne.Do(func() {
+			a.showSyncWaiting(run, "fedora")
+			close(callbackComplete)
+		})
+	}()
+	select {
+	case <-callbackComplete:
+	case <-time.After(time.Second):
+		t.Fatal("the asynchronous Sync view update did not complete")
+	}
+
+	close(run.done)
+	select {
+	case <-navigationComplete:
+	case <-time.After(time.Second):
+		t.Fatal("navigation did not continue after the Sync session stopped")
+	}
+	var current fyne.CanvasObject
+	fyne.DoAndWait(func() { current = window.Content() })
+	require.Same(t, navigatedView, current)
+}
+
+func TestSyncCannotBeReopenedWhileActiveOrStopping(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Sync")
+	t.Cleanup(window.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &syncConnectRun{
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+	}
+	a := &app{
+		win:     window,
+		state:   &model.AppState{Settings: model.NewDefaultSettings()},
+		syncRun: run,
+	}
+	shutdownComplete := make(chan struct{})
+	fyne.DoAndWait(func() {
+		window.SetContent(run.view.view)
+		a.openSyncConnect(false)
+	})
+	require.Same(t, run, a.syncRun)
+	require.NoError(t, ctx.Err())
+
+	var stopping bool
+	fyne.DoAndWait(func() { stopping = a.stopSyncConnectBefore(func() { close(shutdownComplete) }) })
+	require.True(t, stopping)
+	var stoppingAgain bool
+	fyne.DoAndWait(func() {
+		stoppingAgain = a.stopSyncConnectBefore(func() { t.Error("navigation ran during Sync shutdown") })
+	})
+	require.True(t, stoppingAgain)
+	fyne.DoAndWait(func() { a.openSyncConnect(true) })
+	require.Same(t, run, a.syncRun, "a new Sync action must not replace a stopping run")
+	close(run.done)
+	select {
+	case <-shutdownComplete:
+	case <-time.After(time.Second):
+		t.Fatal("Sync shutdown did not complete navigation")
+	}
+	require.Nil(t, a.syncRun)
+}
+
+func TestOpenSyncConnectShowsViewForUnlockedVault(t *testing.T) {
+	application, _, _, window := newAgentUnlockTestApp(t)
+	fyne.DoAndWait(func() { application.openSyncConnect(false) })
+	run := application.syncRun
+	require.NotNil(t, run)
+	require.Same(t, run.view.view, window.Content())
+
+	run.cancel()
+	select {
+	case <-run.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync session did not stop after cancellation")
+	}
+}
+
+func TestLockAllVaultsCompletesAfterSyncStops(t *testing.T) {
+	application, currentVault, targetVault, window := newAgentUnlockTestApp(t)
+	currentVaultID := currentVault.Accounts[0].ID
+	targetVaultID := targetVault.Accounts[0].ID
+	application.unlockedVault[targetVaultID] = targetVault
+	application.agentSessions[currentVaultID] = "current-session"
+	application.agentSessions[targetVaultID] = "target-session"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &syncConnectRun{
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+	}
+	application.syncRun = run
+	fyne.DoAndWait(func() {
+		window.SetContent(run.view.view)
+		application.lockAllVaults()
+	})
+	require.Len(t, application.unlockedVault, 2)
+	require.Empty(t, application.client.(*unlockLifecycleAgent).revoked)
+
+	fyne.DoAndWait(func() {
+		application.showSettingsView()
+		application.openSyncConnect(false)
+	})
+	var current fyne.CanvasObject
+	fyne.DoAndWait(func() { current = window.Content() })
+	require.Same(t, run.view.view, current, "navigation stays disabled during Sync shutdown")
+	require.Same(t, run, application.syncRun, "a new Sync action cannot replace the stopping run")
+	contentUpdates := make(chan fyne.CanvasObject, 1)
+	application.win = &syncShutdownWindow{
+		Window:         window,
+		contentUpdates: contentUpdates,
+	}
+	close(run.done)
+	select {
+	case <-contentUpdates:
+	case <-time.After(time.Second):
+		t.Fatal("locking all vaults did not update the window content")
+	}
+	require.Empty(t, application.unlockedVault)
+	require.Empty(t, application.agentSessions)
+	require.Nil(t, application.vault)
+	require.Nil(t, application.syncRun)
+	client := application.client.(*unlockLifecycleAgent)
+	require.ElementsMatch(t, []string{currentVaultID + ":current-session", targetVaultID + ":target-session"}, client.revoked)
+	fyne.DoAndWait(func() { require.Same(t, application.main, window.Content()) })
+}
+
+func TestAutoLockDuringSyncShutdownTakesPriorityOverNavigation(t *testing.T) {
+	application, currentVault, targetVault, window := newAgentUnlockTestApp(t)
+	currentVaultID := currentVault.Accounts[0].ID
+	targetVaultID := targetVault.Accounts[0].ID
+	application.unlockedVault[targetVaultID] = targetVault
+	application.agentSessions[currentVaultID] = "current-session"
+	application.agentSessions[targetVaultID] = "target-session"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &syncConnectRun{
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		view:   newSyncConnectView(false, application.showCurrentVaultView, func() {}, func() {}, nil, nil),
+	}
+	application.syncRun = run
+	fyne.DoAndWait(func() {
+		window.SetContent(run.view.view)
+		back := findUnlockBackButton(run.view.view)
+		require.NotNil(t, back)
+		fynetest.Tap(back)
+	})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+
+	fyne.DoAndWait(application.lockAllVaults)
+	require.True(t, application.pendingLock)
+	require.True(t, application.pendingLockAllVaults)
+	require.Empty(t, application.client.(*unlockLifecycleAgent).revoked)
+
+	fyne.DoAndWait(func() { window.SetContent(widget.NewLabel("A changed view")) })
+	contentUpdates := make(chan fyne.CanvasObject, 1)
+	application.win = &syncShutdownWindow{
+		Window:         window,
+		contentUpdates: contentUpdates,
+	}
+	close(run.done)
+	select {
+	case <-contentUpdates:
+	case <-time.After(time.Second):
+		t.Fatal("auto-lock did not update the window content")
+	}
+	require.Empty(t, application.unlockedVault)
+	require.Empty(t, application.agentSessions)
+	require.Nil(t, application.vault)
+	require.Nil(t, application.syncRun)
+	require.False(t, application.pendingLock)
+	require.False(t, application.pendingLockAllVaults)
+	client := application.client.(*unlockLifecycleAgent)
+	require.ElementsMatch(t, []string{currentVaultID + ":current-session", targetVaultID + ":target-session"}, client.revoked)
+	fyne.DoAndWait(func() { require.Same(t, application.main, window.Content()) })
 }
 
 func TestSyncVaultActionOpensConnectForUnlockedVault(t *testing.T) {

@@ -21,6 +21,19 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+type agentUnlockTestWindow struct {
+	fyne.Window
+	viewInstalled chan struct{}
+}
+
+func (w *agentUnlockTestWindow) RequestFocus() {
+	w.Window.RequestFocus()
+	select {
+	case w.viewInstalled <- struct{}{}:
+	default:
+	}
+}
+
 func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) {
 	application, currentVault, targetVault, window := newAgentUnlockTestApp(t)
 	targetVaultID := targetVault.Accounts[0].ID
@@ -278,6 +291,11 @@ func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne
 		filter:        make(map[string]*vaultFilterOptions),
 		client:        client,
 	}
+	viewInstalled := make(chan struct{}, 1)
+	application.win = &agentUnlockTestWindow{
+		Window:        window,
+		viewInstalled: viewInstalled,
+	}
 	window.SetContent(application.main)
 	window.Resize(fyne.NewSize(440, 650))
 	window.Show()
@@ -286,14 +304,23 @@ func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne
 
 func startAgentVaultUnlock(t *testing.T, application *app, vaultID string) <-chan error {
 	t.Helper()
+	unlockWindow, ok := application.win.(*agentUnlockTestWindow)
+	require.True(t, ok)
+	select {
+	case <-unlockWindow.viewInstalled:
+	default:
+	}
 	result := make(chan error, 1)
 	go func() {
 		result <- application.unlockVaultForAgent(vaultID)
 	}()
-	require.Eventually(t, func() bool {
-		_, ok := application.win.Canvas().Content().(*UnlockVault)
-		return ok
-	}, 5*time.Second, 10*time.Millisecond)
+	select {
+	case <-unlockWindow.viewInstalled:
+	case err := <-result:
+		result <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent unlock view was not installed")
+	}
 	return result
 }
 
