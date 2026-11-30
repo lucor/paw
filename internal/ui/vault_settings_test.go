@@ -198,13 +198,31 @@ func TestDeleteVaultFailureKeepsVaultAndShowsError(t *testing.T) {
 
 func TestDeleteVaultAgentErrorsDoNotUndoStorageDeletion(t *testing.T) {
 	for _, testCase := range []struct {
-		name                 string
-		err                  error
-		wantClosed           int
-		wantRemainingSession bool
+		name                   string
+		err                    error
+		revokeErr              error
+		wantClosed             int
+		wantRevoked            bool
+		wantOtherAuthorization bool
 	}{
-		{name: "agent rejection", err: errors.New("delete rejected"), wantRemainingSession: true},
-		{name: "connection failure", err: agent.ErrConnection, wantClosed: 1},
+		{
+			name:                   "agent rejection",
+			err:                    errors.New("delete rejected"),
+			wantRevoked:            true,
+			wantOtherAuthorization: true,
+		},
+		{
+			name:        "session revocation failure",
+			err:         errors.New("delete rejected"),
+			revokeErr:   errors.New("revoke rejected"),
+			wantClosed:  1,
+			wantRevoked: true,
+		},
+		{
+			name:       "connection failure",
+			err:        agent.ErrConnection,
+			wantClosed: 1,
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			test.NewTempApp(t)
@@ -214,7 +232,10 @@ func TestDeleteVaultAgentErrorsDoNotUndoStorageDeletion(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 			vaultID := vault.Accounts[0].ID
-			client := &lifecycleAgent{deleteErr: testCase.err}
+			client := &lifecycleAgent{
+				deleteErr: testCase.err,
+				revokeErr: testCase.revokeErr,
+			}
 			otherVaultID := "other-vault"
 			a := &app{
 				win:             window,
@@ -239,8 +260,22 @@ func TestDeleteVaultAgentErrorsDoNotUndoStorageDeletion(t *testing.T) {
 			require.Equal(t, []string{vaultID}, client.deleted)
 			require.Equal(t, testCase.wantClosed, client.closed)
 			require.Empty(t, client.locked)
-			require.Empty(t, client.revoked)
-			if testCase.wantRemainingSession {
+			if testCase.wantRevoked {
+				require.Equal(t, []string{vaultID + ":session"}, client.revoked)
+			} else {
+				require.Empty(t, client.revoked)
+			}
+			require.NotNil(t, window.Canvas().Overlays().Top(), "agent cleanup failures must be reported")
+			var dialogText string
+			for _, object := range test.LaidOutObjects(window.Canvas().Overlays().Top()) {
+				if label, ok := object.(*widget.Label); ok {
+					dialogText += label.Text
+				}
+			}
+			require.Contains(t, dialogText, "Vault data was deleted from this device")
+			require.Contains(t, dialogText, "cleanup in the SSH agent could not be confirmed")
+			require.Contains(t, dialogText, "restart the Paw agent")
+			if testCase.wantOtherAuthorization {
 				require.Equal(t, map[string]string{otherVaultID: "other-session"}, a.agentSessions)
 				require.Same(t, client, a.client)
 			} else {
@@ -249,6 +284,44 @@ func TestDeleteVaultAgentErrorsDoNotUndoStorageDeletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeleteVaultReportsUnavailableAgentAfterStorageDeletion(t *testing.T) {
+	test.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	vaultID := vault.Accounts[0].ID
+	a := &app{
+		win:             window,
+		main:            container.NewVScroll(nil),
+		storage:         store,
+		vault:           vault,
+		vaultID:         vaultID,
+		settingsVaultID: vaultID,
+		unlockedVault:   map[string]*model.Vault{vaultID: vault},
+		agentSessions:   map[string]string{vaultID: "session"},
+	}
+
+	a.confirmDeleteVault(vaultID, "Personal")
+	deleteVaultConfirmationButton(t, window, "Delete vault")
+
+	vaults, err := store.Vaults()
+	require.NoError(t, err)
+	require.Empty(t, vaults, "the successful storage deletion remains in effect")
+	require.NotContains(t, a.agentSessions, vaultID, "local session state is cleared")
+	require.NotNil(t, window.Canvas().Overlays().Top(), "an unavailable agent must be reported")
+	var dialogText string
+	for _, object := range test.LaidOutObjects(window.Canvas().Overlays().Top()) {
+		if label, ok := object.(*widget.Label); ok {
+			dialogText += label.Text
+		}
+	}
+	require.Contains(t, dialogText, "Vault data was deleted from this device")
+	require.Contains(t, dialogText, "cleanup in the SSH agent could not be confirmed")
+	require.Contains(t, dialogText, "restart the Paw agent")
 }
 
 func testDeleteVaultNavigation(t *testing.T, keepWork bool, expectedLabel string) {

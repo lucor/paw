@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -169,11 +170,20 @@ func (a *app) confirmDeleteVault(vaultID, name string) {
 			dialog.ShowError(err, a.win)
 			return
 		}
-		if c := a.agentClient(); c != nil {
-			if err := c.DeleteVault(vaultID); err != nil {
-				a.invalidateAgentClient(err)
-				slog.Warn("could not delete vault from agent", "component", "ui", "error", err)
+		var agentCleanupErr error
+		if c := a.agentClient(); c == nil {
+			agentCleanupErr = errors.New("the Paw agent is unavailable")
+		} else if deleteErr := c.DeleteVault(vaultID); deleteErr != nil {
+			a.invalidateAgentClient(deleteErr)
+			if !agent.IsConnectionError(deleteErr) {
+				a.revokeAgentSession(vaultID)
 			}
+			agentCleanupErr = deleteErr
+			slog.Warn("could not delete vault from agent", "component", "ui", "error", deleteErr)
+		}
+		if agentCleanupErr != nil {
+			cleanupMessage := fmt.Errorf("vault data was deleted from this device, but cleanup in the SSH agent could not be confirmed; restart the Paw agent before using SSH keys again: %w", agentCleanupErr)
+			dialog.ShowError(cleanupMessage, a.win)
 		}
 		delete(a.agentSessions, vaultID)
 		delete(a.unlockedVault, vaultID)
