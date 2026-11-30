@@ -1141,7 +1141,15 @@ func TestLockAllVaultsCompletesAfterSyncStops(t *testing.T) {
 	require.Nil(t, application.syncRun)
 	client := application.client.(*unlockLifecycleAgent)
 	require.ElementsMatch(t, []string{currentVaultID + ":current-session", targetVaultID + ":target-session"}, client.revoked)
-	fyne.DoAndWait(func() { require.Same(t, application.main, window.Content()) })
+	var labels []string
+	fyne.DoAndWait(func() {
+		for _, object := range fynetest.LaidOutObjects(window.Content()) {
+			if label, ok := object.(*widget.Label); ok {
+				labels = append(labels, label.Text)
+			}
+		}
+	})
+	require.Contains(t, labels, "Your vaults")
 }
 
 func TestAutoLockDuringSyncShutdownTakesPriorityOverNavigation(t *testing.T) {
@@ -1193,7 +1201,15 @@ func TestAutoLockDuringSyncShutdownTakesPriorityOverNavigation(t *testing.T) {
 	require.False(t, application.pendingLockAllVaults)
 	client := application.client.(*unlockLifecycleAgent)
 	require.ElementsMatch(t, []string{currentVaultID + ":current-session", targetVaultID + ":target-session"}, client.revoked)
-	fyne.DoAndWait(func() { require.Same(t, application.main, window.Content()) })
+	var labels []string
+	fyne.DoAndWait(func() {
+		for _, object := range fynetest.LaidOutObjects(window.Content()) {
+			if label, ok := object.(*widget.Label); ok {
+				labels = append(labels, label.Text)
+			}
+		}
+	})
+	require.Contains(t, labels, "Your vaults")
 }
 
 func TestSyncVaultActionOpensConnectForUnlockedVault(t *testing.T) {

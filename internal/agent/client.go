@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 )
 
 const (
-	dialTimeout = 100 * time.Millisecond
+	dialTimeout    = 100 * time.Millisecond
+	requestTimeout = 5 * time.Second
 )
 
 // ErrConnection marks failures caused by a broken agent connection.
@@ -67,7 +69,8 @@ var _ PawAgent = &client{}
 // client holds one connection to a Paw agent.
 type client struct {
 	sshclient sshagent.ExtendedAgent
-	conn      io.Closer
+	conn      net.Conn
+	mu        sync.Mutex
 }
 
 // NewClient connects to a Paw agent over the SSH agent protocol.
@@ -90,12 +93,25 @@ func (c *client) Close() error { return c.conn.Close() }
 
 // extension sends one request and marks transport failures for reconnection.
 func (c *client) extension(name string, payload []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	deadline := time.Now().Add(requestTimeout)
+	if err := c.conn.SetDeadline(deadline); err != nil {
+		_ = c.conn.Close()
+		return nil, fmt.Errorf("%w: set request deadline: %v", ErrConnection, err)
+	}
 	response, err := c.sshclient.Extension(name, payload)
+	if clearErr := c.conn.SetDeadline(time.Time{}); clearErr != nil {
+		_ = c.conn.Close()
+		return nil, fmt.Errorf("%w: clear request deadline: %v", ErrConnection, clearErr)
+	}
 	if err == nil {
 		return response, nil
 	}
 	var networkError net.Error
 	if strings.HasPrefix(err.Error(), "agent: client error:") || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.As(err, &networkError) {
+		_ = c.conn.Close()
 		return nil, fmt.Errorf("%w: %v", ErrConnection, err)
 	}
 	return response, err
