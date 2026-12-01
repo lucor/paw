@@ -1040,7 +1040,7 @@ func (a *app) showCloneCreate(run *syncConnectRun) {
 		default:
 			return fmt.Errorf("vault creation is already in progress")
 		}
-	})
+	}, a.passwordEstimatorDisabled())
 	run.cloneCreateView = view
 	a.win.SetContent(view.view)
 }

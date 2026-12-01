@@ -27,11 +27,11 @@ type cloneCreateView struct {
 	scroll   *container.Scroll
 }
 
-func newCloneCreateView(deviceName string, info pawsync.VaultReference, back func(), create func(string, string) error) *cloneCreateView {
+func newCloneCreateView(deviceName string, info pawsync.VaultReference, back func(), create func(string, string) error, estimatorDisabled bool) *cloneCreateView {
 	view := &cloneCreateView{
 		back:     widget.NewButtonWithIcon("", icons.Back, back),
 		name:     widget.NewEntry(),
-		password: NewPasswordField(),
+		password: NewPasswordField(estimatorDisabled),
 		confirm:  widget.NewPasswordEntry(),
 		error:    newErrorText(""),
 	}

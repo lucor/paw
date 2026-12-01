@@ -95,14 +95,15 @@ const (
 
 // PasswordAuditor analyzes the supported password fields in one vault.
 type PasswordAuditor struct {
-	vault    *model.Vault
-	store    AuditStore
-	breaches BreachChecker
+	vault             *model.Vault
+	store             AuditStore
+	breaches          BreachChecker
+	estimatorDisabled bool
 }
 
 // NewPasswordAuditor binds the audit to a vault, item store, and breach client.
-func NewPasswordAuditor(vault *model.Vault, store AuditStore, breaches BreachChecker) *PasswordAuditor {
-	return &PasswordAuditor{vault: vault, store: store, breaches: breaches}
+func NewPasswordAuditor(vault *model.Vault, store AuditStore, breaches BreachChecker, estimatorDisabled bool) *PasswordAuditor {
+	return &PasswordAuditor{vault: vault, store: store, breaches: breaches, estimatorDisabled: estimatorDisabled}
 }
 
 // Run performs local checks before looking up breach exposure.
@@ -171,7 +172,11 @@ func (a *PasswordAuditor) Run(ctx context.Context, progress chan<- AuditProgress
 				entry.Icon = item.Metadata.Favicon
 			}
 		}
-		finding := AuditFinding{AuditEntry: entry, Score: zxcvbn.PasswordStrength(password, nil).Score}
+		score := -1
+		if !a.estimatorDisabled {
+			score = zxcvbn.PasswordStrength(password, nil).Score
+		}
+		finding := AuditFinding{AuditEntry: entry, Score: score}
 		candidates = append(candidates, candidate{finding: finding, hash: hash})
 	}
 	result.Passwords = len(candidates)
@@ -247,7 +252,7 @@ func (a *PasswordAuditor) Run(ctx context.Context, progress chan<- AuditProgress
 	result.Cancelled = result.Cancelled || ctx.Err() != nil
 	for _, candidate := range candidates {
 		finding := candidate.finding
-		if finding.Exposed || finding.Score <= 1 || finding.ReuseCount > 1 {
+		if finding.Exposed || finding.Score >= 0 && finding.Score <= 1 || finding.ReuseCount > 1 {
 			result.Findings = append(result.Findings, finding)
 		}
 	}

@@ -88,6 +88,42 @@ func auditTexts(view fyne.CanvasObject) []string {
 	return labels
 }
 
+func TestPasswordAuditHidesWeakCategoryWhenEstimatorDisabled(t *testing.T) {
+	test.NewTempApp(t)
+	auditor := &PasswordAuditor{estimatorDisabled: true}
+	audit := NewPasswordAudit("Personal", auditor, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	audit.hasResult = true
+	audit.result = AuditResult{
+		Passwords:      2,
+		ExposedChecked: 2,
+		LocalComplete:  true,
+		Findings: []AuditFinding{
+			{
+				AuditEntry: AuditEntry{
+					ID:    "one",
+					Title: "One",
+				},
+				Score:      -1,
+				ReuseCount: 2,
+			},
+			{
+				AuditEntry: AuditEntry{
+					ID:    "two",
+					Title: "Two",
+				},
+				Score:      -1,
+				ReuseCount: 2,
+			},
+		},
+	}
+	audit.overview()
+
+	texts := auditTexts(audit.View)
+	require.NotContains(t, texts, "Weak passwords")
+	require.Contains(t, texts, "Exposed passwords")
+	require.Contains(t, texts, "Reused passwords")
+}
+
 func TestPasswordAuditStates(t *testing.T) {
 	test.NewTempApp(t)
 	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})

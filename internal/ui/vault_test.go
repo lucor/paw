@@ -45,7 +45,7 @@ func TestAuditReadsPasswordsFromCXFItems(t *testing.T) {
 		require.NoError(t, store.StoreItem(vault, item))
 	}
 	checker := &auditBreachClient{}
-	result := NewPasswordAuditor(vault, store, checker).Run(context.Background(), nil)
+	result := NewPasswordAuditor(vault, store, checker, false).Run(context.Background(), nil)
 	hash := sha1.Sum([]byte("password"))
 	require.Equal(t, [][sha1.Size]byte{hash, hash}, checker.values)
 	require.Equal(t, 2, result.Passwords)

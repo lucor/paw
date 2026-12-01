@@ -44,7 +44,7 @@ type PasswordEditor struct {
 }
 
 // NewPasswordEditor builds the create or edit screen for a Password item.
-func NewPasswordEditor(item *model.Item, isNew bool) (*PasswordEditor, error) {
+func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*PasswordEditor, error) {
 	if err := item.Validate(); err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func NewPasswordEditor(item *model.Item, isNew bool) (*PasswordEditor, error) {
 		basicAuth:        decoded.BasicAuth,
 		basicAuthIndex:   decoded.BasicAuthIndex,
 		Title:            widget.NewEntry(),
-		Password:         NewPasswordField(),
+		Password:         NewPasswordField(estimatorDisabled),
 		titleError:       newErrorText(""),
 		customFields:     customFields,
 		customDisclosure: customDisclosure,

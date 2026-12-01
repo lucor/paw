@@ -20,7 +20,7 @@ func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	vault := testExportVault(t, "Personal")
-	view := newExportCredentialsView(window, nil, vault, "Personal", func() {})
+	view := newExportCredentialsView(window, nil, vault, "Personal", func() {}, false)
 	window.Resize(fyne.NewSize(400, 640))
 	window.SetContent(view.View)
 
@@ -61,7 +61,7 @@ func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	vault := testExportVault(t, "Personal")
-	view := newExportCredentialsView(window, nil, vault, "Personal", func() {})
+	view := newExportCredentialsView(window, nil, vault, "Personal", func() {}, false)
 	window.Resize(fyne.NewSize(DefaultWindowWidth, DefaultWindowHeight))
 	window.SetContent(view.View)
 	view.Password.Entry.SetText("export password")
@@ -113,7 +113,7 @@ func TestExportCredentialsRejectsAttachmentsBeforeOpeningPicker(t *testing.T) {
 	_, err = store.AddAttachment(vault, item.ID, "file.txt", strings.NewReader("payload"))
 	require.NoError(t, err)
 
-	view := newExportCredentialsView(window, store, vault, "Personal", func() {})
+	view := newExportCredentialsView(window, store, vault, "Personal", func() {}, false)
 	view.Password.Entry.SetText("export password")
 	view.Confirm.SetText("export password")
 	test.Tap(view.ExportButton)
@@ -134,7 +134,7 @@ func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	_, err = store.AddAttachment(vault, item.ID, "file.txt", strings.NewReader("payload"))
 	require.NoError(t, err)
 
-	view := newExportCredentialsView(window, store, vault, "Personal", func() {})
+	view := newExportCredentialsView(window, store, vault, "Personal", func() {}, false)
 	window.SetContent(view.View)
 	view.Mode.SetSelected(exportPawLabel)
 	view.Password.Entry.SetText("archive password")
@@ -158,7 +158,7 @@ func TestExportCredentialsBackClearsPasswords(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	vault := testExportVault(t, "Work")
 	backCalls := 0
-	view := newExportCredentialsView(window, nil, vault, "Work", func() { backCalls++ })
+	view := newExportCredentialsView(window, nil, vault, "Work", func() { backCalls++ }, false)
 	view.Password.Entry.SetText("temporary")
 	view.Confirm.SetText("temporary")
 

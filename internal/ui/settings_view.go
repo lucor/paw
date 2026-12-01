@@ -106,13 +106,21 @@ func NewSettingsView(state *model.AppState, store *storage.FileStorage, window f
 	favicon := widget.NewCheck("", nil)
 	favicon.Checked = !p.FaviconDownloader.Disabled
 	favicon.OnChanged = func(enabled bool) { p.FaviconDownloader.Disabled = !enabled; e.save() }
+	estimator := widget.NewCheck("", nil)
+	estimator.Checked = !p.PasswordEstimatorDisabled
+	estimator.OnChanged = func(enabled bool) {
+		p.PasswordEstimatorDisabled = !enabled
+		e.save()
+	}
 	about := newNavigationRow(aboutPageTitle, navigationRowIcon(icons.Info), func() {
 		if e.openAbout != nil {
 			e.openAbout()
 		}
 	})
 	content := container.NewVBox(
-		settingsSection("Security", e.row("Auto-lock", settingsAutoLockDescription, icons.Timer, autoLock)),
+		settingsSection("Security",
+			e.row("Auto-lock", settingsAutoLockDescription, icons.Timer, autoLock),
+			e.row("Estimate password strength", "Check passwords for common words and patterns.", icons.Password, estimator)),
 		settingsSection("General",
 			deviceNameRow(deviceName),
 			e.row("Startup vault", "", icons.Play, startup),

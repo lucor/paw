@@ -90,13 +90,14 @@ func NewDefaultSettings() *Settings {
 }
 
 type Settings struct {
-	DeviceName        string                    `json:"deviceName,omitempty"`
-	Theme             string                    `json:"theme,omitempty"`
-	StartupVault      string                    `json:"startup_vault,omitempty"`
-	AutoLock          string                    `json:"auto_lock,omitempty"`
-	LastVaultID       string                    `json:"last_vault_id,omitempty"`
-	FaviconDownloader FaviconDownloaderSettings `json:"favicon_downloader,omitempty"`
-	Password          PasswordGeneratorSettings `json:"password,omitempty"`
+	DeviceName                string                    `json:"deviceName,omitempty"`
+	Theme                     string                    `json:"theme,omitempty"`
+	StartupVault              string                    `json:"startup_vault,omitempty"`
+	AutoLock                  string                    `json:"auto_lock,omitempty"`
+	LastVaultID               string                    `json:"last_vault_id,omitempty"`
+	FaviconDownloader         FaviconDownloaderSettings `json:"favicon_downloader,omitempty"`
+	Password                  PasswordGeneratorSettings `json:"password,omitempty"`
+	PasswordEstimatorDisabled bool                      `json:"password_estimator_disabled,omitempty"`
 }
 
 // FaviconDownloaderSettings configures automatic favicon downloads.

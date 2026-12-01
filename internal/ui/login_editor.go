@@ -58,7 +58,7 @@ type LoginEditor struct {
 }
 
 // NewLoginEditor builds the create or edit screen for a Login item.
-func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model.FaviconDownloaderSettings, isNew bool) (*LoginEditor, error) {
+func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model.FaviconDownloaderSettings, isNew bool, estimatorDisabled bool) (*LoginEditor, error) {
 	if err := item.Validate(); err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 		},
 		Title:            widget.NewEntry(),
 		Username:         widget.NewEntry(),
-		Password:         NewPasswordField(),
+		Password:         NewPasswordField(estimatorDisabled),
 		Website:          NewLoginURLEntry(ctx, "", faviconSettings),
 		TOTPSecret:       widget.NewPasswordEntry(),
 		Notes:            widget.NewMultiLineEntry(),

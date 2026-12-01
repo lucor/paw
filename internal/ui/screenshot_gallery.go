@@ -87,7 +87,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	addVault := NewAddVault(func() {}, func() {}, func() {}, func() {})
 	capture("add-vault", addVault)
 	captureAt("add-vault-narrow", addVault, fyne.NewSize(320, 540))
-	createVault := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil })
+	createVault := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
 	capture("create-vault", createVault)
 	captureAt("create-vault-narrow-empty", createVault, fyne.NewSize(320, 540))
 	var createFields []*widget.Entry
@@ -159,7 +159,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	vaultSettings := NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() {}, func() {}, func() {}, func() {})
 	capture("vault-settings", vaultSettings)
 	captureAt("vault-settings-narrow", vaultSettings, fyne.NewSize(320, 540))
-	masterPassword := newMasterPasswordView(func() {})
+	masterPassword := newMasterPasswordView(func() {}, false)
 	capture("change-master-password", masterPassword.view)
 	masterPassword.current.SetText("example current password")
 	masterPassword.password.Entry.SetText("example new master password")
@@ -368,7 +368,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		clear()
 	}
 
-	loginEditor, err := NewLoginEditor(context.Background(), login, model.NewDefaultSettings().FaviconDownloader, false)
+	loginEditor, err := NewLoginEditor(context.Background(), login, model.NewDefaultSettings().FaviconDownloader, false, false)
 	if err != nil {
 		return err
 	}
@@ -385,7 +385,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 			}
 		}
 	})
-	passwordEditor, err := NewPasswordEditor(password, false)
+	passwordEditor, err := NewPasswordEditor(password, false, false)
 	if err != nil {
 		return err
 	}
@@ -468,7 +468,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	backupFlow.complete(vault)
 	captureCurrent("restore-complete", fyne.NewSize(440, 800))
 
-	exportView := newExportCredentialsView(window, nil, vault, "Personal", func() {})
+	exportView := newExportCredentialsView(window, nil, vault, "Personal", func() {}, false)
 	window.SetContent(exportView.View)
 	captureCurrent("export-encrypted-default", fyne.NewSize(440, 800))
 	exportView.Mode.SetSelected(exportPlaintextLabel)
@@ -478,7 +478,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	if err != nil {
 		return err
 	}
-	passwordEditor, err = NewPasswordEditor(passwordItem, true)
+	passwordEditor, err = NewPasswordEditor(passwordItem, true, false)
 	if err != nil {
 		return err
 	}

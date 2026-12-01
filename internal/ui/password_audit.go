@@ -87,13 +87,17 @@ func (a *PasswordAudit) overview() {
 }
 
 func (a *PasswordAudit) initialOverview() fyne.CanvasObject {
+	description := "Find exposed, weak and reused passwords in this vault."
+	if a.auditor != nil && a.auditor.estimatorDisabled {
+		description = "Find exposed and reused passwords in this vault."
+	}
 	button := widget.NewButton("Run audit", a.start)
 	button.Importance = widget.HighImportance
 	icon := widget.NewIcon(icons.Audit)
 	iconBox := container.NewGridWrap(fyne.NewSize(theme.Size(theme.SizeNameHeadingText)*2, theme.Size(theme.SizeNameHeadingText)*2), icon)
 	return container.NewVScroll(container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNamePadding)*2),
 		newText(a.name, headingStyle), a.staleBanner(), layout.NewSpacer(),
-		container.NewCenter(iconBox), centeredAuditText("Check your passwords", headingStyle), centeredAuditText("Find exposed, weak and reused passwords in this vault.", bodyStyle),
+		container.NewCenter(iconBox), centeredAuditText("Check your passwords", headingStyle), centeredAuditText(description, bodyStyle),
 		container.NewCenter(button), layout.NewSpacer(),
 	))
 }
@@ -157,7 +161,11 @@ func (a *PasswordAudit) resultOverview() fyne.CanvasObject {
 		content.Add(widget.NewSeparator())
 		content.Add(container.NewCenter(widget.NewIcon(icons.Audit)))
 		content.Add(centeredAuditText("No issues found", headingStyle))
-		content.Add(centeredAuditText(fmt.Sprintf("%s checked.\nNo exposed, weak or reused passwords were found.", passwordCount(r.Passwords)), bodyStyle))
+		summary := "No exposed, weak or reused passwords were found."
+		if a.auditor != nil && a.auditor.estimatorDisabled {
+			summary = "No exposed or reused passwords were found."
+		}
+		content.Add(centeredAuditText(fmt.Sprintf("%s checked.\n%s", passwordCount(r.Passwords), summary), bodyStyle))
 		return container.NewVScroll(content)
 	}
 
@@ -180,8 +188,10 @@ func (a *PasswordAudit) resultOverview() fyne.CanvasObject {
 	if attention > 0 {
 		content.Add(newText("An item may have multiple findings.", captionStyle))
 	}
-	content.Add(widget.NewSeparator())
-	for index, category := range auditCategories {
+	for _, category := range auditCategories {
+		if category.id == "weak" && a.auditor != nil && a.auditor.estimatorDisabled {
+			continue
+		}
 		count, description, actionable := a.categorySummary(category.id)
 		row := NewActionRow(category.title, description, category.icon, nil)
 		row.SetFlat(true)
@@ -194,10 +204,8 @@ func (a *PasswordAudit) resultOverview() fyne.CanvasObject {
 		} else {
 			row.SetInteractive(false)
 		}
+		content.Add(widget.NewSeparator())
 		content.Add(row)
-		if index < len(auditCategories)-1 {
-			content.Add(widget.NewSeparator())
-		}
 	}
 	return container.NewVScroll(content)
 }
@@ -365,7 +373,7 @@ func (a *PasswordAudit) cancelAudit() {
 func (a *PasswordAudit) findings(category string) []AuditFinding {
 	var rows []AuditFinding
 	for _, finding := range a.result.Findings {
-		if category == "exposed" && finding.Exposed || category == "weak" && finding.Score <= 1 || category == "reused" && finding.ReuseCount > 1 {
+		if category == "exposed" && finding.Exposed || category == "weak" && finding.Score >= 0 && finding.Score <= 1 || category == "reused" && finding.ReuseCount > 1 {
 			rows = append(rows, finding)
 		}
 	}

@@ -65,18 +65,18 @@ func (e *exportConfirmEntry) FocusLost() {
 }
 
 // NewExportCredentialsView builds the dedicated export form for the active vault.
-func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, back func()) fyne.CanvasObject {
-	return newExportCredentialsView(window, store, vault, vaultName(vault), back).View
+func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, back func(), estimatorDisabled bool) fyne.CanvasObject {
+	return newExportCredentialsView(window, store, vault, vaultName(vault), back, estimatorDisabled).View
 }
 
-func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, vaultName string, back func()) *exportCredentialsView {
+func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, vaultName string, back func(), estimatorDisabled bool) *exportCredentialsView {
 	v := &exportCredentialsView{
 		window:   window,
 		store:    store,
 		vault:    vault,
 		back:     back,
 		Mode:     widget.NewRadioGroup([]string{exportEncryptedLabel, exportPlaintextLabel, exportPawLabel}, nil),
-		Password: NewPasswordField(),
+		Password: NewPasswordField(estimatorDisabled),
 		Confirm:  &exportConfirmEntry{Entry: widget.NewPasswordEntry()},
 	}
 	v.Confirm.SetPlaceHolder("")

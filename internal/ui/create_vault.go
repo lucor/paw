@@ -17,7 +17,7 @@ import (
 )
 
 // NewCreateVault displays the vault name and master password form.
-func NewCreateVault(back func(), create func(name, password string, appearance model.VaultAppearance) error) fyne.CanvasObject {
+func NewCreateVault(back func(), create func(name, password string, appearance model.VaultAppearance) error, estimatorDisabled bool) fyne.CanvasObject {
 	appearance := model.DefaultVaultAppearance()
 	name := widget.NewEntry()
 	name.SetPlaceHolder("e.g. Personal")
@@ -29,7 +29,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 	}
 	nameHint := newText("Identify this vault on your devices.", captionStyle)
 	nameInput := container.NewVBox(name, nameHint)
-	passwordField := NewPasswordField()
+	passwordField := NewPasswordField(estimatorDisabled)
 	password := passwordField.Entry
 	confirmValidator := func(value string) error {
 		if value == "" {

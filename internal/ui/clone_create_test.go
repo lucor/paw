@@ -31,7 +31,7 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 			name = gotName
 			password = gotPassword
 			return nil
-		})
+		}, false)
 		defaultName = view.name.Text
 		view.password.Entry.SetText("local secret")
 		require.True(t, view.password.strength.Visible())
@@ -60,7 +60,7 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 	require.Equal(t, "local secret", password)
 	var singularAndPluralCounts bool
 	fyne.DoAndWait(func() {
-		view := newCloneCreateView("phoenix", pawsync.VaultReference{Items: 1, Attachments: 3}, func() {}, nil)
+		view := newCloneCreateView("phoenix", pawsync.VaultReference{Items: 1, Attachments: 3}, func() {}, nil, false)
 		for _, object := range test.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok && label.Text == "1 item · 3 attachments" {
 				singularAndPluralCounts = true
@@ -76,7 +76,7 @@ func TestCloneCreateViewFitsNarrowWindowWithLongDeviceName(t *testing.T) {
 	t.Cleanup(window.Close)
 	view := newCloneCreateView(strings.Repeat("long-device-name", 8)+".localdomain", pawsync.VaultReference{
 		Name: "Work vault", Items: 5, Attachments: 1,
-	}, func() {}, func(string, string) error { return nil })
+	}, func() {}, func(string, string) error { return nil }, false)
 	window.SetContent(view.view)
 	window.Resize(fyne.NewSize(320, 540))
 	fyne.DoAndWait(func() {
@@ -114,7 +114,7 @@ func TestCloneCreateViewShowsCreationError(t *testing.T) {
 	fyne.DoAndWait(func() {
 		view := newCloneCreateView("phoenix", pawsync.VaultReference{Name: "Work vault"}, func() {}, func(string, string) error {
 			return errors.New("storage failed")
-		})
+		}, false)
 		view.password.Entry.SetText("local secret")
 		view.confirm.SetText("local secret")
 		test.Tap(view.create)

@@ -658,7 +658,7 @@ func TestCreateVaultReportsSaveFailure(t *testing.T) {
 	view := NewCreateVault(func() {}, func(name, password string, _ model.VaultAppearance) error {
 		gotName, gotPassword = name, password
 		return errors.New("storage failure")
-	})
+	}, false)
 	window.SetContent(view)
 	window.Show()
 

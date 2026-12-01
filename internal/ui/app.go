@@ -421,6 +421,7 @@ func (a *app) showSettingsView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
+	a.closePasswordAudit()
 	a.win.SetContent(a.makeSettingsView())
 }
 

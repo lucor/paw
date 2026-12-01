@@ -13,7 +13,7 @@ import (
 func (a *app) makeAuditPasswordView() fyne.CanvasObject {
 	vault, store := a.vault, a.storage
 	name, _ := vault.Name()
-	auditor := NewPasswordAuditor(vault, store, haveibeenpwned.Client{})
+	auditor := NewPasswordAuditor(vault, store, haveibeenpwned.Client{}, a.passwordEstimatorDisabled())
 	a.audit = NewPasswordAudit(name, auditor, a.win.SetContent, func(id string) {
 		item, err := store.LoadItem(vault, id)
 		if err != nil {

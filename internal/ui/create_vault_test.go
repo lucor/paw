@@ -25,7 +25,7 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance) error {
 		submitted = appearance
 		return nil
-	})
+	}, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	var previewButton *widget.Button
@@ -120,7 +120,7 @@ func TestCreateVaultValidatesAndSubmitsFields(t *testing.T) {
 	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance) error {
 		submittedName, submittedPassword, submittedAppearance = name, password, appearance
 		return nil
-	})
+	}, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 650))
 	window.Show()
@@ -187,7 +187,7 @@ func TestCreateVaultUsesCompactCenteredVaultIcon(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil })
+	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	window.Show()
@@ -231,7 +231,7 @@ func TestCreateVaultKeepsActionVisible(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil })
+	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 380))
 	window.Show()
@@ -258,7 +258,7 @@ func TestCreateVaultNarrowLayoutFitsViewport(t *testing.T) {
 			t.Cleanup(app.Quit)
 			window := app.NewWindow("Create vault")
 			t.Cleanup(window.Close)
-			view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil })
+			view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(320, 540))
 			window.Show()

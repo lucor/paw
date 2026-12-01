@@ -54,9 +54,18 @@ func TestPasswordStrengthSegmentsAndTheme(t *testing.T) {
 	require.True(t, i.Visible())
 }
 
+func TestPasswordFieldHidesStrengthWhenEstimatorDisabled(t *testing.T) {
+	test.NewTempApp(t)
+	field := NewPasswordField(true)
+	test.NewTempWindow(t, field)
+	field.Entry.SetText("password")
+	require.False(t, field.strength.Visible())
+	require.Equal(t, "password", field.Entry.Text)
+}
+
 func TestCreateVaultUpdatesPasswordStrength(t *testing.T) {
 	test.NewTempApp(t)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil })
+	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(440, 650))
 	// The hidden indicator remains accessible through the form's items.

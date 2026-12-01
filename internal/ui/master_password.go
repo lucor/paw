@@ -29,8 +29,8 @@ type masterPasswordView struct {
 	operationDone    chan struct{}
 }
 
-func newMasterPasswordView(back func()) *masterPasswordView {
-	v := &masterPasswordView{current: widget.NewPasswordEntry(), confirm: widget.NewPasswordEntry(), password: NewPasswordField(), message: newText("", bodyStyle), activity: widget.NewActivity()}
+func newMasterPasswordView(back func(), estimatorDisabled bool) *masterPasswordView {
+	v := &masterPasswordView{current: widget.NewPasswordEntry(), confirm: widget.NewPasswordEntry(), password: NewPasswordField(estimatorDisabled), message: newText("", bodyStyle), activity: widget.NewActivity()}
 	v.message.Hide()
 	v.currentError = newErrorText("Current master password is incorrect.")
 	v.currentError.Hide()
@@ -115,7 +115,7 @@ func (a *app) showChangeMasterPassword() {
 			break
 		}
 	}
-	v := newMasterPasswordView(func() { a.closeMasterPasswordView(); a.showVaultSettings() })
+	v := newMasterPasswordView(func() { a.closeMasterPasswordView(); a.showVaultSettings() }, a.passwordEstimatorDisabled())
 	a.passwordChange = v
 	v.submit.OnTapped = func() {
 		if a.vault == nil || a.vaultID != id || v.current.Text == "" || v.password.Entry.Text == "" || v.confirm.Text != v.password.Entry.Text {

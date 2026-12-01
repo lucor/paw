@@ -28,7 +28,7 @@ func (a *app) showCreateVaultView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
-	a.win.SetContent(NewCreateVault(a.showCurrentVaultView, a.createVault))
+	a.win.SetContent(NewCreateVault(a.showCurrentVaultView, a.createVault, a.passwordEstimatorDisabled()))
 }
 
 // showAddVaultView opens the available ways to add a vault.
@@ -38,7 +38,7 @@ func (a *app) showAddVaultView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
-	ShowAddVault(a.win, a.showCurrentVaultView, a.createVault, a.showRestoreVaultView, a.showCloneView)
+	ShowAddVault(a.win, a.showCurrentVaultView, a.createVault, a.showRestoreVaultView, a.showCloneView, a.passwordEstimatorDisabled())
 }
 
 // showRestoreVaultView restores a Paw backup as a new unlocked vault.
@@ -53,7 +53,7 @@ func (a *app) showRestoreVaultView() {
 		a.showCurrentVaultView()
 		a.updateMainMenu()
 		a.makeSysTray()
-	})
+	}, a.passwordEstimatorDisabled())
 }
 
 // createVault stores a vault and makes it the active vault.

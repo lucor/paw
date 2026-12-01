@@ -16,18 +16,20 @@ type PasswordField struct {
 	// Entry provides native password controls and validation.
 	Entry *widget.Entry
 	// OnChanged receives the native entry event after strength feedback updates.
-	OnChanged func(string)
-	strength  *PasswordStrengthIndicator
-	actions   *fyne.Container
-	content   *fyne.Container
+	OnChanged         func(string)
+	strength          *PasswordStrengthIndicator
+	estimatorDisabled bool
+	actions           *fyne.Container
+	content           *fyne.Container
 }
 
 // NewPasswordField creates an empty field with hidden strength feedback.
-func NewPasswordField() *PasswordField {
+func NewPasswordField(estimatorDisabled bool) *PasswordField {
 	f := &PasswordField{
-		Entry:    widget.NewPasswordEntry(),
-		strength: NewPasswordStrengthIndicator(),
-		actions:  container.NewHBox(),
+		Entry:             widget.NewPasswordEntry(),
+		strength:          NewPasswordStrengthIndicator(),
+		estimatorDisabled: estimatorDisabled,
+		actions:           container.NewHBox(),
 	}
 	input := container.NewBorder(nil, nil, nil, f.actions, f.Entry)
 	f.content = container.NewVBox(input, f.strength)
@@ -48,7 +50,7 @@ func (f *PasswordField) SetTrailingAction(action fyne.CanvasObject) {
 
 func (f *PasswordField) changed(value string) {
 	wasVisible := f.strength.Visible()
-	if value == "" {
+	if f.estimatorDisabled || value == "" {
 		f.strength.Clear()
 	} else {
 		f.strength.SetScore(zxcvbn.PasswordStrength(value, nil).Score)

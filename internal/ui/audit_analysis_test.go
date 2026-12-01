@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/zxcvbn"
 )
 
 type auditTestStore struct {
@@ -59,7 +61,7 @@ func auditServiceFixture(t *testing.T, passwords ...string) (*PasswordAuditor, *
 		store.items[item.ID] = item
 	}
 	checker := &auditTestChecker{}
-	return NewPasswordAuditor(vault, store, checker), store, checker
+	return NewPasswordAuditor(vault, store, checker, false), store, checker
 }
 
 func TestPasswordAuditorDistinctItems(t *testing.T) {
@@ -93,6 +95,41 @@ func TestPasswordAuditorDistinctItems(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "password")
 	require.NotContains(t, string(encoded), strong)
+}
+
+func TestPasswordAuditorSkipsStrengthWhenEstimatorDisabled(t *testing.T) {
+	weakPassword := "123456"
+	require.LessOrEqual(t, zxcvbn.PasswordStrength(weakPassword, nil).Score, 1)
+	auditor, store, _ := auditServiceFixture(t, "password", "password", weakPassword)
+	auditor.estimatorDisabled = true
+
+	result := auditor.Run(context.Background(), nil)
+
+	require.Len(t, result.Findings, 2)
+	itemIDsForPassword := func(password string) []string {
+		var ids []string
+		for id, item := range store.items {
+			for _, raw := range item.Credentials {
+				var credential cxf.BasicAuth
+				if json.Unmarshal(raw, &credential) == nil && credential.Password != nil && credential.Password.Value == password {
+					ids = append(ids, id)
+					break
+				}
+			}
+		}
+		return ids
+	}
+	require.Len(t, itemIDsForPassword(weakPassword), 1)
+	reuseIDs := itemIDsForPassword("password")
+	require.Len(t, reuseIDs, 2)
+	var findingIDs []string
+	for _, finding := range result.Findings {
+		findingIDs = append(findingIDs, finding.ID)
+		require.Equal(t, -1, finding.Score)
+		require.Equal(t, 2, finding.ReuseCount)
+	}
+	require.ElementsMatch(t, reuseIDs, findingIDs)
+	require.NotContains(t, findingIDs, itemIDsForPassword(weakPassword)[0])
 }
 
 func TestPasswordAuditorHashesAndGroupsExactUnicodeBytes(t *testing.T) {

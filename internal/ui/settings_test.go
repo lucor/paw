@@ -45,14 +45,14 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	window.SetContent(view.View)
 	window.Resize(fyne.NewSize(430, 926))
 
-	var favicon *widget.Check
+	var checks []*widget.Check
 	var deviceName *widget.Entry
 	var selects []*widget.Select
 	var steppers []*widget.Button
 	for _, object := range test.LaidOutObjects(view.View) {
 		switch object := object.(type) {
 		case *widget.Check:
-			favicon = object
+			checks = append(checks, object)
 		case *widget.Entry:
 			deviceName = object
 		case *widget.Select:
@@ -63,7 +63,9 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 			}
 		}
 	}
-	require.NotNil(t, favicon)
+	require.Len(t, checks, 2)
+	estimator, favicon := checks[0], checks[1]
+	require.True(t, estimator.Checked)
 	require.NotNil(t, deviceName)
 	require.Equal(t, "Initial device", deviceName.Text)
 	deviceName.SetText("My device")
@@ -80,6 +82,8 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 
 	test.Tap(favicon)
 	require.True(t, state.Settings.FaviconDownloader.Disabled)
+	test.Tap(estimator)
+	require.True(t, state.Settings.PasswordEstimatorDisabled)
 	for _, selectWidget := range selects {
 		if len(selectWidget.Options) == 2 {
 			selectWidget.SetSelected(startupVaultChooseLabel)
@@ -91,9 +95,16 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	persisted, err := store.LoadAppState()
 	require.NoError(t, err)
 	require.Equal(t, state.Settings, persisted.Settings)
+	require.True(t, persisted.Settings.PasswordEstimatorDisabled)
+	test.Tap(estimator)
+	persisted, err = store.LoadAppState()
+	require.NoError(t, err)
+	require.False(t, persisted.Settings.PasswordEstimatorDisabled)
 
 	texts := auditTexts(view.View)
 	require.Contains(t, texts, "Settings")
+	require.Contains(t, texts, "Estimate password strength")
+	require.Contains(t, texts, "Check passwords for common words and patterns.")
 	require.Contains(t, texts, "Download favicons")
 	require.Contains(t, texts, "Download website icons automatically")
 	require.NotContains(t, texts, "TOTP defaults")

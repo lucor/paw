@@ -26,11 +26,12 @@ import (
 )
 
 type restoreFlow struct {
-	window   fyne.Window
-	store    *storage.FileStorage
-	back     func()
-	restored func(*model.Vault)
-	backup   *storage.PawBackup
+	estimatorDisabled bool
+	window            fyne.Window
+	store             *storage.FileStorage
+	back              func()
+	restored          func(*model.Vault)
+	backup            *storage.PawBackup
 }
 
 const (
@@ -40,9 +41,9 @@ const (
 )
 
 // ShowRestoreBackup opens single-page navigation for selecting and restoring a backup.
-func ShowRestoreBackup(window fyne.Window, store *storage.FileStorage, restored func(*model.Vault)) {
+func ShowRestoreBackup(window fyne.Window, store *storage.FileStorage, restored func(*model.Vault), estimatorDisabled bool) {
 	previous := window.Content()
-	f := &restoreFlow{window: window, store: store, restored: restored, back: func() { window.SetContent(previous) }}
+	f := &restoreFlow{window: window, store: store, restored: restored, back: func() { window.SetContent(previous) }, estimatorDisabled: estimatorDisabled}
 	f.selectFile("")
 }
 
@@ -184,7 +185,7 @@ func (f *restoreFlow) review(backup *storage.PawBackup, message string) {
 	f.backup = backup
 	name := widget.NewEntry()
 	name.SetText(backup.Name)
-	password := NewPasswordField()
+	password := NewPasswordField(f.estimatorDisabled)
 	confirm := widget.NewPasswordEntry()
 	confirm.Validator = func(value string) error {
 		if value == "" {
