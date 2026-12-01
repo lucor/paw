@@ -5,12 +5,14 @@ package storage
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/test"
@@ -19,12 +21,14 @@ import (
 // TestFileStorageRoundTrip checks the filesystem backend preserves encrypted vault data.
 func TestFileStorageRoundTrip(t *testing.T) {
 	name := "test"
-	password := "secret"
+	password := "caf\u00e9 \U0001f600"
 	storage := newTestFileStorage(t)
 	appearance := model.VaultAppearance{Icon: "laptop", Color: "purple"}
 	vault := test.CreateVaultWithPassword(t, storage, name, password, appearance)
 	require.Equal(t, name, vault.Metadata.VaultName)
 	id := vault.Accounts[0].ID
+	_, err := storage.LoadVaultKey(id, "cafe\u0301 \U0001f600")
+	require.Error(t, err, "NFD must not unlock a vault created with the NFC password")
 	reopened, err := NewFileStorage(storage.Root())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
@@ -46,7 +50,8 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, note.Title, item.Title)
 
-	login, err := model.NewLogin("test login", "test-user", "a secret password", model.PasswordSettings{})
+	loginPassword := "  caf\u00e9 \u0645\u0631\u062d\u0628\u0627 \U0001f600  "
+	login, err := model.NewLogin("test login", "test-user", loginPassword, model.PasswordSettings{})
 	require.NoError(t, err)
 	require.NoError(t, storage.StoreItem(vault, login))
 	state := &model.AppState{Modified: time.Now().UTC(), Settings: model.NewDefaultSettings()}
@@ -66,8 +71,11 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	require.Equal(t, name, loadedVault.Metadata.VaultName)
 	require.Len(t, loadedVault.Accounts[0].Items, 2)
 	keyString := vault.Key().String()
-	require.NoError(t, reopened.ChangeMasterPassword(context.Background(), id, password, "new secret"))
-	newKey, err := reopened.LoadVaultKey(id, "new secret")
+	nextPassword := "e\u0301 new\tsecret "
+	require.NoError(t, reopened.ChangeMasterPassword(context.Background(), id, password, nextPassword))
+	_, err = reopened.LoadVaultKey(id, password)
+	require.Error(t, err, "the previous master password must stop unlocking after rotation")
+	newKey, err := reopened.LoadVaultKey(id, nextPassword)
 	require.NoError(t, err)
 	require.Equal(t, keyString, newKey.String())
 	loadedVault, err = reopened.LoadVault(id, newKey)
@@ -76,6 +84,9 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	itemWebsite, err := reopened.LoadItem(loadedVault, login.ID)
 	require.NoError(t, err)
 	require.Equal(t, login.Title, itemWebsite.Title)
+	var loadedCredential cxf.BasicAuth
+	require.NoError(t, json.Unmarshal(itemWebsite.Credentials[0], &loadedCredential))
+	require.Equal(t, []byte(loginPassword), []byte(loadedCredential.Password.Value))
 	require.NoError(t, reopened.DeleteItem(loadedVault, note.ID))
 	require.Len(t, loadedVault.Accounts[0].Items, 1)
 	require.NoFileExists(t, itemPath(storage, id, note.ID, testItemStateHash(t, note)))

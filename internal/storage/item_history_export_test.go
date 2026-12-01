@@ -22,7 +22,7 @@ import (
 func TestItemHistorySurvivesPawExportImportAndRestore(t *testing.T) {
 	ctx := context.Background()
 	sourceStorage, sourceVault := newItemStoreVault(t)
-	item, err := model.NewLogin("Version A", "synthetic-user-a", "synthetic-password-a", model.PasswordSettings{Mode: paw.CustomPassword})
+	item, err := model.NewLogin("Version A", "synthetic-user-a", "caf\u00e9 \U0001f600", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	item.Metadata.Favicon = model.NewFavicon("example.com", []byte("synthetic-icon"), "png")
 	item.Extensions = append(item.Extensions, jsontext.Value(`{"name":"example.com/future","value":"preserved"}`))
@@ -32,11 +32,11 @@ func TestItemHistorySurvivesPawExportImportAndRestore(t *testing.T) {
 	history, err := item.History()
 	require.NoError(t, err)
 	require.NoError(t, history.AddSnapshot(item, 101))
-	setSyntheticLoginVersion(t, item, "Version B", "synthetic-user-b", "synthetic-password-b")
+	setSyntheticLoginVersion(t, item, "Version B", "synthetic-user-b", "cafe\u0301 \U0001f600")
 	modifiedAt = 12
 	item.ModifiedAt = &modifiedAt
 	require.NoError(t, history.AddSnapshot(item, 202))
-	setSyntheticLoginVersion(t, item, "Version C", "synthetic-user-c", "synthetic-password-c")
+	setSyntheticLoginVersion(t, item, "Version C", "synthetic-user-c", "  \u4e2d\u6587\u0645\u0631\u062d\u0628\u0627\t")
 	modifiedAt = 13
 	item.ModifiedAt = &modifiedAt
 	require.NoError(t, item.SetHistory(history))
@@ -116,6 +116,7 @@ func TestItemHistorySurvivesPawExportImportAndRestore(t *testing.T) {
 			importedItem, err := importStorage.LoadItem(importedVault, item.ID)
 			require.NoError(t, err)
 			require.Equal(t, item.Title, importedItem.Title)
+			assertLoginCredential(t, importedItem, "synthetic-user-c", "  \u4e2d\u6587\u0645\u0631\u062d\u0628\u0627\t")
 			require.Contains(t, string(exportedItemJSON), "example.com/future")
 			importedHistory, err := importedItem.History()
 			require.NoError(t, err)
@@ -128,7 +129,7 @@ func TestItemHistorySurvivesPawExportImportAndRestore(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, changed)
 			require.Equal(t, "Version B", restored.Title)
-			assertLoginCredential(t, restored, "synthetic-user-b", "synthetic-password-b")
+			assertLoginCredential(t, restored, "synthetic-user-b", "cafe\u0301 \U0001f600")
 			restoredHistory, err := restored.History()
 			require.NoError(t, err)
 			require.Len(t, restoredHistory.Entries, 3)
@@ -173,8 +174,8 @@ func requireHistorySnapshotContent(t *testing.T, history *model.History) {
 	require.Equal(t, []uint64{101, 202}, []uint64{history.Entries[0].CapturedAt, history.Entries[1].CapturedAt})
 	require.Equal(t, "Version A", history.Entries[0].Item.Title)
 	require.Equal(t, "Version B", history.Entries[1].Item.Title)
-	assertLoginCredential(t, &model.Item{Item: history.Entries[0].Item}, "synthetic-user-a", "synthetic-password-a")
-	assertLoginCredential(t, &model.Item{Item: history.Entries[1].Item}, "synthetic-user-b", "synthetic-password-b")
+	assertLoginCredential(t, &model.Item{Item: history.Entries[0].Item}, "synthetic-user-a", "caf\u00e9 \U0001f600")
+	assertLoginCredential(t, &model.Item{Item: history.Entries[1].Item}, "synthetic-user-b", "cafe\u0301 \U0001f600")
 	for _, entry := range history.Entries {
 		data, err := json.Marshal(entry.Item, json.Deterministic(true))
 		require.NoError(t, err)

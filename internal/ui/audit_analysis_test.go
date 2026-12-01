@@ -95,6 +95,32 @@ func TestPasswordAuditorDistinctItems(t *testing.T) {
 	require.NotContains(t, string(encoded), strong)
 }
 
+func TestPasswordAuditorHashesAndGroupsExactUnicodeBytes(t *testing.T) {
+	nfc := "caf\u00e9 \U0001f600"
+	nfd := "cafe\u0301 \U0001f600"
+	auditor, _, checker := auditServiceFixture(t, nfc, nfc, nfd, nfd)
+	checker.exposed = sha1.Sum([]byte(nfc))
+	result := auditor.Run(context.Background(), nil)
+	require.Equal(t, 4, result.Passwords)
+	require.Len(t, result.Findings, 4)
+	var exposedCount, unexposedCount int
+	var exposedGroups, unexposedGroups []int
+	for _, finding := range result.Findings {
+		if finding.Exposed {
+			exposedCount++
+			exposedGroups = append(exposedGroups, finding.ReuseGroup)
+			continue
+		}
+		unexposedCount++
+		unexposedGroups = append(unexposedGroups, finding.ReuseGroup)
+	}
+	require.Equal(t, 2, exposedCount)
+	require.Equal(t, 2, unexposedCount)
+	require.Equal(t, exposedGroups[0], exposedGroups[1])
+	require.Equal(t, unexposedGroups[0], unexposedGroups[1])
+	require.NotEqual(t, exposedGroups[0], unexposedGroups[0])
+}
+
 func TestPasswordAuditorOfflineAndCancellation(t *testing.T) {
 	auditor, _, checker := auditServiceFixture(t, "password", "password")
 	checker.err = errors.New("offline")

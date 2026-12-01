@@ -56,6 +56,32 @@ func TestNewPasswordPreservesValueAndSettings(t *testing.T) {
 	}
 }
 
+func TestPasswordUTF8RoundTripPreservesExactBytes(t *testing.T) {
+	values := []string{
+		"ASCII-Password-123",
+		"caf\u00e9",
+		"\u4e2d\u6587\u0436\u0645",
+		"emoji-\U0001f600",
+		"e\u0301",
+		"\u00e9",
+		" password \t",
+		"mix-\u00e9-\U0001f600-\u4e2d",
+	}
+	for _, value := range values {
+		t.Run(value, func(t *testing.T) {
+			item, err := NewPassword("Example", value, PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			encoded, err := json.Marshal(item, json.Deterministic(true))
+			require.NoError(t, err)
+			var decoded Item
+			require.NoError(t, json.Unmarshal(encoded, &decoded))
+			var credential cxf.BasicAuth
+			require.NoError(t, json.Unmarshal(decoded.Credentials[0], &credential))
+			require.Equal(t, []byte(value), []byte(credential.Password.Value))
+		})
+	}
+}
+
 // TestNewPasswordSummaryOmitsCredentials checks summaries contain no secret data.
 func TestNewPasswordSummaryOmitsCredentials(t *testing.T) {
 	item, err := NewPassword("Example", "secret-value", PasswordSettings{

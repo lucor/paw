@@ -6,6 +6,7 @@ package widget
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -24,7 +25,7 @@ type passwordRevealer struct {
 }
 
 func NewPasswordRevealer(password string) fyne.Widget {
-	obfuscated := strings.Repeat("*", len(password))
+	obfuscated := strings.Repeat("*", utf8.RuneCountInString(password))
 	pr := &passwordRevealer{
 		button:     fynewidget.NewButtonWithIcon("", theme.VisibilityOffIcon(), func() {}),
 		label:      fynewidget.NewLabel(obfuscated),
