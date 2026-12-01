@@ -183,7 +183,7 @@ func (a *app) unlockVaultForAgent(vaultID string) error {
 			a.showCurrentVaultView()
 			unlockDone <- nil
 		}, func() { cancel(errors.New("vault unlock cancelled"), true) }, nil, nil)
-		unlockView.setContextMessage("An SSH operation requires access to this vault.")
+		unlockView.setContextMessage()
 		a.cancelAgentUnlock = cancel
 		timer = time.AfterFunc(2*time.Minute, func() {
 			fyne.Do(func() {

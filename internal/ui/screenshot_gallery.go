@@ -142,6 +142,10 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		capture("create-vault-valid", createVault)
 	}
 	capture("unlock-vault", NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, func() {}, func() {}))
+	sshUnlock := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, nil, nil)
+	sshUnlock.setContextMessage()
+	capture("unlock-vault-ssh", sshUnlock)
+	captureAt("unlock-vault-ssh-narrow", sshUnlock, fyne.NewSize(320, 640))
 	unlockFailure := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, nil, nil, func() {})
 	window.SetContent(unlockFailure)
 	window.Resize(fyne.NewSize(440, 800))
@@ -632,6 +636,19 @@ func screenshotLoginEditorFixture() (*model.Item, error) {
 		return nil, err
 	}
 	item.Credentials = append(item.Credentials, credential)
+	if err := item.AppendCustomFields(cxf.CustomFields{
+		Type: cxf.CredentialTypeCustomFields,
+		Fields: []cxf.EditableField{
+			{
+				FieldType: cxf.FieldTypeString,
+				Label:     "Recovery email",
+				Value:     "recovery@example.com",
+			},
+		},
+	}); err != nil {
+		return nil, err
+	}
+	item.Tags = []string{"Personal", "Work"}
 	return item, nil
 }
 

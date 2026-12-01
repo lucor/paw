@@ -24,9 +24,16 @@ import (
 type agentUnlockTestWindow struct {
 	fyne.Window
 	viewInstalled chan struct{}
+	events        []string
+}
+
+func (w *agentUnlockTestWindow) Show() {
+	w.events = append(w.events, "show")
+	w.Window.Show()
 }
 
 func (w *agentUnlockTestWindow) RequestFocus() {
+	w.events = append(w.events, "focus")
 	w.Window.RequestFocus()
 	select {
 	case w.viewInstalled <- struct{}{}:
@@ -48,8 +55,10 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	result := startAgentVaultUnlock(t, application, targetVaultID)
 	unlock, ok := window.Canvas().Content().(*UnlockVault)
 	require.True(t, ok)
-	require.Equal(t, "An SSH operation requires access to this vault.", unlock.message.Text)
-	require.True(t, unlock.message.Visible())
+	require.Equal(t, []string{"show", "focus"}, application.win.(*agentUnlockTestWindow).events)
+	require.True(t, unlock.contextPanel.Visible())
+	require.Contains(t, auditTexts(unlock.contextPanel), "SSH authentication request")
+	require.Contains(t, auditTexts(unlock.contextPanel), "Unlock this vault to continue.")
 	require.Nil(t, findUnlockMoreButton(unlock.content))
 	unlock.password.SetText("unlock password")
 	fynetest.Tap(unlock.button)

@@ -9,6 +9,7 @@ import (
 
 	"filippo.io/age"
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
@@ -30,6 +31,7 @@ type UnlockVault struct {
 	button            *widget.Button
 	activity          *widget.Activity
 	message           *widget.Label
+	contextPanel      *fyne.Container
 	content           fyne.CanvasObject
 	unlockDone        chan struct{}
 }
@@ -79,17 +81,31 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, onUnlocked
 	u.message = newText("", bodyStyle)
 	u.message.Wrapping = fyne.TextWrapWord
 	u.message.Hide()
+	contextTitle := newText("SSH authentication request", itemTitleStyle)
+	contextBody := newText("Unlock this vault to continue.", bodyStyle)
+	contextIcon := widget.NewIcon(icons.SSH)
+	textTheme := compactTextTheme{Theme: theme.Current()}
+	title := container.NewThemeOverride(contextTitle, textTheme)
+	body := container.NewThemeOverride(contextBody, textTheme)
+	contextText := container.NewBorder(title, nil, nil, nil, body)
+	contextContent := container.NewBorder(nil, nil, container.NewVBox(contextIcon), nil, contextText)
+	padding := theme.Size(theme.SizeNamePadding)
+	inset := 2 * padding
+	background := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	background.CornerRadius = padding
+	panel := container.NewStack(background, container.New(layout.NewCustomPaddedLayout(inset, inset, inset, inset), contextContent))
+	u.contextPanel = container.New(layout.NewCustomPaddedLayout(0, 0, padding, padding), panel)
+	u.contextPanel.Hide()
 	back = u.clearPasswordWhenLeaving(back)
 	addVault = u.clearPasswordWhenLeaving(addVault)
 	chooseAnother = u.clearPasswordWhenLeaving(chooseAnother)
-	u.content = unlockVaultContent(info, u.password, u.passwordError, u.button, u.activity, u.message, back, addVault, chooseAnother)
+	u.content = unlockVaultContent(info, u.password, u.passwordError, u.button, u.activity, u.message, u.contextPanel, back, addVault, chooseAnother)
 	u.ExtendBaseWidget(u)
 	return u
 }
 
-func (u *UnlockVault) setContextMessage(message string) {
-	u.message.SetText(message)
-	u.message.Show()
+func (u *UnlockVault) setContextMessage() {
+	u.contextPanel.Show()
 	u.Refresh()
 }
 
@@ -198,7 +214,7 @@ func (u *UnlockVault) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(u.content)
 }
 
-func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordError *widget.Label, unlock *widget.Button, activity *widget.Activity, message *widget.Label, back, addVault, chooseAnother func()) fyne.CanvasObject {
+func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordError *widget.Label, unlock *widget.Button, activity *widget.Activity, message *widget.Label, contextPanel *fyne.Container, back, addVault, chooseAnother func()) fyne.CanvasObject {
 	heading := newText("Unlock "+info.Name, headingStyle)
 	heading.Alignment = fyne.TextAlignCenter
 	var navigation fyne.CanvasObject
@@ -222,6 +238,7 @@ func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordEr
 	fields := []fyne.CanvasObject{
 		container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(badge)),
 		heading,
+		contextPanel,
 		container.NewVBox(newText("Master password", captionStyle), password, container.NewThemeOverride(passwordError, compactTextTheme{Theme: theme.Current()})),
 		container.NewStack(unlock),
 	}

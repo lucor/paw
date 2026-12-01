@@ -31,7 +31,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 * Desktop GUI and CLI modes from the same executable
 * Hybrid post-quantum age encryption (X25519 and ML-KEM-768)
 * Vault synchronization and cloning directly between devices on the local network
-* SSH agent integration and browser extension support
+* Vault-integrated SSH agent and browser extension support
 * Password audits for exposed, weak, and reused passwords
 * Authenticator code (TOTP) support
 * File attachments for Login and Secure Note items
@@ -164,6 +164,12 @@ Details: [Vault encryption](https://paw.pm/docs/security/vault-encryption/) and 
 Paw supports Login, Password, Secure note, and SSH key items, with item history and encrypted file attachments.
 
 Details: [Items and history](https://paw.pm/docs/data/items-history/).
+
+### SSH agent
+
+Mark an SSH key with **Add to SSH agent** to make it available when its vault is unlocked. The desktop app can prompt you to unlock a locked vault when an SSH operation needs its key. The CLI also supports timed vault authorization sessions and loads marked keys on unlock.
+
+Paw uses separate endpoints for SSH operations and Paw control, so forwarding the SSH agent does not expose vault control. See the [SSH agent guide](https://paw.pm/docs/ssh-agent/) for setup and session management.
 
 ### Password generation
 
