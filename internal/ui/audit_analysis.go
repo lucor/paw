@@ -174,7 +174,9 @@ func (a *PasswordAuditor) Run(ctx context.Context, progress chan<- AuditProgress
 		}
 		score := -1
 		if !a.estimatorDisabled {
-			score = zxcvbn.PasswordStrength(password, nil).Score
+			if estimatedScore, err := zxcvbn.Estimate(password); err == nil {
+				score = estimatedScore
+			}
 		}
 		finding := AuditFinding{AuditEntry: entry, Score: score}
 		candidates = append(candidates, candidate{finding: finding, hash: hash})

@@ -53,7 +53,12 @@ func (f *PasswordField) changed(value string) {
 	if f.estimatorDisabled || value == "" {
 		f.strength.Clear()
 	} else {
-		f.strength.SetScore(zxcvbn.PasswordStrength(value, nil).Score)
+		score, err := zxcvbn.Estimate(value)
+		if err != nil {
+			f.strength.Clear()
+		} else {
+			f.strength.SetScore(score)
+		}
 	}
 	if wasVisible != f.strength.Visible() {
 		f.Refresh()

@@ -522,7 +522,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-* go.lucor.dev/zxcvbn@v0.0.0 - (https://go.lucor.dev/zxcvbn)
+* go.lucor.dev/zxcvbn@v0.1.0 - (https://go.lucor.dev/zxcvbn)
 
 Copyright (c) Nathan Button
 Copyright (c) 2026 Luca Corbo
@@ -569,7 +569,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-* golang.org/x/crypto@v0.58.0 - (https://golang.org/x/crypto)
+* golang.org/x/crypto@v0.59.0 - (https://golang.org/x/crypto)
 
 Copyright 2009 The Go Authors.
 
@@ -629,7 +629,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/net@v0.61.0 - (https://golang.org/x/net)
+* golang.org/x/net@v0.63.0 - (https://golang.org/x/net)
 
 Copyright 2009 The Go Authors.
 
@@ -659,7 +659,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/sys@v0.49.0 - (https://golang.org/x/sys)
+* golang.org/x/sys@v0.50.0 - (https://golang.org/x/sys)
 
 Copyright 2009 The Go Authors.
 
@@ -689,7 +689,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/term@v0.47.0 - (https://golang.org/x/term)
+* golang.org/x/term@v0.48.0 - (https://golang.org/x/term)
 
 Copyright 2009 The Go Authors.
 
@@ -719,7 +719,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/text@v0.43.0 - (https://golang.org/x/text)
+* golang.org/x/text@v0.44.0 - (https://golang.org/x/text)
 
 Copyright 2009 The Go Authors.
 
@@ -1062,7 +1062,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-* fyne.io/tools@v1.7.4 - (https://fyne.io/tools)
+* fyne.io/tools@v1.7.5 - (https://fyne.io/tools)
 
 BSD 3-Clause License
 
@@ -3619,7 +3619,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/mod@v0.42.0 - (https://golang.org/x/mod)
+* golang.org/x/mod@v0.43.0 - (https://golang.org/x/mod)
 
 Copyright 2009 The Go Authors.
 
@@ -3649,7 +3649,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/sync@v0.24.0 - (https://golang.org/x/sync)
+* golang.org/x/sync@v0.25.0 - (https://golang.org/x/sync)
 
 Copyright 2009 The Go Authors.
 
@@ -3679,7 +3679,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/telemetry@v0.0.0-20261010193011-f71dc92da45e - (https://golang.org/x/telemetry)
+* golang.org/x/telemetry@v0.0.0-20261116191925-e77a43154acb - (https://golang.org/x/telemetry)
 
 Copyright 2009 The Go Authors.
 
@@ -3709,7 +3709,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/tools@v0.52.0 - (https://golang.org/x/tools)
+* golang.org/x/tools@v0.53.0 - (https://golang.org/x/tools)
 
 Copyright 2009 The Go Authors.
 
@@ -3769,7 +3769,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* golang.org/x/vuln@v1.9.0 - (https://golang.org/x/vuln)
+* golang.org/x/vuln@v1.10.0 - (https://golang.org/x/vuln)
 
 Copyright 2009 The Go Authors.
 

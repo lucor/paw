@@ -8,6 +8,7 @@ import (
 	"crypto/sha1"
 	json "encoding/json/v2"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,7 +100,9 @@ func TestPasswordAuditorDistinctItems(t *testing.T) {
 
 func TestPasswordAuditorSkipsStrengthWhenEstimatorDisabled(t *testing.T) {
 	weakPassword := "123456"
-	require.LessOrEqual(t, zxcvbn.PasswordStrength(weakPassword, nil).Score, 1)
+	score, err := zxcvbn.Estimate(weakPassword)
+	require.NoError(t, err)
+	require.LessOrEqual(t, score, 1)
 	auditor, store, _ := auditServiceFixture(t, "password", "password", weakPassword)
 	auditor.estimatorDisabled = true
 
@@ -130,6 +133,28 @@ func TestPasswordAuditorSkipsStrengthWhenEstimatorDisabled(t *testing.T) {
 	}
 	require.ElementsMatch(t, reuseIDs, findingIDs)
 	require.NotContains(t, findingIDs, itemIDsForPassword(weakPassword)[0])
+}
+
+func TestPasswordAuditorChecksPasswordsBeyondEstimatorLimit(t *testing.T) {
+	password := strings.Repeat("x", 257)
+	_, err := zxcvbn.Estimate(password)
+	require.Error(t, err)
+	auditor, _, checker := auditServiceFixture(t, password, password)
+	checker.exposed = sha1.Sum([]byte(password))
+
+	result := auditor.Run(context.Background(), nil)
+
+	require.Equal(t, 2, result.Passwords)
+	require.Equal(t, 2, result.ExposedChecked)
+	require.True(t, result.LocalComplete)
+	require.Len(t, result.Findings, 2)
+	for _, finding := range result.Findings {
+		require.Equal(t, -1, finding.Score)
+		require.Equal(t, 2, finding.ReuseCount)
+		require.NotZero(t, finding.ReuseGroup)
+		require.True(t, finding.Exposed)
+		require.Equal(t, 1, finding.ExposedCount)
+	}
 }
 
 func TestPasswordAuditorHashesAndGroupsExactUnicodeBytes(t *testing.T) {
