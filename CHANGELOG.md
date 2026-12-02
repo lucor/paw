@@ -7,24 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.35.0 - 02 Dec 2026
+
 ### Added
 
-- ui: integrate the SSH agent with vault locking and on-demand vault unlock for SSH signing.
-- cli: manage vault authorization sessions with configurable lifetimes and automatically load configured SSH keys.
+- agent: unlock vaults on demand for SSH signing and automatically load configured SSH keys.
+- cli: manage vault authorization sessions and configure their lifetime.
+- settings: optionally disable password strength estimates and related audit findings.
 
 ### Changed
 
-- agent: separate the SSH agent endpoint from Paw control access so SSH agent forwarding cannot invoke vault control operations.
-- agent: restrict local socket and named pipe access to the current user.
-- storage: remove support for legacy vault identity and item layout migrations.
+- agent: separate SSH signing from vault control, preventing forwarded agents from accessing control operations.
+- agent: restrict local sockets and named pipes to the current user.
+- storage: remove migration support for legacy vault identities and item layouts; see the upgrade note below.
 
 ### Fixed
 
 - storage: reject stale vault updates instead of overwriting newer persisted changes.
-- agent: keep SSH key authorizations consistent with vault locking, item changes, history restoration, synchronization, and vault deletion.
+- agent: update SSH key authorizations when vaults lock or their contents change.
 - agent: prevent unresponsive control connections from blocking requests indefinitely.
 - ui: report when SSH-agent cleanup cannot be confirmed after vault deletion.
-- ui: defer navigation until Sync shuts down, restore menus and shortcuts, and honor pending vault locks after cancellation.
+- ui: wait for Sync to stop before navigating, restore menus and shortcuts, and apply pending vault locks after cancellation.
+- chore: allow passwords beyond the strength estimator's length limit and continue checking them for reuse and breaches.
+- chore: verify that Unicode passwords are preserved exactly and fix their masked character count ([#22](https://github.com/lucor/paw/issues/22)).
+
+### Dependencies
+
+- Added:
+  - `github.com/Microsoft/go-winio v0.6.4`
+- Updated:
+  - `filippo.io/age` v1.3.2 → v1.4.0
+  - `go.lucor.dev/zxcvbn` v0.0.0 → v0.1.0
+  - `golang.org/x/crypto` v0.58.0 → v0.59.0
+  - `golang.org/x/net` v0.61.0 → v0.63.0
+  - `golang.org/x/sys` v0.49.0 → v0.50.0
+  - `golang.org/x/term` v0.47.0 → v0.48.0
+  - `golang.org/x/text` v0.43.0 → v0.44.0
+- Removed:
+  - `gopkg.in/natefinch/npipe.v2` (replaced by `github.com/Microsoft/go-winio`)
 
 **Upgrade note:** Use Paw v0.34.0 to migrate legacy vault identities and item layouts, and recover interrupted identity or item migrations before upgrading. Restart any running Paw agent when upgrading.
 
