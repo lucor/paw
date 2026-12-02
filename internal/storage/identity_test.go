@@ -88,15 +88,13 @@ func TestLoadVaultKeyRejectsLegacyIdentityWithoutChangingVaultData(t *testing.T)
 	id := vault.Accounts[0].ID
 	require.NoError(t, os.Remove(keyPath(store, id)))
 
-	identity, err := age.GenerateX25519Identity()
-	require.NoError(t, err)
 	var wrapped bytes.Buffer
 	recipient, err := age.NewScryptRecipient("password")
 	require.NoError(t, err)
 	armored := armor.NewWriter(&wrapped)
 	encrypted, err := age.Encrypt(armored, recipient)
 	require.NoError(t, err)
-	_, err = io.WriteString(encrypted, identity.String()+"\n")
+	_, err = io.WriteString(encrypted, test.LegacyAgeIdentity+"\n")
 	require.NoError(t, err)
 	require.NoError(t, encrypted.Close())
 	require.NoError(t, armored.Close())

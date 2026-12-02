@@ -8,7 +8,7 @@ replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.4.2-0.20261201170137-bd27
 require (
 	charm.land/bubbletea/v2 v2.0.2
 	charm.land/huh/v2 v2.0.3
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	fyne.io/fyne/v2 v2.8.3
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/godbus/dbus/v5 v5.2.2
