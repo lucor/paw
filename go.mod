@@ -3,13 +3,13 @@ module go.lucor.dev/paw
 go 1.27.0
 
 // fix(mobile): scroll focused entry into view https://github.com/fyne-io/fyne/pull/6679
-replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.4.2-0.20261201170137-bd275c4626b8
+replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.4.2-0.20261118173301-2ec12856bbee
 
 require (
 	charm.land/bubbletea/v2 v2.0.2
 	charm.land/huh/v2 v2.0.3
 	filippo.io/age v1.4.0
-	fyne.io/fyne/v2 v2.8.3
+	fyne.io/fyne/v2 v2.8.2
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/google/renameio/v2 v2.0.2
@@ -56,7 +56,7 @@ require (
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/fogleman/gg v1.3.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
+	github.com/fyne-io/gl-js v0.2.1-0.20260315212741-029c47fd27e8 // indirect
 	github.com/fyne-io/glfw-js v0.4.0 // indirect
 	github.com/fyne-io/image v0.1.1 // indirect
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect
