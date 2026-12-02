@@ -5,11 +5,9 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"net"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -230,7 +228,7 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 			_ = connection.Close()
 			return
 		}
-		listenerClosedAtAdd = errors.Is(err, syscall.ECONNREFUSED)
+		listenerClosedAtAdd = err != nil
 	}
 	runCtx, stopRun := context.WithCancel(ctx)
 	run := &syncConnectRun{

@@ -12,6 +12,7 @@ import (
 	"net"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Microsoft/go-winio"
 	"github.com/stretchr/testify/require"
@@ -54,9 +55,27 @@ func TestNamedPipeUsesCurrentUserACL(t *testing.T) {
 
 	descriptor, err := windows.GetSecurityInfo(handle, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
+	control, _, err := descriptor.Control()
+	require.NoError(t, err)
+	require.NotZero(t, control&windows.SE_DACL_PROTECTED, "named pipe DACL must not inherit broader permissions")
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	require.NoError(t, err)
-	require.Equal(t, fmt.Sprintf("D:P(A;;GA;;;%s)", user.User.Sid.String()), descriptor.String())
+	dacl, _, err := descriptor.DACL()
+	require.NoError(t, err)
+	require.NotNil(t, dacl)
+	require.Equal(t, uint16(1), dacl.AceCount)
+	var ace *windows.ACCESS_ALLOWED_ACE
+	require.NoError(t, windows.GetAce(dacl, 0, &ace))
+	require.Equal(t, uint8(windows.ACCESS_ALLOWED_ACE_TYPE), ace.Header.AceType)
+	allowedSID := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	require.True(t, allowedSID.Equals(user.User.Sid), "named pipe DACL must grant access only to the current user")
+	const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	mappedAccess := ace.Mask
+	if mappedAccess&windows.GENERIC_ALL != 0 {
+		mappedAccess &^= windows.GENERIC_ALL
+		mappedAccess |= fileAllAccess
+	}
+	require.Equal(t, windows.ACCESS_MASK(fileAllAccess), mappedAccess, "named pipe DACL must grant full access to the current user")
 
 	select {
 	case conn := <-accepted:
@@ -204,10 +223,39 @@ func TestNamedPipeDialAndAcceptExchangeData(t *testing.T) {
 	}
 	defer server.Close()
 
-	_, err = client.Write([]byte("ping"))
-	require.NoError(t, err)
-	message := make([]byte, 4)
-	_, err = io.ReadFull(server, message)
-	require.NoError(t, err)
-	require.Equal(t, "ping", string(message))
+	deadline := time.Now().Add(5 * time.Second)
+	require.NoError(t, client.SetDeadline(deadline))
+	require.NoError(t, server.SetDeadline(deadline))
+	type readResult struct {
+		message string
+		err     error
+	}
+	read := make(chan readResult, 1)
+	go func() {
+		message := make([]byte, 4)
+		_, err := io.ReadFull(server, message)
+		read <- readResult{message: string(message), err: err}
+	}()
+	write := make(chan error, 1)
+	go func() {
+		_, err := client.Write([]byte("ping"))
+		write <- err
+	}()
+	select {
+	case err := <-write:
+		require.NoError(t, err)
+	case <-time.After(6 * time.Second):
+		_ = client.Close()
+		_ = server.Close()
+		t.Fatal("named pipe write did not finish before its deadline")
+	}
+	select {
+	case result := <-read:
+		require.NoError(t, result.err)
+		require.Equal(t, "ping", result.message)
+	case <-time.After(6 * time.Second):
+		_ = client.Close()
+		_ = server.Close()
+		t.Fatal("named pipe read did not finish before its deadline")
+	}
 }

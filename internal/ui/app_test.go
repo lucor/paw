@@ -7,14 +7,13 @@ import (
 	"crypto"
 	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/agent"
@@ -22,7 +21,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
-	pawtest "go.lucor.dev/paw/internal/test"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -91,7 +90,7 @@ func (a *lifecycleAgent) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) e
 }
 
 func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -130,13 +129,13 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 	for _, removeAll := range []bool{false, true} {
 		t.Run(map[bool]string{false: "remove", true: "remove all"}[removeAll], func(t *testing.T) {
-			driver := test.NewApp()
+			driver := fynetest.NewApp()
 			t.Cleanup(driver.Quit)
 			window := driver.NewWindow("Paw")
 			t.Cleanup(window.Close)
 			store := newShortSocketTestStorage(t)
-			first := pawtest.CreateVault(t, store, "First", model.DefaultVaultAppearance())
-			second := pawtest.CreateVault(t, store, "Second", model.DefaultVaultAppearance())
+			first := test.CreateVault(t, store, "First", model.DefaultVaultAppearance())
+			second := test.CreateVault(t, store, "Second", model.DefaultVaultAppearance())
 			sshKey, err := GenerateSSHKey()
 			require.NoError(t, err)
 			item, err := model.NewSSHKey("Managed", sshKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
@@ -148,7 +147,7 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 
 			server := agent.NewCLI()
 			t.Cleanup(func() { _ = server.Close() })
-			listener, err := net.Listen("unix", store.SocketPawPath())
+			listener, err := test.ListenAgentEndpoint(store.SocketPawPath())
 			require.NoError(t, err)
 			defer listener.Close()
 			go func() {
@@ -192,7 +191,7 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 }
 
 func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -200,7 +199,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	server := agent.NewGUI(nil)
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketPawPath(), server)
-	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 	vaultID := vault.Accounts[0].ID
 	a := &app{
 		win:           window,
@@ -246,7 +245,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 }
 
 func TestVaultLocksRevokeGUIAgentAuthorizations(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -300,17 +299,15 @@ func TestFailedAgentSessionRevokeClosesClientAndClearsAuthorizations(t *testing.
 }
 
 func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
-	tempRoot, err := os.MkdirTemp("/tmp", "paw-agent-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(tempRoot)) })
+	tempRoot := test.ShortSocketTempDir(t, "paw-agent-")
 	store, err := storage.NewFileStorage(filepath.Join(tempRoot, "s"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	vault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 
 	firstAgent := agent.NewCLI()
 	firstServer := startTestAgentServer(t, store.SocketPawPath(), firstAgent)
@@ -360,9 +357,7 @@ type testAgentServer struct {
 
 func newShortSocketTestStorage(t *testing.T) *storage.FileStorage {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "paw-sock-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
+	root := test.ShortSocketTempDir(t, "paw-sock-")
 	store, err := storage.NewFileStorage(filepath.Join(root, "s"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -370,7 +365,7 @@ func newShortSocketTestStorage(t *testing.T) *storage.FileStorage {
 }
 
 func startTestAgentServer(t *testing.T, path string, server sshagent.ExtendedAgent) *testAgentServer {
-	listener, err := net.Listen("unix", path)
+	listener, err := test.ListenAgentEndpoint(path)
 	require.NoError(t, err)
 	result := &testAgentServer{listener: listener}
 	result.accept.Add(1)
@@ -410,7 +405,7 @@ func (s *testAgentServer) close() {
 }
 
 func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -425,7 +420,7 @@ func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
 	window.SetContent(application.main)
 	window.Show()
 
-	objects := test.LaidOutObjects(application.main)
+	objects := fynetest.LaidOutObjects(application.main)
 	texts := unlockViewText(t, application.main)
 	for _, expected := range []string{"Add vault", "Create new vault", "Restore from backup", "Clone from device"} {
 		require.Contains(t, texts, expected)
@@ -439,22 +434,22 @@ func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
 		}
 	}
 
-	test.Tap(findNavigationRowButton(t, application.main, "Create new vault"))
+	fynetest.Tap(findNavigationRowButton(t, application.main, "Create new vault"))
 	var back *widget.Button
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		if button, ok := object.(*widget.Button); ok && button.Icon == icons.Back {
 			back = button
 			break
 		}
 	}
 	require.NotNil(t, back)
-	test.Tap(back)
+	fynetest.Tap(back)
 	require.Same(t, application.main, window.Content(), "Cancel from Create Vault returns to first-run Add vault")
 	require.Contains(t, unlockViewText(t, window.Content()), "Add vault")
 
-	test.Tap(findNavigationRowButton(t, application.main, "Restore from backup"))
+	fynetest.Tap(findNavigationRowButton(t, application.main, "Restore from backup"))
 	var restoreBack *widget.Button
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		if button, ok := object.(*widget.Button); ok && button.Icon == icons.Back {
 			restoreBack = button
 			break
@@ -462,13 +457,13 @@ func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
 	}
 	require.NotNil(t, restoreBack)
 	require.Contains(t, unlockViewText(t, window.Content()), "Restore from backup")
-	test.Tap(restoreBack)
+	fynetest.Tap(restoreBack)
 	require.Same(t, application.main, window.Content(), "Cancel from Restore returns to first-run Add vault")
 	require.Contains(t, unlockViewText(t, window.Content()), "Add vault")
 }
 
 func TestMakeAppShowsStorageErrorInsteadOfExiting(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -483,22 +478,22 @@ func TestMakeAppShowsStorageErrorInsteadOfExiting(t *testing.T) {
 }
 
 func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	pawtest.CreateVault(t, store, "First", model.DefaultVaultAppearance())
-	last := pawtest.CreateVault(t, store, "Last", model.DefaultVaultAppearance())
+	test.CreateVault(t, store, "First", model.DefaultVaultAppearance())
+	last := test.CreateVault(t, store, "Last", model.DefaultVaultAppearance())
 	state := &model.AppState{Settings: model.NewDefaultSettings()}
 	state.Settings.LastVaultID = last.Accounts[0].ID
 	application := &app{win: window, storage: store, state: state}
 	content := application.makeApp()
 
 	var unlock *UnlockVault
-	for _, object := range test.LaidOutObjects(content) {
+	for _, object := range fynetest.LaidOutObjects(content) {
 		if candidate, ok := object.(*UnlockVault); ok {
 			unlock = candidate
 		}
@@ -510,7 +505,7 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	window.SetContent(application.main)
 	window.Show()
 	var chooseAnother *widget.Button
-	for _, object := range test.LaidOutObjects(unlock) {
+	for _, object := range fynetest.LaidOutObjects(unlock) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Choose another vault" {
 			chooseAnother = button
 			break
@@ -526,20 +521,20 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	require.True(t, unlockScreen, "auto-lock should preserve the last-used unlock screen")
 	require.Equal(t, last.Accounts[0].ID, unlock.info.ID)
 	chooseAnother = nil
-	for _, object := range test.LaidOutObjects(unlock) {
+	for _, object := range fynetest.LaidOutObjects(unlock) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Choose another vault" {
 			chooseAnother = button
 			break
 		}
 	}
 	require.NotNil(t, chooseAnother, "auto-lock should offer the selector when multiple vaults exist")
-	test.Tap(chooseAnother)
+	fynetest.Tap(chooseAnother)
 	require.Equal(t, last.Accounts[0].ID, state.Settings.LastVaultID)
 	require.Nil(t, application.vault)
 	require.Empty(t, application.unlockedVault)
 
 	var selector *widget.List
-	for _, object := range test.LaidOutObjects(application.main) {
+	for _, object := range fynetest.LaidOutObjects(application.main) {
 		if list, ok := object.(*widget.List); ok {
 			selector = list
 			break
@@ -550,15 +545,15 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	unlock, unlockScreen = application.main.Content.(*UnlockVault)
 	require.True(t, unlockScreen)
 	chooseAnother = nil
-	for _, object := range test.LaidOutObjects(unlock) {
+	for _, object := range fynetest.LaidOutObjects(unlock) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Choose another vault" {
 			chooseAnother = button
 		}
 	}
 	require.NotNil(t, chooseAnother)
-	test.Tap(chooseAnother)
+	fynetest.Tap(chooseAnother)
 	selectorCount := 0
-	for _, object := range test.LaidOutObjects(application.main) {
+	for _, object := range fynetest.LaidOutObjects(application.main) {
 		if _, ok := object.(*widget.List); ok {
 			selectorCount++
 		}
@@ -569,7 +564,7 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	state.Settings.LastVaultID = "missing"
 	content = application.makeApp()
 	var selectorFound bool
-	for _, object := range test.LaidOutObjects(content) {
+	for _, object := range fynetest.LaidOutObjects(content) {
 		if _, ok := object.(*widget.List); ok {
 			selectorFound = true
 		}
@@ -586,7 +581,7 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 		{name: "multiple vaults", vaultCount: 2},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			driver := test.NewApp()
+			driver := fynetest.NewApp()
 			t.Cleanup(driver.Quit)
 			window := driver.NewWindow("Paw")
 			t.Cleanup(window.Close)
@@ -596,7 +591,7 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 			vaults := make([]*model.Vault, 0, testCase.vaultCount)
 			for index := 0; index < testCase.vaultCount; index++ {
 				name := []string{"Personal", "Work"}[index]
-				vault := pawtest.CreateVault(t, store, name, model.DefaultVaultAppearance())
+				vault := test.CreateVault(t, store, name, model.DefaultVaultAppearance())
 				vaults = append(vaults, vault)
 			}
 			available, err := store.Vaults()
@@ -620,7 +615,7 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 			require.True(t, ok, "manual lock should keep the just-locked vault's unlock screen")
 			require.Equal(t, currentID, unlock.info.ID)
 			var chooseAnother *widget.Button
-			for _, object := range test.LaidOutObjects(unlock) {
+			for _, object := range fynetest.LaidOutObjects(unlock) {
 				if button, ok := object.(*widget.Button); ok && button.Text == "Choose another vault" {
 					chooseAnother = button
 					break
@@ -631,9 +626,9 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 				return
 			}
 
-			test.Tap(chooseAnother)
+			fynetest.Tap(chooseAnother)
 			var selector *widget.List
-			for _, object := range test.LaidOutObjects(application.main) {
+			for _, object := range fynetest.LaidOutObjects(application.main) {
 				if list, ok := object.(*widget.List); ok {
 					selector = list
 					break
@@ -650,7 +645,7 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 }
 
 func TestCreateVaultReportsSaveFailure(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -664,7 +659,7 @@ func TestCreateVaultReportsSaveFailure(t *testing.T) {
 
 	var entries []*widget.Entry
 	var create *widget.Button
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		switch object := object.(type) {
 		case *widget.Entry:
 			entries = append(entries, object)
@@ -679,11 +674,11 @@ func TestCreateVaultReportsSaveFailure(t *testing.T) {
 	entries[0].SetText("Personal")
 	entries[1].SetText("secret password")
 	entries[2].SetText("secret password")
-	test.Tap(create)
+	fynetest.Tap(create)
 	require.Equal(t, "Personal", gotName)
 	require.Equal(t, "secret password", gotPassword)
 	foundError := false
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		if label, ok := object.(*widget.Label); ok && label.Text == "storage failure" {
 			foundError = true
 		}
