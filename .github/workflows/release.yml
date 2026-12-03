@@ -204,8 +204,12 @@ jobs:
             --app-id dev.lucor.paw --icon logo/paw-macos.png \
             --app-version "$PACKAGE_VERSION" --tags migrated_fynedo --release
           binary_archs=$(lipo -archs Paw.app/Contents/MacOS/paw)
-          if [[ "$binary_archs" != "$GOARCH" ]]; then
-            echo "Expected $GOARCH binary, got: $binary_archs" >&2
+          expected_arch="$GOARCH"
+          if [[ "$GOARCH" == amd64 ]]; then
+            expected_arch=x86_64
+          fi
+          if [[ "$binary_archs" != "$expected_arch" ]]; then
+            echo "Expected $expected_arch binary, got: $binary_archs" >&2
             exit 1
           fi
 
