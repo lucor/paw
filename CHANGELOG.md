@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.35.1 - 04 Dec 2026
+
+### Fixed
+
+- ui: restore attachment actions in item details.
+
 ## 0.35.0 - 02 Dec 2026
 
 ### Added
