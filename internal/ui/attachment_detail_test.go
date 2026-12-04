@@ -141,7 +141,7 @@ func TestApplicationItemDetailAddsAttachmentThroughPicker(t *testing.T) {
 	picker := attachmentPicker(t, window)
 	require.NotNil(t, picker)
 	require.Contains(t, attachmentObjectText(t, picker), attachmentName)
-	selectAttachmentPickerItem(t, window, 2, 1)
+	selectAttachmentPickerItem(t, window, attachmentName)
 	tapAttachmentPickerButton(t, window, "Open")
 
 	waitForAttachmentDetail(t, window, "Attachments · 1", "Adding attachment…")
@@ -189,7 +189,7 @@ func TestApplicationItemDetailSavesAttachmentThroughPicker(t *testing.T) {
 	picker := attachmentPicker(t, window)
 	require.NotNil(t, picker)
 	require.Contains(t, attachmentObjectText(t, picker), filepath.Base(destinationDirectory))
-	selectAttachmentPickerItem(t, window, 2, 1)
+	selectAttachmentPickerItem(t, window, filepath.Base(destinationDirectory))
 	tapAttachmentPickerButton(t, window, "Open")
 	filenameDialog := attachmentPicker(t, window)
 	require.NotNil(t, filenameDialog)
@@ -364,20 +364,29 @@ func setAttachmentPickerStartDirectory(t *testing.T, directory string) {
 }
 
 // selectAttachmentPickerItem selects a row in the production Fyne file picker.
-func selectAttachmentPickerItem(t *testing.T, window fyne.Window, listLength, index int) {
+func selectAttachmentPickerItem(t *testing.T, window fyne.Window, name string) {
 	t.Helper()
-	var lists []*widget.List
+	var matches int
 	fyne.DoAndWait(func() {
 		picker := window.Canvas().Overlays().Top()
 		for _, object := range test.LaidOutObjects(picker) {
 			list, ok := object.(*widget.List)
-			if ok && list.Length() == listLength {
-				lists = append(lists, list)
+			if !ok {
+				continue
+			}
+			for index := 0; index < list.Length(); index++ {
+				item := list.CreateItem()
+				list.UpdateItem(index, item)
+				for _, label := range auditTexts(item) {
+					if label == name {
+						matches++
+						list.Select(index)
+					}
+				}
 			}
 		}
 	})
-	require.Len(t, lists, 1, "the picker has one file list with the expected rows")
-	fyne.DoAndWait(func() { lists[0].Select(widget.ListItemID(index)) })
+	require.Equal(t, 1, matches, "the picker has one matching item")
 }
 
 // tapAttachmentPickerButton taps a button in the current file picker or confirmation dialog.
