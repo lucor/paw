@@ -36,18 +36,27 @@ func NewEntryDetail(ctx context.Context, item *model.Item, window fyne.Window, b
 	return view, err
 }
 
+// newEntryDetailWithClear builds a current item detail and returns its secret-clearing function.
 func newEntryDetailWithClear(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry func()) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, nil, nil, nil)
+	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, nil, nil, nil, nil)
 }
 
+// newEntryDetailWithHistory builds an item detail with history and tag actions.
 func newEntryDetailWithHistory(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry, openHistory func(), openTag func(string)) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, openHistory, nil, openTag)
+	return newEntryDetailWithHistoryAndAttachments(ctx, item, window, back, edit, deleteEntry, openHistory, openTag, nil)
 }
 
+// newEntryDetailWithHistoryAndAttachments builds an item detail with its available attachment actions.
+func newEntryDetailWithHistoryAndAttachments(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry, openHistory func(), openTag func(string), attachments *attachmentDetailActions) (fyne.CanvasObject, func(), error) {
+	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, openHistory, nil, openTag, attachments)
+}
+
+// newHistoricalEntryDetailWithClear builds a read-only historical item detail.
 func newHistoricalEntryDetailWithClear(ctx context.Context, item *model.Item, window fyne.Window, capturedAt uint64, back, restore func()) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, nil, nil, true, capturedAt, nil, restore, nil)
+	return newEntryDetailWithActions(ctx, item, window, back, nil, nil, true, capturedAt, nil, restore, nil, nil)
 }
 
+// newEntryDetailWithActions builds a current or historical item detail with the supplied actions.
 func newEntryDetailWithActions(
 	ctx context.Context,
 	item *model.Item,
@@ -55,7 +64,7 @@ func newEntryDetailWithActions(
 	back, edit, deleteEntry func(),
 	historical bool,
 	capturedAt uint64,
-	openHistory, restore func(), openTag func(string),
+	openHistory, restore func(), openTag func(string), attachments *attachmentDetailActions,
 ) (fyne.CanvasObject, func(), error) {
 	if err := item.Validate(); err != nil {
 		return nil, nil, err
@@ -140,6 +149,9 @@ func newEntryDetailWithActions(
 			copyNotes := newIconButton("Copy Notes", icons.Copy, func() { detailCopy("Notes", note.Content.Value) })
 			appendDetailSection(&bodyObjects, newDetailMultilineField("Notes", noteValue, copyNotes))
 		}
+	}
+	if attachments != nil && !historical {
+		appendDetailSection(&bodyObjects, newAttachmentDetailSection(window, *attachments))
 	}
 	customFields, customSecrets := detailCustomFields(decoded.CustomFields, openFullValue)
 	clearSensitive = append(clearSensitive, customSecrets...)
