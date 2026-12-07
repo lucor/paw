@@ -90,6 +90,25 @@ func TestEditAPIKeyExplicitEmptyFlagsClearOptionalFields(t *testing.T) {
 	require.Nil(t, cleared.ExpiryDate)
 }
 
+func TestEditAPIKeyExplicitlyClearsExistingEmptyFieldWithMetadata(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := apiKeyTestItem(t, "Service", "unchanged-secret")
+	item.Credentials[0] = jsontext.Value(`{"type":"api-key","key":{"fieldType":"concealed-string","value":"unchanged-secret"},"username":{"fieldType":"opaque-empty","value":"","id":"ZW1wdHk","label":"Empty account","extensions":[{"name":"example.test/empty","data":{"keep":true}}]}}`)
+	require.NoError(t, base.storage.StoreItem(vault, item))
+
+	_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "--username=", "Personal/api_key/Service"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+	require.NoError(t, err)
+	updated, err := base.storage.LoadItem(loaded, summary.ID)
+	require.NoError(t, err)
+	credential, _, err := updated.APIKey()
+	require.NoError(t, err)
+	require.Nil(t, credential.Username)
+}
+
 func TestEditAPIKeyCreatesMissingFieldsWithExpectedTypes(t *testing.T) {
 	base, vault := addTestCommand(t)
 	item := apiKeyTestItem(t, "Service", "unchanged-secret")

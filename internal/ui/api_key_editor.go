@@ -139,12 +139,12 @@ func (e *APIKeyEditor) UpdatedItem() (*model.Item, error) {
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
 	credential := *e.credential
-	credential.Key = apiKeyEditableField(e.APIKey.Text, credential.Key, cxf.FieldTypeConcealedString)
-	credential.Username = apiKeyEditableField(e.Username.Text, credential.Username, cxf.FieldTypeString)
-	credential.KeyType = apiKeyEditableField(e.KeyType.Text, credential.KeyType, cxf.FieldTypeString)
-	credential.URL = apiKeyEditableField(e.URL.Text, credential.URL, cxf.FieldTypeString)
-	credential.ValidFrom = apiKeyEditableField(e.ValidFrom.Text, credential.ValidFrom, cxf.FieldTypeDate)
-	credential.ExpiryDate = apiKeyEditableField(e.ExpiryDate.Text, credential.ExpiryDate, cxf.FieldTypeDate)
+	credential.Key = model.UpdateOptionalEditableField(e.APIKey.Text, credential.Key, cxf.FieldTypeConcealedString)
+	credential.Username = model.UpdateOptionalEditableField(e.Username.Text, credential.Username, cxf.FieldTypeString)
+	credential.KeyType = model.UpdateOptionalEditableField(e.KeyType.Text, credential.KeyType, cxf.FieldTypeString)
+	credential.URL = model.UpdateOptionalEditableField(e.URL.Text, credential.URL, cxf.FieldTypeString)
+	credential.ValidFrom = model.UpdateOptionalEditableField(e.ValidFrom.Text, credential.ValidFrom, cxf.FieldTypeDate)
+	credential.ExpiryDate = model.UpdateOptionalEditableField(e.ExpiryDate.Text, credential.ExpiryDate, cxf.FieldTypeDate)
 	if err := updated.SetAPIKey(e.credentialIndex, credential); err != nil {
 		return nil, err
 	}
@@ -179,20 +179,4 @@ func editableValue(field *cxf.EditableField) string {
 		return ""
 	}
 	return field.Value
-}
-
-// apiKeyEditableField preserves existing field metadata and omits new or cleared empty fields.
-func apiKeyEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
-	if previous != nil && previous.Value == value {
-		return previous
-	}
-	if value == "" {
-		return nil
-	}
-	field := cxf.EditableField{FieldType: fieldType, Value: value}
-	if previous != nil {
-		field = *previous
-		field.Value = value
-	}
-	return &field
 }

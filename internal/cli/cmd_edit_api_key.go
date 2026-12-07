@@ -21,22 +21,22 @@ func (cmd *EditCmd) editAPIKeyFlags(item *model.Item) error {
 		if err != nil {
 			return fmt.Errorf("read API key from stdin: %w", err)
 		}
-		setAPIKeyField(&credential.Key, value, cxf.FieldTypeConcealedString, false)
+		credential.Key = editAPIKeyField(value, credential.Key, cxf.FieldTypeConcealedString)
 	}
 	if cmd.username != nil {
-		setAPIKeyField(&credential.Username, *cmd.username, cxf.FieldTypeString, *cmd.username == "")
+		credential.Username = editAPIKeyField(*cmd.username, credential.Username, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.keyType != nil {
-		setAPIKeyField(&credential.KeyType, *cmd.apiKey.keyType, cxf.FieldTypeString, *cmd.apiKey.keyType == "")
+		credential.KeyType = editAPIKeyField(*cmd.apiKey.keyType, credential.KeyType, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.url != nil {
-		setAPIKeyField(&credential.URL, *cmd.apiKey.url, cxf.FieldTypeString, *cmd.apiKey.url == "")
+		credential.URL = editAPIKeyField(*cmd.apiKey.url, credential.URL, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.validFrom != nil {
-		setAPIKeyField(&credential.ValidFrom, *cmd.apiKey.validFrom, cxf.FieldTypeDate, *cmd.apiKey.validFrom == "")
+		credential.ValidFrom = editAPIKeyField(*cmd.apiKey.validFrom, credential.ValidFrom, cxf.FieldTypeDate)
 	}
 	if cmd.apiKey.expiryDate != nil {
-		setAPIKeyField(&credential.ExpiryDate, *cmd.apiKey.expiryDate, cxf.FieldTypeDate, *cmd.apiKey.expiryDate == "")
+		credential.ExpiryDate = editAPIKeyField(*cmd.apiKey.expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
 	}
 	return item.SetAPIKey(index, credential)
 }
@@ -56,42 +56,42 @@ func (cmd *EditCmd) editAPIKey(item *model.Item) error {
 		if err != nil {
 			return err
 		}
-		setAPIKeyField(&credential.Key, value, cxf.FieldTypeConcealedString, value == "")
+		credential.Key = editAPIKeyField(value, credential.Key, cxf.FieldTypeConcealedString)
 	}
 	username, changed, err := cmd.editAPIKeyValue("Username", credential.Username)
 	if err != nil {
 		return err
 	}
 	if changed {
-		setAPIKeyField(&credential.Username, username, cxf.FieldTypeString, username == "")
+		credential.Username = editAPIKeyField(username, credential.Username, cxf.FieldTypeString)
 	}
 	keyType, changed, err := cmd.editAPIKeyValue("Key type", credential.KeyType)
 	if err != nil {
 		return err
 	}
 	if changed {
-		setAPIKeyField(&credential.KeyType, keyType, cxf.FieldTypeString, keyType == "")
+		credential.KeyType = editAPIKeyField(keyType, credential.KeyType, cxf.FieldTypeString)
 	}
 	url, changed, err := cmd.editAPIKeyValue("URL", credential.URL)
 	if err != nil {
 		return err
 	}
 	if changed {
-		setAPIKeyField(&credential.URL, url, cxf.FieldTypeString, url == "")
+		credential.URL = editAPIKeyField(url, credential.URL, cxf.FieldTypeString)
 	}
 	validFrom, changed, err := cmd.editAPIKeyValue("Valid from", credential.ValidFrom)
 	if err != nil {
 		return err
 	}
 	if changed {
-		setAPIKeyField(&credential.ValidFrom, validFrom, cxf.FieldTypeDate, validFrom == "")
+		credential.ValidFrom = editAPIKeyField(validFrom, credential.ValidFrom, cxf.FieldTypeDate)
 	}
 	expiryDate, changed, err := cmd.editAPIKeyValue("Expiry date", credential.ExpiryDate)
 	if err != nil {
 		return err
 	}
 	if changed {
-		setAPIKeyField(&credential.ExpiryDate, expiryDate, cxf.FieldTypeDate, expiryDate == "")
+		credential.ExpiryDate = editAPIKeyField(expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
 	}
 	return item.SetAPIKey(index, credential)
 }
@@ -115,18 +115,11 @@ func (cmd *EditCmd) editAPIKeyValue(label string, field *cxf.EditableField) (str
 	return value, true, nil
 }
 
-// setAPIKeyField updates a field or clears it when the change is explicit.
-func setAPIKeyField(field **cxf.EditableField, value, fieldType string, clear bool) {
-	if clear {
-		*field = nil
-		return
+// editAPIKeyField applies an explicit field update,
+// removing the field when the supplied value is empty.
+func editAPIKeyField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
+	if value == "" {
+		return nil
 	}
-	if *field == nil {
-		if value == "" {
-			return
-		}
-		*field = &cxf.EditableField{FieldType: fieldType, Value: value}
-		return
-	}
-	(*field).Value = value
+	return model.UpdateOptionalEditableField(value, previous, fieldType)
 }

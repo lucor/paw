@@ -31,6 +31,26 @@ type Credentials struct {
 	CustomFields   []CustomFieldsGroup
 }
 
+// UpdateOptionalEditableField updates an optional CXF field
+// while preserving existing metadata and unchanged empty fields.
+func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
+	if previous != nil && previous.Value == value {
+		return previous
+	}
+	if value == "" {
+		return nil
+	}
+	field := cxf.EditableField{
+		FieldType: fieldType,
+		Value:     value,
+	}
+	if previous != nil {
+		field = *previous
+		field.Value = value
+	}
+	return &field
+}
+
 // DecodeCredentials reads supported credentials once, keeping their original positions.
 func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1}

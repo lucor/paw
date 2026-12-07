@@ -13,6 +13,57 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+func TestUpdateOptionalEditableField(t *testing.T) {
+	previous := &cxf.EditableField{
+		ID:        ptr("aGVsbG8"),
+		FieldType: "opaque-field-type",
+		Value:     "before",
+		Label:     "Account",
+		Extensions: []jsontext.Value{
+			jsontext.Value(`{"name":"example.test/field","data":{"keep":true}}`),
+		},
+	}
+	emptyPrevious := &cxf.EditableField{
+		ID:        ptr("ZW1wdHk"),
+		FieldType: "opaque-empty",
+		Value:     "",
+		Label:     "Empty account",
+	}
+
+	tests := []struct {
+		name      string
+		value     string
+		previous  *cxf.EditableField
+		fieldType string
+		want      *cxf.EditableField
+		wantSame  bool
+	}{
+		{name: "absent empty", value: "", fieldType: cxf.FieldTypeString},
+		{name: "absent nonempty", value: "new", fieldType: cxf.FieldTypeString, want: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "new"}},
+		{name: "unchanged", value: "before", previous: previous, fieldType: cxf.FieldTypeString, want: previous, wantSame: true},
+		{name: "changed", value: "after", previous: previous, fieldType: cxf.FieldTypeString, want: &cxf.EditableField{ID: ptr("aGVsbG8"), FieldType: "opaque-field-type", Value: "after", Label: "Account", Extensions: previous.Extensions}},
+		{name: "cleared", value: "", previous: previous, fieldType: cxf.FieldTypeString},
+		{name: "unchanged empty", value: "", previous: emptyPrevious, fieldType: cxf.FieldTypeString, want: emptyPrevious, wantSame: true},
+		{name: "exact content", value: "  new\nvalue\t", fieldType: cxf.FieldTypeDate, want: &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "  new\nvalue\t"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var before cxf.EditableField
+			if test.previous != nil {
+				before = *test.previous
+			}
+			got := UpdateOptionalEditableField(test.value, test.previous, test.fieldType)
+			require.Equal(t, test.want, got)
+			if test.wantSame {
+				require.Same(t, test.previous, got)
+			}
+			if test.previous != nil {
+				require.Equal(t, before, *test.previous, "the previous field must not be mutated")
+			}
+		})
+	}
+}
+
 func TestCredentialAccessAndUpdates(t *testing.T) {
 	item, err := NewLogin("Example", "alice", "saved", PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
