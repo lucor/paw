@@ -7,41 +7,38 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
+	"github.com/stretchr/testify/require"
 )
 
-func findPilotIconButton(t *testing.T, view fyne.CanvasObject, label string) *iconButton {
+func uiIconButton(t *testing.T, view fyne.CanvasObject, label string) *iconButton {
 	t.Helper()
-	for _, object := range test.LaidOutObjects(view) {
-		if button, ok := object.(*iconButton); ok && button.AccessibilityLabel() == label {
-			return button
-		}
-	}
-	t.Fatalf("icon button %q is not rendered", label)
-	return nil
+	var button *iconButton
+	fyne.DoAndWait(func() { button = detailIconButton(view, label) })
+	return button
 }
 
 func findPilotNavigation(t *testing.T, view fyne.CanvasObject) *Navigation {
 	t.Helper()
-	var find func(fyne.CanvasObject) *Navigation
-	find = func(object fyne.CanvasObject) *Navigation {
-		if navigation, ok := object.(*Navigation); ok {
-			return navigation
-		}
-		container, ok := object.(*fyne.Container)
-		if !ok {
-			return nil
-		}
-		for _, child := range container.Objects {
-			if navigation := find(child); navigation != nil {
+	var found *Navigation
+	fyne.DoAndWait(func() {
+		var find func(fyne.CanvasObject) *Navigation
+		find = func(object fyne.CanvasObject) *Navigation {
+			if navigation, ok := object.(*Navigation); ok {
 				return navigation
 			}
+			group, ok := object.(*fyne.Container)
+			if !ok {
+				return nil
+			}
+			for _, child := range group.Objects {
+				if navigation := find(child); navigation != nil {
+					return navigation
+				}
+			}
+			return nil
 		}
-		return nil
-	}
-	if navigation := find(view); navigation != nil {
-		return navigation
-	}
-	t.Fatal("bottom navigation is not rendered")
-	return nil
+		found = find(view)
+	})
+	require.NotNil(t, found, "bottom navigation is not rendered")
+	return found
 }

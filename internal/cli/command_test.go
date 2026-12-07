@@ -30,6 +30,25 @@ func TestCommandOutputMethodsSeparateStreams(t *testing.T) {
 	require.Equal(t, "info\nwarning\n", stderr.String())
 }
 
+func TestEditPasswordInteractivelyThroughStandardFields(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item, err := model.NewPassword("Standalone", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	base.prompter = testInteractivePrompter(t, "1\n\ny\n1\n4\n")
+	base.prompter.readPassword = func() ([]byte, error) { return []byte("replacement-password"), nil }
+
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/password/Standalone"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadItem(loadedVault, item.ID)
+	require.NoError(t, err)
+	auth, _, err := loaded.BasicAuth()
+	require.NoError(t, err)
+	require.Equal(t, "replacement-password", auth.Password.Value)
+}
+
 func TestAddLoginSharesPromptInputWithPasswordGenerator(t *testing.T) {
 	var prompts strings.Builder
 	p := testInteractivePrompter(t, "https://example.com\nalice\n4\n4\nn\n")

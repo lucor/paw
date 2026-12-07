@@ -377,13 +377,17 @@ func addHistorySnapshotForUI(t *testing.T, item *model.Item) model.History {
 
 func historyList(t *testing.T, view fyne.CanvasObject) *widget.List {
 	t.Helper()
-	for _, object := range test.LaidOutObjects(view) {
-		if list, ok := object.(*widget.List); ok {
-			return list
+	var found *widget.List
+	fyne.DoAndWait(func() {
+		for _, object := range test.LaidOutObjects(view) {
+			if list, ok := object.(*widget.List); ok {
+				found = list
+				break
+			}
 		}
-	}
-	t.Fatal("history list not found")
-	return nil
+	})
+	require.NotNil(t, found, "history list not found")
+	return found
 }
 
 func detailButton(view fyne.CanvasObject, text string) *widget.Button {

@@ -12,13 +12,14 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -40,8 +41,8 @@ func newTestLoginEditor(t *testing.T, item *model.Item, isNew bool) *LoginEditor
 }
 
 func TestLoginEditorControlsAndInteractions(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	window.SetContent(editor.View)
 	window.Resize(fyne.NewSize(430, 926))
@@ -51,7 +52,7 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	require.Nil(t, editor.Website.Validator)
 
 	buttons := map[string]*iconButton{}
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		if button, ok := object.(*iconButton); ok {
 			buttons[button.AccessibilityLabel()] = button
 		}
@@ -76,7 +77,7 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 		"generator action should align with the entry instead of the strength row")
 	generated := false
 	editor.GenerateButton.OnTapped = func() { generated = true }
-	test.Tap(editor.GenerateButton)
+	fynetest.Tap(editor.GenerateButton)
 	require.True(t, generated)
 
 	require.Equal(t, "Save", editor.SaveButton.Text)
@@ -89,14 +90,14 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	addField := findButtonByText(t, editor.customFields.View, "Add field")
 	require.NotNil(t, addField)
 	require.Equal(t, icons.ListPlus.Name(), addField.Icon.Name())
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		_, isNavigation := object.(*Navigation)
 		require.False(t, isNavigation, "entry editor should hide bottom navigation")
 	}
 }
 
 func TestFaviconPreviewUsesGlobeForMissingFavicon(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	editor.Website.FaviconListener(nil)
 	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
@@ -105,7 +106,7 @@ func TestFaviconPreviewUsesGlobeForMissingFavicon(t *testing.T) {
 }
 
 func TestNewLoginEditorHeaderAndDirtyState(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item, err := model.NewLogin("Untitled login", "", "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	editor := newTestLoginEditor(t, item, true)
@@ -116,7 +117,7 @@ func TestNewLoginEditorHeaderAndDirtyState(t *testing.T) {
 }
 
 func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
 	originalTOTP := append(jsontext.Value(nil), item.Credentials[2]...)
 	before, err := json.Marshal(item, json.Deterministic(true))
@@ -152,7 +153,7 @@ func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
 }
 
 func TestLoginEditorEquivalentTOTPSecretPreservesMetadata(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
 	original := append(jsontext.Value(nil), item.Credentials[2]...)
 	editor := newTestLoginEditor(t, item, false)
@@ -163,7 +164,7 @@ func TestLoginEditorEquivalentTOTPSecretPreservesMetadata(t *testing.T) {
 }
 
 func TestLoginEditorTOTPSettingsUpdatePreservesMetadata(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
 	editor := newTestLoginEditor(t, item, false)
 	editor.totpSettings.Algorithm = "sha512"
@@ -200,20 +201,11 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 		{name: "absent username stays present and empty", title: "GitHub", username: "", absent: true, wantUsername: "", wantFieldType: cxf.FieldTypeString},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			test.NewTempApp(t)
+			fynetest.NewTempApp(t)
 			item := loginEditorFixture(t)
-			credential, index, err := item.BasicAuth()
+			_, index, err := item.BasicAuth()
 			require.NoError(t, err)
-			password, err := json.Marshal(credential.Password, json.Deterministic(true))
-			require.NoError(t, err)
-			if testCase.absent {
-				credential.Username = nil
-			} else {
-				item.Credentials[index] = jsontext.Value(`{"type":"basic-auth","username":{"id":"aGVsbG8","fieldType":"opaque-login-name","value":"dev@example.com","label":"Account","extensions":[{"name":"example.test/username","data":{"keep":true}}],"futureField":{"retain":true}},"password":` + string(password) + `,"futureCredential":{"retain":true}}`)
-			}
-			if testCase.absent {
-				item.Credentials[index] = jsontext.Value(`{"type":"basic-auth","password":` + string(password) + `}`)
-			}
+			item.Credentials[index] = test.BasicAuthCredentialFixture(t, "dev@example.com", "synthetic-secret", testCase.absent)
 			beforeItem := cloneItem(item)
 			editor := newTestLoginEditor(t, item, false)
 			var beforeDecodedUsername *cxf.EditableField
@@ -235,16 +227,7 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 			require.NotNil(t, got.Note, "unrelated credentials should remain present")
 			require.NotNil(t, got.TOTP, "unrelated credentials should remain present")
 			if !testCase.absent {
-				require.Equal(t, "aGVsbG8", *got.BasicAuth.Username.ID)
-				require.Equal(t, "Account", got.BasicAuth.Username.Label)
-				require.Len(t, got.BasicAuth.Username.Extensions, 1)
-				require.JSONEq(t, `{"name":"example.test/username","data":{"keep":true}}`, string(got.BasicAuth.Username.Extensions[0]))
-				var fieldMembers map[string]jsontext.Value
-				var credentialMembers map[string]jsontext.Value
-				require.NoError(t, json.Unmarshal(updated.Credentials[index], &credentialMembers))
-				require.NoError(t, json.Unmarshal(credentialMembers["username"], &fieldMembers))
-				require.Contains(t, string(fieldMembers["futureField"]), `"retain":true`)
-				require.Contains(t, string(credentialMembers["futureCredential"]), `"retain":true`)
+				test.AssertUsernameMetadata(t, *got.BasicAuth.Username, updated.Credentials[index])
 			}
 			require.Equal(t, beforeDecodedUsername, editor.basicAuth.Username, "the editor's decoded username must not be mutated")
 			before, err := json.Marshal(beforeItem, json.Deterministic(true))
@@ -258,7 +241,7 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 
 // TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged checks the component no-op path.
 func TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
 	raw := jsontext.Value(`{"type":"note","content":{"id":"YWJj","fieldType":"concealed-string","value":"Personal account for development.","label":"Original label","futureContent":{"keep":true}},"futureCredential":{"keep":true}}`)
 	item.Credentials[1] = raw
@@ -269,7 +252,7 @@ func TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged(t *testing.
 }
 
 func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	settings := model.NewDefaultSettings()
@@ -284,9 +267,9 @@ func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
 	require.True(t, editor.TOTPSecret.Password, "TOTP secret should be masked by default")
 	reveal, ok := editor.TOTPSecret.ActionItem.(fyne.Tappable)
 	require.True(t, ok, "password entry reveal control should be tappable")
-	test.Tap(reveal)
+	fynetest.Tap(reveal)
 	require.False(t, editor.TOTPSecret.Password)
-	test.Tap(reveal)
+	fynetest.Tap(reveal)
 	require.True(t, editor.TOTPSecret.Password)
 
 	updated, err := editor.UpdatedItem()
@@ -301,7 +284,7 @@ func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
 }
 
 func TestLegacyTOTPPreferencesDoNotAffectNewAuthenticatorDefaults(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	var state model.AppState
 	require.NoError(t, json.Unmarshal([]byte(`{"settings":{"totp":{"hash":"SHA256","digits":8,"interval":45}}}`), &state))
 	require.NotNil(t, state.Settings)
@@ -337,15 +320,15 @@ func TestTOTPSecretNormalizationPreservesInvalidCharacters(t *testing.T) {
 		})
 	}
 
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	require.Error(t, editor.validateTOTPSecret("JBSW!Y3DPEHPK3PXP"), "invalid characters must remain invalid")
 	require.NoError(t, editor.validateTOTPSecret("JBSW-Y3DPEHPK3PXP"), "hyphens are removed as formatting separators")
 }
 
 func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	editor, err := NewLoginEditor(context.Background(), item, model.NewDefaultSettings().FaviconDownloader, true, false)
@@ -366,7 +349,7 @@ func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.
 	require.Contains(t, totpDialogTexts(popup), "Interval")
 	var intervalLabelWidth, intervalLabelMinimum float32
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(popup) {
+		for _, object := range fynetest.LaidOutObjects(popup) {
 			if label, ok := object.(*widget.Label); ok && label.Text == "Interval" {
 				intervalLabelWidth = label.Size().Width
 				intervalLabelMinimum = label.MinSize().Width
@@ -375,9 +358,9 @@ func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.
 	})
 	require.GreaterOrEqual(t, intervalLabelWidth, intervalLabelMinimum)
 	setTOTPDialogSelections(algorithm, digits, "SHA512", "9")
-	test.Tap(totpDialogButton(t, popup, icons.Plus))
+	fynetest.Tap(totpDialogButton(t, popup, icons.Plus))
 	require.Equal(t, uint16(paw.TOTPIntervalDefault), editor.totpSettings.Period, "dialog edits remain isolated until Apply")
-	test.Tap(totpDialogAction(t, popup, "Apply"))
+	fynetest.Tap(totpDialogAction(t, popup, "Apply"))
 	require.Nil(t, totpDialogOverlay(window))
 	require.Equal(t, "sha512", editor.totpSettings.Algorithm)
 	require.Equal(t, uint16(9), editor.totpSettings.Digits)
@@ -392,14 +375,14 @@ func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.
 	require.Equal(t, "9", digitsValue)
 	require.Equal(t, paw.TOTPIntervalDefault+totpIntervalStep, totpDialogInterval(t, popup))
 	setTOTPDialogSelections(algorithm, digits, "SHA1", digitsValue)
-	test.Tap(totpDialogAction(t, popup, "Cancel"))
+	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
 	require.Nil(t, totpDialogOverlay(window))
 	require.Equal(t, "sha512", editor.totpSettings.Algorithm, "Cancel discards changes since opening")
 }
 
 func TestTOTPSettingsDialogLoadsStoredParametersAndPreservesNonFiveInterval(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	item := loginEditorFixture(t)
 	var stored cxf.TOTP
 	require.NoError(t, json.Unmarshal(item.Credentials[2], &stored))
@@ -421,16 +404,16 @@ func TestTOTPSettingsDialogLoadsStoredParametersAndPreservesNonFiveInterval(t *t
 	require.Equal(t, "SHA512", algorithmValue)
 	require.Equal(t, "9", digitsValue)
 	require.Equal(t, 47, totpDialogInterval(t, popup))
-	test.Tap(totpDialogButton(t, popup, icons.Plus))
+	fynetest.Tap(totpDialogButton(t, popup, icons.Plus))
 	require.Equal(t, 52, totpDialogInterval(t, popup))
-	test.Tap(totpDialogAction(t, popup, "Cancel"))
+	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
 	require.Equal(t, stored, editor.totpSettings)
 
 	showTOTPSettingsDialog(editor, window)
 	popup = totpDialogOverlay(window)
 	algorithm, digits = totpDialogSelects(t, popup)
 	setTOTPDialogSelections(algorithm, digits, "SHA1", "7")
-	test.Tap(totpDialogAction(t, popup, "Apply"))
+	fynetest.Tap(totpDialogAction(t, popup, "Apply"))
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
 	decoded, err := model.DecodeCredentials(updated.Credentials)
@@ -441,24 +424,24 @@ func TestTOTPSettingsDialogLoadsStoredParametersAndPreservesNonFiveInterval(t *t
 }
 
 func TestTOTPSettingsDialogRejectsUnsupportedParameters(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	editor.totpSettings.Algorithm = "unsupported"
 	showTOTPSettingsDialog(editor, window)
 	popup := totpDialogOverlay(window)
-	test.Tap(totpDialogAction(t, popup, "Apply"))
+	fynetest.Tap(totpDialogAction(t, popup, "Apply"))
 	require.NotNil(t, totpDialogOverlay(window), "invalid settings keep the dialog open")
 	require.Contains(t, totpDialogTexts(popup), "select a supported TOTP algorithm")
 	require.Equal(t, "unsupported", editor.totpSettings.Algorithm, "Cancel preserves the editor's current value")
-	test.Tap(totpDialogAction(t, popup, "Cancel"))
+	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
 }
 
 func totpDialogSelects(t *testing.T, dialogObject fyne.CanvasObject) (*widget.Select, *widget.Select) {
 	t.Helper()
 	var algorithm, digits *widget.Select
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(dialogObject) {
+		for _, object := range fynetest.LaidOutObjects(dialogObject) {
 			selectWidget, ok := object.(*widget.Select)
 			if !ok {
 				continue
@@ -479,7 +462,7 @@ func totpDialogInterval(t *testing.T, dialogObject fyne.CanvasObject) int {
 	t.Helper()
 	var interval int
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(dialogObject) {
+		for _, object := range fynetest.LaidOutObjects(dialogObject) {
 			if label, ok := object.(*widget.Label); ok && label.TextStyle.Monospace {
 				interval, _ = strconv.Atoi(label.Text)
 			}
@@ -496,7 +479,7 @@ func totpDialogButton(t *testing.T, dialogObject fyne.CanvasObject, resource fyn
 	t.Helper()
 	var found *widget.Button
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(dialogObject) {
+		for _, object := range fynetest.LaidOutObjects(dialogObject) {
 			if button, ok := object.(*widget.Button); ok && button.Icon != nil && button.Icon.Name() == resource.Name() {
 				found = button
 			}
@@ -513,7 +496,7 @@ func totpDialogAction(t *testing.T, dialogObject fyne.CanvasObject, title string
 	t.Helper()
 	var found *widget.Button
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(dialogObject) {
+		for _, object := range fynetest.LaidOutObjects(dialogObject) {
 			if button, ok := object.(*widget.Button); ok && button.Text == title {
 				found = button
 			}
@@ -535,7 +518,7 @@ func totpDialogOverlay(window fyne.Window) fyne.CanvasObject {
 func totpDialogTexts(view fyne.CanvasObject) []string {
 	var texts []string
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(view) {
+		for _, object := range fynetest.LaidOutObjects(view) {
 			if label, ok := object.(*widget.Label); ok && label.Visible() {
 				texts = append(texts, label.Text)
 			}
@@ -561,8 +544,8 @@ func setTOTPDialogSelections(algorithm, digits *widget.Select, algorithmValue, d
 }
 
 func TestLoginEditorUpdatesAndRemovesTOTP(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	item := loginEditorFixture(t)
 	editor := newTestLoginEditor(t, item, false)
 	window.SetContent(editor.View)
@@ -610,7 +593,7 @@ func TestLoginEditorUpdatesAndRemovesTOTP(t *testing.T) {
 }
 
 func TestLoginEditorValidatesTitleAndWebsite(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	editor.Title.SetText(" ")
 	_, err := editor.UpdatedItem()
@@ -631,20 +614,20 @@ func TestLoginEditorValidatesTitleAndWebsite(t *testing.T) {
 func TestLoginEditorGolden(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
-			app := test.NewTempApp(t)
+			app := fynetest.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
-			window := test.NewTempWindow(t, nil)
+			window := fynetest.NewTempWindow(t, nil)
 			editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 			window.SetContent(editor.View)
 			window.Resize(fyne.NewSize(430, 926))
-			test.LaidOutObjects(editor.View)
-			test.AssertImageMatches(t, "login-editor-"+variantName(variant)+".png", window.Canvas().Capture())
+			fynetest.LaidOutObjects(editor.View)
+			fynetest.AssertImageMatches(t, "login-editor-"+variantName(variant)+".png", window.Canvas().Capture())
 		})
 	}
 }
 
 func TestLoginEditorWebsiteIsOptional(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	editor.Website.SetText("")
 	updated, err := editor.UpdatedItem()
@@ -654,7 +637,7 @@ func TestLoginEditorWebsiteIsOptional(t *testing.T) {
 }
 
 func TestLoginEditorSaveButtonIsNative(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	require.NotNil(t, editor.SaveButton)
 	require.Equal(t, "Save", editor.SaveButton.Text)

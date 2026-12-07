@@ -61,17 +61,17 @@ func TestApplicationItemDetailAttachments(t *testing.T) {
 			require.NoError(t, err)
 
 			view := showAttachmentItem(t, application, window, storedItem)
-			texts := attachmentWindowText(t, window)
+			texts := test.WindowText(t, window)
 			require.Contains(t, texts, "Attachments · 0")
 			require.Contains(t, texts, "No attachments")
-			addButton := attachmentButton(t, view, "Add")
+			addButton := test.FindButton(t, view, "Add")
 			require.NotNil(t, addButton)
 
-			tapAttachmentObject(t, addButton)
-			picker := attachmentPicker(t, window)
+			test.TapUI(t, addButton)
+			picker := test.TopOverlay(t, window)
 			require.NotNil(t, picker, "Add opens the attachment file picker")
-			require.NotNil(t, attachmentButton(t, picker, "Cancel"))
-			tapAttachmentObject(t, attachmentButton(t, picker, "Cancel"))
+			require.NotNil(t, test.FindButton(t, picker, "Cancel"))
+			test.TapUI(t, test.FindButton(t, picker, "Cancel"))
 			files, err := store.ListAttachments(vault, item.ID)
 			require.NoError(t, err)
 			require.Empty(t, files, "cancelling Add leaves persisted attachments unchanged")
@@ -82,39 +82,39 @@ func TestApplicationItemDetailAttachments(t *testing.T) {
 			storedItem, err = store.LoadItem(vault, item.ID)
 			require.NoError(t, err)
 			view = showAttachmentItem(t, application, window, storedItem)
-			texts = attachmentWindowText(t, window)
+			texts = test.WindowText(t, window)
 			require.Contains(t, texts, "Attachments · 1")
 			require.Contains(t, texts, attachmentName)
 			require.Contains(t, texts, "20 B")
-			saveButton := attachmentIconButton(t, view, "Save "+attachmentName)
+			saveButton := uiIconButton(t, view, "Save "+attachmentName)
 			require.NotNil(t, saveButton)
-			removeButton := attachmentIconButton(t, view, "Remove "+attachmentName)
+			removeButton := uiIconButton(t, view, "Remove "+attachmentName)
 			require.NotNil(t, removeButton)
 
-			tapAttachmentObject(t, saveButton)
-			picker = attachmentPicker(t, window)
+			test.TapUI(t, saveButton)
+			picker = test.TopOverlay(t, window)
 			require.NotNil(t, picker, "Save opens the attachment destination picker")
-			require.NotNil(t, attachmentButton(t, picker, "Cancel"))
-			tapAttachmentObject(t, attachmentButton(t, picker, "Cancel"))
+			require.NotNil(t, test.FindButton(t, picker, "Cancel"))
+			test.TapUI(t, test.FindButton(t, picker, "Cancel"))
 			files, err = store.ListAttachments(vault, item.ID)
 			require.NoError(t, err)
 			require.Len(t, files, 1, "cancelling Save preserves the persisted attachment")
 
-			tapAttachmentObject(t, removeButton)
-			confirmation := attachmentPicker(t, window)
-			require.Contains(t, attachmentObjectText(t, confirmation), "Remove attachment?")
-			tapAttachmentObject(t, attachmentButton(t, confirmation, "Cancel"))
+			test.TapUI(t, removeButton)
+			confirmation := test.TopOverlay(t, window)
+			require.Contains(t, test.ObjectText(t, confirmation), "Remove attachment?")
+			test.TapUI(t, test.FindButton(t, confirmation, "Cancel"))
 			files, err = store.ListAttachments(vault, item.ID)
 			require.NoError(t, err)
 			require.Len(t, files, 1, "cancelling removal preserves the persisted attachment")
 
-			tapAttachmentObject(t, attachmentIconButton(t, view, "Remove "+attachmentName))
-			confirmation = attachmentPicker(t, window)
-			tapAttachmentObject(t, attachmentButton(t, confirmation, "Remove attachment"))
+			test.TapUI(t, uiIconButton(t, view, "Remove "+attachmentName))
+			confirmation = test.TopOverlay(t, window)
+			test.TapUI(t, test.FindButton(t, confirmation, "Remove attachment"))
 			files, err = store.ListAttachments(vault, item.ID)
 			require.NoError(t, err)
 			require.Empty(t, files, "confirming removal updates storage")
-			texts = attachmentWindowText(t, window)
+			texts = test.WindowText(t, window)
 			require.Contains(t, texts, "Attachments · 0")
 			require.Contains(t, texts, "No attachments")
 		})
@@ -135,17 +135,17 @@ func TestApplicationItemDetailAddsAttachmentThroughPicker(t *testing.T) {
 	require.NoError(t, err)
 	view := showAttachmentItem(t, application, window, item)
 	setAttachmentPickerStartDirectory(t, sourceDirectory)
-	addButton := attachmentButton(t, view, "Add")
+	addButton := test.FindButton(t, view, "Add")
 	require.NotNil(t, addButton)
-	tapAttachmentObject(t, addButton)
-	picker := attachmentPicker(t, window)
+	test.TapUI(t, addButton)
+	picker := test.TopOverlay(t, window)
 	require.NotNil(t, picker)
-	require.Contains(t, attachmentObjectText(t, picker), attachmentName)
+	require.Contains(t, test.ObjectText(t, picker), attachmentName)
 	selectAttachmentPickerItem(t, window, attachmentName)
 	tapAttachmentPickerButton(t, window, "Open")
 
 	waitForAttachmentDetail(t, window, "Attachments · 1", "Adding attachment…")
-	detailText := attachmentWindowText(t, window)
+	detailText := test.WindowText(t, window)
 	require.Contains(t, detailText, attachmentName)
 	require.Contains(t, detailText, formatAttachmentSize(uint64(len(attachmentContents))))
 
@@ -181,15 +181,15 @@ func TestApplicationItemDetailSavesAttachmentThroughPicker(t *testing.T) {
 	destinationDirectory := filepath.Join(destinationParent, "chosen folder")
 	require.NoError(t, os.Mkdir(destinationDirectory, 0o700))
 	setAttachmentPickerStartDirectory(t, destinationParent)
-	saveButton := attachmentIconButton(t, view, "Save "+attachmentName)
+	saveButton := uiIconButton(t, view, "Save "+attachmentName)
 	require.NotNil(t, saveButton)
-	tapAttachmentObject(t, saveButton)
-	picker := attachmentPicker(t, window)
+	test.TapUI(t, saveButton)
+	picker := test.TopOverlay(t, window)
 	require.NotNil(t, picker)
-	require.Contains(t, attachmentObjectText(t, picker), filepath.Base(destinationDirectory))
+	require.Contains(t, test.ObjectText(t, picker), filepath.Base(destinationDirectory))
 	selectAttachmentPickerItem(t, window, filepath.Base(destinationDirectory))
 	tapAttachmentPickerButton(t, window, "Open")
-	filenameDialog := attachmentPicker(t, window)
+	filenameDialog := test.TopOverlay(t, window)
 	require.NotNil(t, filenameDialog)
 	var filename string
 	fyne.DoAndWait(func() {
@@ -201,10 +201,10 @@ func TestApplicationItemDetailSavesAttachmentThroughPicker(t *testing.T) {
 		}
 	})
 	require.Equal(t, attachmentName, filename)
-	tapAttachmentObject(t, attachmentButton(t, filenameDialog, "Save"))
+	test.TapUI(t, test.FindButton(t, filenameDialog, "Save"))
 
 	waitForAttachmentDetail(t, window, "Attachments · 1", "Saving attachment…")
-	detailText := attachmentWindowText(t, window)
+	detailText := test.WindowText(t, window)
 	require.Contains(t, detailText, item.Title)
 	require.Contains(t, detailText, attachmentName)
 	savedContents, err := os.ReadFile(filepath.Join(destinationDirectory, attachmentName))
@@ -231,12 +231,12 @@ func TestApplicationItemDetailUnsupportedAttachmentActions(t *testing.T) {
 			storedItem, err := store.LoadItem(vault, item.ID)
 			require.NoError(t, err)
 			view := showAttachmentItem(t, application, window, storedItem)
-			texts := attachmentWindowText(t, window)
+			texts := test.WindowText(t, window)
 			require.Contains(t, texts, storedItem.Title)
 			require.NotContains(t, texts, "Attachments")
-			require.Nil(t, attachmentButton(t, view, "Add"))
-			require.Nil(t, attachmentIconButton(t, view, "Save account export.txt"))
-			require.Nil(t, attachmentIconButton(t, view, "Remove account export.txt"))
+			require.Nil(t, test.FindButton(t, view, "Add"))
+			require.Nil(t, uiIconButton(t, view, "Save account export.txt"))
+			require.Nil(t, uiIconButton(t, view, "Remove account export.txt"))
 		})
 	}
 }
@@ -259,16 +259,16 @@ func TestApplicationHistoricalDetailHasNoAttachmentActions(t *testing.T) {
 	fyne.DoAndWait(func() {
 		application.showHistoricalItemDetail(item.ID, len(history.Entries)-1, expected, nil)
 	})
-	view := attachmentWindowContent(t, window)
-	texts := attachmentObjectText(t, view)
+	view := test.WindowContent(t, window)
+	texts := test.ObjectText(t, view)
 	require.Contains(t, texts, expected.Item.Title)
 	require.Contains(t, texts, "History · "+formatDetailTimestamp(expected.CapturedAt))
-	require.NotNil(t, attachmentButton(t, view, "Restore"))
+	require.NotNil(t, test.FindButton(t, view, "Restore"))
 	require.NotContains(t, texts, "Attachments")
 	require.NotContains(t, texts, "historical attachment.txt")
-	require.Nil(t, attachmentButton(t, view, "Add"))
-	require.Nil(t, attachmentIconButton(t, view, "Save historical attachment.txt"))
-	require.Nil(t, attachmentIconButton(t, view, "Remove historical attachment.txt"))
+	require.Nil(t, test.FindButton(t, view, "Add"))
+	require.Nil(t, uiIconButton(t, view, "Save historical attachment.txt"))
+	require.Nil(t, uiIconButton(t, view, "Remove historical attachment.txt"))
 }
 
 // newAttachmentApplication stores an item and opens a test app connected to its temporary vault.
@@ -308,59 +308,6 @@ func showAttachmentItem(t *testing.T, application *app, window fyne.Window, item
 	return view
 }
 
-// attachmentWindowContent captures the current window content on the Fyne UI thread.
-func attachmentWindowContent(t *testing.T, window fyne.Window) fyne.CanvasObject {
-	t.Helper()
-	var content fyne.CanvasObject
-	fyne.DoAndWait(func() { content = window.Content() })
-	return content
-}
-
-// attachmentObjectText collects visible labels on the Fyne UI thread.
-func attachmentObjectText(t *testing.T, object fyne.CanvasObject) string {
-	t.Helper()
-	var text string
-	fyne.DoAndWait(func() { text = strings.Join(auditTexts(object), "\n") })
-	return text
-}
-
-// attachmentWindowText returns the visible text in the current window content.
-func attachmentWindowText(t *testing.T, window fyne.Window) string {
-	t.Helper()
-	return attachmentObjectText(t, attachmentWindowContent(t, window))
-}
-
-// attachmentButton finds a text button in a Fyne view on the UI thread.
-func attachmentButton(t *testing.T, view fyne.CanvasObject, label string) *widget.Button {
-	t.Helper()
-	var button *widget.Button
-	fyne.DoAndWait(func() { button = detailButton(view, label) })
-	return button
-}
-
-// attachmentIconButton finds an icon button by its accessible label on the UI thread.
-func attachmentIconButton(t *testing.T, view fyne.CanvasObject, label string) *iconButton {
-	t.Helper()
-	var button *iconButton
-	fyne.DoAndWait(func() { button = detailIconButton(view, label) })
-	return button
-}
-
-// tapAttachmentObject sends a Fyne test tap on the UI thread.
-func tapAttachmentObject(t *testing.T, object fyne.Tappable) {
-	t.Helper()
-	require.NotNil(t, object)
-	fyne.DoAndWait(func() { test.Tap(object) })
-}
-
-// attachmentPicker returns the top overlay from the current Fyne window.
-func attachmentPicker(t *testing.T, window fyne.Window) fyne.CanvasObject {
-	t.Helper()
-	var picker fyne.CanvasObject
-	fyne.DoAndWait(func() { picker = window.Canvas().Overlays().Top() })
-	return picker
-}
-
 // setAttachmentPickerStartDirectory makes the Fyne picker open in a test-owned folder.
 func setAttachmentPickerStartDirectory(t *testing.T, directory string) {
 	t.Helper()
@@ -396,15 +343,15 @@ func selectAttachmentPickerItem(t *testing.T, window fyne.Window, name string) {
 // tapAttachmentPickerButton taps a button in the current file picker or confirmation dialog.
 func tapAttachmentPickerButton(t *testing.T, window fyne.Window, label string) {
 	t.Helper()
-	picker := attachmentPicker(t, window)
-	tapAttachmentObject(t, attachmentButton(t, picker, label))
+	picker := test.TopOverlay(t, window)
+	test.TapUI(t, test.FindButton(t, picker, label))
 }
 
 // waitForAttachmentDetail waits for an asynchronous attachment transfer to return to the item detail.
 func waitForAttachmentDetail(t *testing.T, window fyne.Window, expected, progress string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		text := attachmentWindowText(t, window)
+		text := test.WindowText(t, window)
 		return strings.Contains(text, expected) && !strings.Contains(text, progress)
 	}, 5*time.Second, 10*time.Millisecond)
 }

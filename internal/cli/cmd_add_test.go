@@ -294,6 +294,49 @@ func TestAddInteractiveSelection(t *testing.T) {
 	require.Equal(t, "  note body  \nsecond line\n", note.Content.Value)
 }
 
+func TestAddLoginExplicitlyEmptyFieldsSuppressPrompts(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		flags    []string
+		input    string
+		wantUser string
+		wantURL  string
+	}{
+		{name: "omitted flags prompt", input: "https://login.example.test\nalice\n", wantUser: "alice", wantURL: "https://login.example.test"},
+		{name: "explicit empty flags skip prompts", flags: []string{"--username=", "--url="}, wantUser: "", wantURL: ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			base.prompter = testInteractivePrompter(t, testCase.input)
+			if testCase.name == "explicit empty flags skip prompts" {
+				base.prompter.runForm = func(*huh.Form) error {
+					t.Fatal("explicitly empty flags must suppress login prompts")
+					return nil
+				}
+			}
+			args := []string{"add", "--session", "active", "login", "--generate-password"}
+			args = append(args, testCase.flags...)
+			args = append(args, "Personal", "Account")
+			_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+			require.NoError(t, err)
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("Account", model.LoginItemType)
+			require.NoError(t, err)
+			item, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			auth, _, err := item.BasicAuth()
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantUser, auth.Username.Value)
+			if testCase.wantURL == "" {
+				require.Nil(t, item.Scope)
+			} else {
+				require.Equal(t, []string{testCase.wantURL}, item.Scope.URLs)
+			}
+		})
+	}
+}
+
 func TestAddWizardCancellationDoesNotStoreItem(t *testing.T) {
 	base, vault := addTestCommand(t)
 	base.prompter = testInteractivePrompter(t, "")

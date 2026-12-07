@@ -227,7 +227,7 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	navigation.Select(1)
 	application.openCodeEntry(firstLogin.ID)
 	require.NotSame(t, application.main, window.Content())
-	test.Tap(findPilotIconButton(t, window.Content(), "Back"))
+	test.Tap(uiIconButton(t, window.Content(), "Back"))
 	require.Same(t, application.main, window.Content(), "Back restores the existing shell and scroll state")
 	require.Same(t, firstCodes, application.codesView)
 	require.Equal(t, 1, navigation.Selected)

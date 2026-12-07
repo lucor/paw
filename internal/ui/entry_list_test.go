@@ -362,13 +362,17 @@ func entryListTexts(view fyne.CanvasObject) []string {
 
 func findEntryListLabel(t *testing.T, view fyne.CanvasObject, text string) *widget.Label {
 	t.Helper()
-	for _, object := range test.LaidOutObjects(view) {
-		if label, ok := object.(*widget.Label); ok && label.Text == text {
-			return label
+	var found *widget.Label
+	fyne.DoAndWait(func() {
+		for _, object := range test.LaidOutObjects(view) {
+			if label, ok := object.(*widget.Label); ok && label.Text == text {
+				found = label
+				break
+			}
 		}
-	}
-	t.Fatalf("label %q was not rendered", text)
-	return nil
+	})
+	require.NotNil(t, found, "label %q was not rendered", text)
+	return found
 }
 
 func findEntryListEntry(t *testing.T, view fyne.CanvasObject) *widget.Entry {
@@ -440,19 +444,24 @@ func TestEntryListVaultMenu(t *testing.T) {
 
 func chooseEntryCategory(t *testing.T, app fyne.App, window fyne.Window, label *widget.Label, name string) {
 	t.Helper()
-	position := app.Driver().AbsolutePositionForObject(label).Add(fyne.NewPos(label.Size().Width/2, label.Size().Height/2))
-	test.TapCanvas(window.Canvas(), position)
-	menu := window.Canvas().Overlays().Top()
-	require.NotNil(t, menu)
+	require.NotNil(t, label)
 	found := false
-	for _, object := range test.LaidOutObjects(menu) {
-		if label, ok := object.(*widget.Label); ok && label.Text == name {
-			position := app.Driver().AbsolutePositionForObject(label).Add(fyne.NewPos(label.Size().Width/2, label.Size().Height/2))
-			test.TapCanvas(window.Canvas(), position)
-			found = true
-			break
+	fyne.DoAndWait(func() {
+		position := app.Driver().AbsolutePositionForObject(label).Add(fyne.NewPos(label.Size().Width/2, label.Size().Height/2))
+		test.TapCanvas(window.Canvas(), position)
+		menu := window.Canvas().Overlays().Top()
+		if menu == nil {
+			return
 		}
-	}
+		for _, object := range test.LaidOutObjects(menu) {
+			if option, ok := object.(*widget.Label); ok && option.Text == name {
+				position := app.Driver().AbsolutePositionForObject(option).Add(fyne.NewPos(option.Size().Width/2, option.Size().Height/2))
+				test.TapCanvas(window.Canvas(), position)
+				found = true
+				break
+			}
+		}
+	})
 	require.True(t, found, "category label was not rendered")
 }
 

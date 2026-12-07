@@ -729,6 +729,9 @@ func TestCustomFieldsEditorEmptySaveAcrossItemCategories(t *testing.T) {
 			item, _ := sshDetailFixture(t)
 			return item
 		},
+		"API key": func(t *testing.T) *model.Item {
+			return apiKeyEditorFixture(t)
+		},
 	}
 	for name, newItem := range items {
 		t.Run(name, func(t *testing.T) {

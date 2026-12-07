@@ -11,19 +11,20 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
 func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	item, _ := sshDetailFixture(t)
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
@@ -35,7 +36,7 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 	require.NotNil(t, icons.SSH)
 
 	buttons := map[string]fyne.Tappable{}
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		if button, ok := object.(interface{ AccessibilityLabel() string }); ok {
 			if tappable, ok := object.(fyne.Tappable); ok {
 				buttons[button.AccessibilityLabel()] = tappable
@@ -54,22 +55,22 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 	addField := findButtonByText(t, editor.customFields.View, "Add field")
 	require.NotNil(t, addField)
 	require.Equal(t, icons.ListPlus.Name(), addField.Icon.Name())
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		_, isNavigation := object.(*Navigation)
 		require.False(t, isNavigation)
 	}
-	test.Tap(editor.RevealPassphraseButton)
+	fynetest.Tap(editor.RevealPassphraseButton)
 	require.False(t, editor.Passphrase.Password, "the passphrase should be visible after Show")
-	test.Tap(editor.RevealPassphraseButton)
+	fynetest.Tap(editor.RevealPassphraseButton)
 	require.True(t, editor.Passphrase.Password, "the passphrase should be masked again after Hide")
 
 	scrollCountBefore := 0
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		if _, ok := object.(*container.Scroll); ok {
 			scrollCountBefore++
 		}
 	}
-	test.Tap(editor.RevealPrivateButton)
+	fynetest.Tap(editor.RevealPrivateButton)
 	require.NotNil(t, editor.privateLabel)
 	require.True(t, strings.HasPrefix(editor.privateLabel.Text, "-----BEGIN OPENSSH PRIVATE KEY-----\n"))
 	require.True(t, strings.HasSuffix(editor.privateLabel.Text, "-----END OPENSSH PRIVATE KEY-----\n"))
@@ -77,13 +78,13 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 	require.True(t, editor.privateLabel.Selectable)
 	require.Equal(t, fyne.TextWrapBreak, editor.privateLabel.Wrapping)
 	scrollCount := 0
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		if _, ok := object.(*container.Scroll); ok {
 			scrollCount++
 		}
 	}
 	require.Equal(t, scrollCountBefore, scrollCount, "revealing the key should not add a nested scroll container")
-	test.Tap(editor.RevealPrivateButton)
+	fynetest.Tap(editor.RevealPrivateButton)
 	require.Nil(t, editor.privateLabel)
 	require.Empty(t, editor.privateBox.Objects)
 }
@@ -91,16 +92,16 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 func TestSSHKeyEditorLayoutAcrossWindowWidths(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
-			app := test.NewTempApp(t)
+			app := fynetest.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
-			window := test.NewTempWindow(t, nil)
+			window := fynetest.NewTempWindow(t, nil)
 			item, _ := sshDetailFixture(t)
 			editor, err := NewSSHKeyEditor(item, false)
 			require.NoError(t, err)
 			window.SetContent(editor.View)
 			for _, size := range []fyne.Size{fyne.NewSize(440, 926), fyne.NewSize(320, 640)} {
 				window.Resize(size)
-				objects := test.LaidOutObjects(editor.View)
+				objects := fynetest.LaidOutObjects(editor.View)
 				var keyHeading *widget.Label
 				var replacementHint *widget.Label
 				var keyHeadingRow *fyne.Container
@@ -160,9 +161,9 @@ func TestSSHKeyEditorLayoutAcrossWindowWidths(t *testing.T) {
 }
 
 func TestSSHKeyEditorUpdatesCredentialsAndClearsSensitiveValues(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item, originalKey := sshDetailFixture(t)
-	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01","extensions":[{"name":"example.test/date","data":{"keep":true}}],"futureField":{"nested":true}}}`)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, originalKey)
 	item.Tags = []string{"existing"}
 	require.NoError(t, item.AppendCustomFields(cxf.CustomFields{
 		Type: cxf.CredentialTypeCustomFields,
@@ -221,7 +222,7 @@ func TestSSHKeyEditorUpdatesCredentialsAndClearsSensitiveValues(t *testing.T) {
 }
 
 func TestSSHKeyEditorValidatesTitleAndTracksNewHeader(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item, err := model.NewSSHKey("New SSH key", sshDetailFixtureKey(t), "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	editor, err := NewSSHKeyEditor(item, true)
@@ -247,10 +248,10 @@ func sshDetailFixtureKey(t *testing.T) cxf.SSHKey {
 }
 
 func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
-	item, _ := sshDetailFixture(t)
-	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01"}}`)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	item, originalKey := sshDetailFixture(t)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, originalKey)
 	originalCredential := item.Credentials[0]
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
@@ -261,11 +262,11 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	editor.PasswordSpec.Mode = paw.PassphrasePassword
 	editor.PasswordSpec.Length = 5
 	before := editor.Fingerprint()
-	test.Tap(editor.GenerateButton)
+	fynetest.Tap(editor.GenerateButton)
 	require.True(t, editor.KeyReplaced())
 	require.NotEqual(t, before, editor.Fingerprint())
 	require.Equal(t, editor.Fingerprint(), editor.fingerprintLabel.Text)
-	test.Tap(editor.CopyFingerprintButton)
+	fynetest.Tap(editor.CopyFingerprintButton)
 	require.Equal(t, editor.Fingerprint(), fyne.CurrentApp().Clipboard().Content())
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
@@ -283,13 +284,15 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	require.NoError(t, json.Unmarshal(updated.Credentials[0], &saved))
 	require.NotContains(t, saved, "futureCredential")
 	require.NotContains(t, saved, "creationDate")
+	require.NotContains(t, saved, "expiryDate")
+	require.NotContains(t, saved, "keyGenerationSource")
 	require.NotEqual(t, originalCredential, updated.Credentials[0])
 }
 
 func TestSSHKeyEditorTracksExplicitSameKeyReplacementAndFailure(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item, key := sshDetailFixture(t)
-	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true}}`)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
 	originalCredential := item.Credentials[0]
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
@@ -304,26 +307,29 @@ func TestSSHKeyEditorTracksExplicitSameKeyReplacementAndFailure(t *testing.T) {
 	var saved map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(updated.Credentials[0], &saved))
 	require.NotContains(t, saved, "futureCredential", "same-key replacement must discard old unknown properties")
+	require.NotContains(t, saved, "creationDate", "same-key replacement must discard old creation metadata")
+	require.NotContains(t, saved, "expiryDate", "same-key replacement must discard old expiry metadata")
+	require.NotContains(t, saved, "keyGenerationSource", "same-key replacement must discard old source metadata")
 	require.NotEqual(t, originalCredential, updated.Credentials[0], "replacement serializes the supplied credential")
 	require.Equal(t, originalCredential, item.Credentials[0], "replacement must not mutate the source item")
 }
 
 func TestSSHKeyImportPickerUsesSharedDesktopDefaults(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	item, _ := sshDetailFixture(t)
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
 	editor.ConnectWindow(window)
 	window.Resize(fyne.NewSize(DefaultWindowWidth, DefaultWindowHeight))
 	window.SetContent(editor.View)
-	test.Tap(editor.ImportButton)
+	fynetest.Tap(editor.ImportButton)
 
 	picker := window.Canvas().Overlays().Top()
 	require.NotNil(t, picker)
 	require.Equal(t, fyne.NewSize(DefaultWindowWidth, DefaultWindowHeight), picker.Size())
 	var lists int
-	for _, object := range test.LaidOutObjects(picker) {
+	for _, object := range fynetest.LaidOutObjects(picker) {
 		if _, ok := object.(*widget.List); ok {
 			lists++
 		}

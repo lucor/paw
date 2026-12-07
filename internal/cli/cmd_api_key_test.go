@@ -4,7 +4,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	json "encoding/json/v2"
 	"io"
@@ -179,7 +178,10 @@ func TestAddAPIKeyDoesNotAcceptSecretArgument(t *testing.T) {
 }
 
 func TestShowAPIKeyMasksAndSupportsExplicitAccess(t *testing.T) {
-	item := apiKeyTestItem(t, "Service", "sensitive-api-secret")
+	base, vault := addTestCommand(t)
+	secret := "  sensitive-api-secret  "
+	secretWithoutPadding := strings.TrimSpace(secret)
+	item := apiKeyTestItem(t, "Service", secret)
 	credential, index, err := item.APIKey()
 	require.NoError(t, err)
 	credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "alice"}
@@ -188,48 +190,55 @@ func TestShowAPIKeyMasksAndSupportsExplicitAccess(t *testing.T) {
 	credential.ValidFrom = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2026-01-02"}
 	credential.ExpiryDate = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2027-03-04"}
 	require.NoError(t, item.SetAPIKey(index, credential))
-	var output, stderr bytes.Buffer
-	cmd := &ShowCmd{command: &command{out: &output, errOut: &stderr}, itemPath: itemPath{itemType: model.APIKeyItemType}}
-	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Contains(t, output.String(), "API key: ********")
-	require.NotContains(t, output.String(), "sensitive-api-secret")
-	require.Contains(t, output.String(), "Username: alice")
-	require.Contains(t, output.String(), "Key type: Bearer")
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	path := "Personal/api_key/Service"
+	out, stderr, err := executeSubcommand(t, []string{"show", "--session", "active", path}, newShowCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, out, "API key: ********")
+	require.NotContains(t, out, secret)
+	require.NotContains(t, out, secretWithoutPadding)
+	require.NotContains(t, stderr, secret)
+	require.NotContains(t, stderr, secretWithoutPadding)
+	require.Contains(t, out, "Username: alice")
+	require.Contains(t, out, "Key type: Bearer")
 
-	cmd.reveal = true
-	output.Reset()
-	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Contains(t, output.String(), "API key: sensitive-api-secret")
+	out, stderr, err = executeSubcommand(t, []string{"show", "--session", "active", "--reveal", path}, newShowCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, out, "API key: "+secret+"\n")
+	require.Empty(t, stderr)
 
 	for _, field := range []struct{ name, want string }{
-		{name: "API key", want: "sensitive-api-secret"},
+		{name: "API key", want: secret},
 		{name: "username", want: "alice"},
 		{name: "key type", want: "Bearer"},
 		{name: "url", want: "https://api.example.test"},
 		{name: "valid from", want: "2026-01-02"},
 		{name: "expiry date", want: "2027-03-04"},
 	} {
-		got, err := itemField(item, model.APIKeyItemType, field.name)
+		got, diagnostics, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", field.name, path}, newShowCommand, base, "")
 		require.NoError(t, err)
+		require.Empty(t, diagnostics)
 		require.Equal(t, field.want, got)
 	}
-	_, err = itemField(item, model.APIKeyItemType, "key")
+	_, _, err = executeSubcommand(t, []string{"show", "--session", "active", "--field", "key", path}, newShowCommand, base, "")
 	require.ErrorContains(t, err, "was not found")
 
 	var copied string
-	cmd.clipboard = true
-	cmd.command.clipboard = func(_ context.Context, data []byte) error { copied = string(data); return nil }
-	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Equal(t, "sensitive-api-secret", copied)
+	base.clipboard = func(_ context.Context, data []byte) error { copied = string(data); return nil }
+	out, stderr, err = executeSubcommand(t, []string{"show", "--session", "active", "--clip", path}, newShowCommand, base, "")
+	require.NoError(t, err)
+	require.Equal(t, secret, copied)
+	require.Empty(t, out)
+	require.NotContains(t, stderr, secret)
+	require.NotContains(t, stderr, secretWithoutPadding)
 
-	cmd.json = true
-	cmd.clipboard = false
-	output.Reset()
-	require.NoError(t, cmd.showItem(context.Background(), item))
+	out, stderr, err = executeSubcommand(t, []string{"show", "--session", "active", "--json", path}, newShowCommand, base, "")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
 	var result map[string]any
-	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	apiKey := result["apiKey"].(map[string]any)
-	require.Equal(t, "sensitive-api-secret", apiKey["key"])
+	require.Equal(t, secret, apiKey["key"])
 	require.Equal(t, "alice", apiKey["username"])
 	require.Equal(t, "Bearer", apiKey["keyType"])
 	require.Equal(t, "https://api.example.test", apiKey["url"])
@@ -238,18 +247,77 @@ func TestShowAPIKeyMasksAndSupportsExplicitAccess(t *testing.T) {
 }
 
 func TestShowAPIKeyFieldSelectionRejectsAbsentOptionalFields(t *testing.T) {
+	base, vault := addTestCommand(t)
 	item := apiKeyTestItem(t, "Service", "secret")
-	var output, stderr bytes.Buffer
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	path := "Personal/api_key/Service"
 	for _, name := range []string{"username", "key type", "url", "valid from", "expiry date"} {
-		cmd := &ShowCmd{
-			command:  &command{out: &output, errOut: &stderr},
-			itemPath: itemPath{itemType: model.APIKeyItemType},
-			field:    name,
-		}
-		err := cmd.showItem(context.Background(), item)
+		output, stderr, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", name, path}, newShowCommand, base, "")
 		require.ErrorContains(t, err, `field "`+name+`" was not found`)
-		require.Empty(t, output.String())
+		require.Empty(t, output)
+		require.NotContains(t, stderr, "secret")
 	}
+}
+
+func TestAPIKeyHistoryRestoreAndRemoveThroughCommands(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := apiKeyTestItem(t, "Service", "old-secret")
+	credential, index, err := item.APIKey()
+	require.NoError(t, err)
+	credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "old-user"}
+	require.NoError(t, item.SetAPIKey(index, credential))
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	path := storage.FormatVaultID(vault.Accounts[0].ID) + "/api_key/Service"
+
+	_, stderr, err := executeSubcommand(t, []string{"edit", "--session", "active", "--key-stdin", "--username", "new-user", path}, newEditCommand, base, "new-secret\n")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+
+	listed, _, err := executeSubcommand(t, []string{"history", "--session", "active", "list", path}, newHistoryCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, listed, "INDEX")
+	require.NotContains(t, listed, "old-secret")
+	require.NotContains(t, listed, "new-secret")
+	shown, _, err := executeSubcommand(t, []string{"history", "--session", "active", "show", path, "0"}, newHistoryCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, shown, "API key: ********")
+	require.NotContains(t, shown, "old-secret")
+	require.NotContains(t, shown, "new-secret")
+
+	_, stderr, err = executeSubcommand(t, []string{"history", "--session", "active", "restore", "--yes", path, "0"}, newHistoryCommand, base, "")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadItem(loadedVault, item.ID)
+	require.NoError(t, err)
+	restored, _, err := loaded.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, "old-secret", restored.Key.Value)
+	require.Equal(t, "old-user", restored.Username.Value)
+	history, err := loaded.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 2)
+	var newest cxf.APIKey
+	require.NoError(t, json.Unmarshal(history.Entries[1].Item.Credentials[0], &newest))
+	require.Equal(t, "new-secret", newest.Key.Value)
+	require.Equal(t, "new-user", newest.Username.Value)
+	restoredHistoryShow, _, err := executeSubcommand(t, []string{"history", "--session", "active", "show", path, "0"}, newHistoryCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, restoredHistoryShow, "API key: ********")
+	require.NotContains(t, restoredHistoryShow, "new-secret")
+	require.NotContains(t, restoredHistoryShow, "old-secret")
+
+	_, stderr, err = executeSubcommand(t, []string{"rm", "--session", "active", "--yes", path}, newRemoveCommand, base, "")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	loadedVault, err = base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	for _, storedItem := range loadedVault.Accounts[0].Items {
+		require.NotEqual(t, item.ID, storedItem.ID)
+	}
+	_, err = base.storage.LoadItem(loadedVault, item.ID)
+	require.ErrorContains(t, err, "item is not in the vault")
 }
 
 func TestListAPIKeyItemDoesNotExposeSecret(t *testing.T) {

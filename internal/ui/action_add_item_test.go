@@ -92,7 +92,8 @@ func TestLoginEditorSettingsActionOpensTOTPDialog(t *testing.T) {
 			}
 			view := application.makeLoginEditView(item, isNew)
 			window.SetContent(view)
-			settings := findPilotIconButton(t, view, "Authenticator settings")
+			settings := uiIconButton(t, view, "Authenticator settings")
+			require.NotNil(t, settings)
 			test.Tap(settings)
 			popup := totpDialogOverlay(window)
 			require.NotNil(t, popup)

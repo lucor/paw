@@ -4,10 +4,13 @@
 package ui
 
 import (
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
@@ -174,32 +177,56 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 }
 
 func TestSSHKeyReplacementConfirmationIncludesSameKey(t *testing.T) {
-	fynetest.NewTempApp(t)
-	window := fynetest.NewTempWindow(t, nil)
 	item, key := sshDetailFixture(t)
-	a := &app{win: window}
-	window.SetContent(a.makeSSHKeyEditView(item, false))
+	item.Metadata.AddToAgent = true
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	a, store, vault, window := openFunctionalEditor(t, item)
+	originalPersisted := loadFunctionalItem(t, store, vault, item.ID)
+	originalStateHash, err := originalPersisted.StateHash()
+	require.NoError(t, err)
+	client := &lifecycleAgent{}
+	configureFunctionalSSHAgent(a, client)
+	originalFingerprint := fingerprintSSHItem(t, item)
 	require.NoError(t, a.sshEditor.SetCredential(key, ""))
 	require.True(t, a.sshEditor.KeyReplaced())
-	fynetest.Tap(a.sshEditor.SaveButton)
+	expected, err := a.sshEditor.UpdatedItem()
+	require.NoError(t, err)
+	expectedCredential := expected.Credentials[0]
+	test.TapUI(t, a.sshEditor.SaveButton)
 
-	objects := test.LaidOutObjects(window.Canvas().Overlays().Top())
-	labels := make([]string, 0)
-	buttons := make(map[string]*widget.Button)
-	for _, object := range objects {
-		if label, ok := object.(*widget.Label); ok {
-			labels = append(labels, label.Text)
-		}
-		if button, ok := object.(*widget.Button); ok {
-			buttons[button.Text] = button
-		}
-	}
-	require.Contains(t, labels, "Replace SSH key?")
-	require.Contains(t, labels, "The existing key will be replaced when you save.")
-	require.Contains(t, buttons, "Replace")
-	require.Contains(t, buttons, "Cancel")
-	fynetest.Tap(buttons["Cancel"])
-	require.Equal(t, item.Credentials[0], a.sshEditor.item.Credentials[0], "cancelling must leave the original credential intact")
+	overlay := test.TopOverlay(t, window)
+	confirmationText := test.ObjectText(t, overlay)
+	require.Contains(t, confirmationText, "Replace SSH key?")
+	require.Contains(t, confirmationText, "The existing key will be replaced when you save.")
+	test.TapUI(t, test.FindButton(t, overlay, "Cancel"))
+	var overlayAfterCancel fyne.CanvasObject
+	fyne.DoAndWait(func() { overlayAfterCancel = window.Canvas().Overlays().Top() })
+	require.Nil(t, overlayAfterCancel, "cancelling replacement must close the confirmation")
+	require.Same(t, a.sshEditor.SaveButton, test.FindButton(t, test.WindowContent(t, window), "Save"), "cancelling must leave the editor accessible")
+	persisted := loadFunctionalItem(t, store, vault, item.ID)
+	persistedStateHash, err := persisted.StateHash()
+	require.NoError(t, err)
+	require.Equal(t, originalStateHash, persistedStateHash, "cancelling replacement must preserve the complete persisted item")
+	require.Equal(t, originalFingerprint, fingerprintSSHItem(t, persisted))
+	require.Empty(t, client.removed)
+	require.Empty(t, client.added)
+
+	test.TapUI(t, a.sshEditor.SaveButton)
+	test.TapUI(t, test.FindButton(t, test.TopOverlay(t, window), "Replace"))
+	persisted = loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, originalFingerprint, fingerprintSSHItem(t, persisted))
+	require.JSONEq(t, string(expectedCredential), string(persisted.Credentials[0]), "the confirmed same-key replacement must match the editor output")
+	require.Equal(t, item.ID, persisted.ID)
+	require.True(t, persisted.Metadata.AddToAgent)
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(persisted.Credentials[0], &saved))
+	require.NotContains(t, saved, "futureCredential", "explicit same-key replacement discards previous unknown metadata")
+	require.NotContains(t, saved, "creationDate", "explicit same-key replacement discards previous creation metadata")
+	require.NotContains(t, saved, "expiryDate", "explicit same-key replacement discards previous expiry metadata")
+	require.NotContains(t, saved, "keyGenerationSource", "explicit same-key replacement discards previous source metadata")
+	require.Empty(t, client.removed, "the same enabled key should not be removed from the agent")
+	require.Empty(t, client.added, "the same enabled key should not be added again")
+	require.NotNil(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"), "the saved item detail should be accessible")
 }
 
 func TestSaveEditedSSHKeyDoesNotChangeAgentWhenStoreFails(t *testing.T) {

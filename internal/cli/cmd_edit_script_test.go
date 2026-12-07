@@ -5,7 +5,6 @@ package cli
 
 import (
 	"crypto"
-	"encoding/json/jsontext"
 	"errors"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/sshkey"
+	"go.lucor.dev/paw/internal/test"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -108,7 +108,7 @@ func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 				credential.Username = nil
 				require.NoError(t, item.SetBasicAuth(index, credential))
 			} else if testCase.name == "preserve existing username metadata" {
-				item.Credentials[0] = jsontext.Value(`{"type":"basic-auth","username":{"fieldType":"opaque-login-name","value":"old-user","id":"aGVsbG8","label":"Account","extensions":[{"name":"example.test/username","data":{"keep":true}}],"futureField":{"keep":true}},"password":{"fieldType":"concealed-string","value":"old-password"},"futureCredential":{"keep":true}}`)
+				item.Credentials[0] = test.BasicAuthCredentialFixture(t, "old-user", "old-password", false)
 			}
 			if !testCase.credentialAbsent {
 				require.NoError(t, item.SetNote(-1, cxf.Note{
@@ -152,12 +152,7 @@ func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 				require.Equal(t, testCase.wantUsername, login.Username.Value)
 				require.Equal(t, testCase.wantFieldType, login.Username.FieldType)
 				if testCase.name == "preserve existing username metadata" {
-					require.NotNil(t, login.Username.ID)
-					require.Equal(t, "aGVsbG8", *login.Username.ID)
-					require.Equal(t, "Account", login.Username.Label)
-					require.Equal(t, jsontext.Value(`{"name":"example.test/username","data":{"keep":true}}`), login.Username.Extensions[0])
-					require.Contains(t, string(updated.Credentials[0]), `"futureField":{"keep":true}`)
-					require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
+					test.AssertUsernameMetadata(t, *login.Username, updated.Credentials[0])
 				}
 			} else {
 				require.Nil(t, login.Username)

@@ -101,6 +101,9 @@ func TestItemEditorsSaveTagsForEveryCategory(t *testing.T) {
 	sshItem, _ := sshDetailFixture(t)
 	ssh, err := NewSSHKeyEditor(sshItem, false)
 	require.NoError(t, err)
+	apiKeyItem := apiKeyEditorFixture(t)
+	apiKey, err := NewAPIKeyEditor(apiKeyItem, false)
+	require.NoError(t, err)
 
 	editors := []struct {
 		name string
@@ -112,6 +115,7 @@ func TestItemEditorsSaveTagsForEveryCategory(t *testing.T) {
 		{name: "password", item: password.item, tags: password.tags, save: password.UpdatedItem},
 		{name: "note", item: note.item, tags: note.tags, save: note.UpdatedItem},
 		{name: "SSH key", item: ssh.item, tags: ssh.tags, save: ssh.UpdatedItem},
+		{name: "API key", item: apiKey.item, tags: apiKey.tags, save: apiKey.UpdatedItem},
 	}
 	for _, editor := range editors {
 		editor := editor
