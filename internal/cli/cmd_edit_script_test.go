@@ -5,6 +5,7 @@ package cli
 
 import (
 	"crypto"
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 	"testing"
@@ -75,39 +76,100 @@ func TestEditScriptedLoginFieldsWithoutTTY(t *testing.T) {
 // TestEditScriptedLoginUsernamePresence preserves or clears the username based on flag presence.
 func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 	for _, testCase := range []struct {
-		name         string
-		flags        []string
-		input        string
-		wantUsername string
+		name              string
+		flags             []string
+		input             string
+		usernameAbsent    bool
+		credentialAbsent  bool
+		wantTitle         string
+		wantUsername      string
+		wantUsernameField bool
+		wantFieldType     string
+		wantError         bool
 	}{
-		{name: "omitted username", flags: []string{"--password-stdin"}, input: "new-password\n", wantUsername: "old-user"},
-		{name: "explicitly empty username", flags: []string{"--username="}},
+		{name: "omitted username", flags: []string{"--password-stdin"}, input: "new-password\n", wantUsername: "old-user", wantUsernameField: true, wantFieldType: cxf.FieldTypeString},
+		{name: "clear existing username", flags: []string{"--username="}, wantUsernameField: true, wantFieldType: cxf.FieldTypeString},
+		{name: "set username when field is absent", flags: []string{"--username=mario"}, usernameAbsent: true, wantUsername: "mario", wantUsernameField: true, wantFieldType: cxf.FieldTypeString},
+		{name: "explicitly empty username when field is absent", flags: []string{"--username="}, usernameAbsent: true, wantUsernameField: true, wantFieldType: cxf.FieldTypeString},
+		{name: "omit username when field is absent", flags: []string{"--name=GitHub Updated"}, usernameAbsent: true, wantTitle: "GitHub Updated"},
+		{name: "preserve existing username metadata", flags: []string{"--username=mario"}, wantUsername: "mario", wantUsernameField: true, wantFieldType: "opaque-login-name"},
+		{name: "missing BasicAuth credential", flags: []string{"--username=mario"}, credentialAbsent: true, wantError: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			base, vault := addTestCommand(t)
 			base.prompter = newPrompter(strings.NewReader(""), base.errOut)
 			item, err := model.NewLogin("GitHub", "old-user", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)
+			if testCase.credentialAbsent {
+				item.Credentials = item.Credentials[:0]
+			} else if testCase.usernameAbsent {
+				credential, index, err := item.BasicAuth()
+				require.NoError(t, err)
+				credential.Username = nil
+				require.NoError(t, item.SetBasicAuth(index, credential))
+			} else if testCase.name == "preserve existing username metadata" {
+				item.Credentials[0] = jsontext.Value(`{"type":"basic-auth","username":{"fieldType":"opaque-login-name","value":"old-user","id":"aGVsbG8","label":"Account","extensions":[{"name":"example.test/username","data":{"keep":true}}],"futureField":{"keep":true}},"password":{"fieldType":"concealed-string","value":"old-password"},"futureCredential":{"keep":true}}`)
+			}
+			if !testCase.credentialAbsent {
+				require.NoError(t, item.SetNote(-1, cxf.Note{
+					Type: cxf.CredentialTypeNote,
+					Content: cxf.EditableField{
+						FieldType: cxf.FieldTypeString,
+						Value:     "unrelated credential",
+					},
+				}))
+			}
 			require.NoError(t, base.storage.StoreItem(vault, item))
 
 			args := []string{"edit", "--session", "active"}
 			args = append(args, testCase.flags...)
 			args = append(args, "Personal/login/GitHub")
 			_, _, err = executeSubcommand(t, args, newEditCommand, base, testCase.input)
-			require.NoError(t, err)
+			if testCase.wantError {
+				require.ErrorContains(t, err, "basic-auth credential is missing")
+			} else {
+				require.NoError(t, err)
+			}
 
 			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 			require.NoError(t, err)
-			summary, err := loaded.FindItem("GitHub", model.LoginItemType)
+			wantTitle := testCase.wantTitle
+			if wantTitle == "" {
+				wantTitle = "GitHub"
+			}
+			summary, err := loaded.FindItem(wantTitle, model.LoginItemType)
 			require.NoError(t, err)
 			updated, err := base.storage.LoadItem(loaded, summary.ID)
 			require.NoError(t, err)
+			if testCase.credentialAbsent {
+				require.Empty(t, updated.Credentials)
+				return
+			}
 			login, _, err := updated.BasicAuth()
 			require.NoError(t, err)
-			require.Equal(t, testCase.wantUsername, login.Username.Value)
+			if testCase.wantUsernameField {
+				require.NotNil(t, login.Username)
+				require.Equal(t, testCase.wantUsername, login.Username.Value)
+				require.Equal(t, testCase.wantFieldType, login.Username.FieldType)
+				if testCase.name == "preserve existing username metadata" {
+					require.NotNil(t, login.Username.ID)
+					require.Equal(t, "aGVsbG8", *login.Username.ID)
+					require.Equal(t, "Account", login.Username.Label)
+					require.Equal(t, jsontext.Value(`{"name":"example.test/username","data":{"keep":true}}`), login.Username.Extensions[0])
+					require.Contains(t, string(updated.Credentials[0]), `"futureField":{"keep":true}`)
+					require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
+				}
+			} else {
+				require.Nil(t, login.Username)
+			}
 			if testCase.name == "omitted username" {
 				require.Equal(t, "new-password", login.Password.Value)
+			} else {
+				require.Equal(t, "old-password", login.Password.Value)
 			}
+			note, _, err := updated.Note()
+			require.NoError(t, err)
+			require.Equal(t, "unrelated credential", note.Content.Value)
 		})
 	}
 }

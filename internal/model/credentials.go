@@ -31,14 +31,11 @@ type Credentials struct {
 	CustomFields   []CustomFieldsGroup
 }
 
-// UpdateOptionalEditableField updates an optional CXF field
-// while preserving existing metadata and unchanged empty fields.
-func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
+// UpdateEditableField updates a CXF field while preserving existing metadata,
+// including when the value is empty.
+func UpdateEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
 	if previous != nil && previous.Value == value {
 		return previous
-	}
-	if value == "" {
-		return nil
 	}
 	field := cxf.EditableField{
 		FieldType: fieldType,
@@ -49,6 +46,16 @@ func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fiel
 		field.Value = value
 	}
 	return &field
+}
+
+// UpdateOptionalEditableField omits new or cleared empty fields while
+// preserving existing fields whose value is unchanged. Use UpdateEditableField
+// when an empty field must remain present.
+func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
+	if value == "" && (previous == nil || previous.Value != "") {
+		return nil
+	}
+	return UpdateEditableField(value, previous, fieldType)
 }
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.

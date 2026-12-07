@@ -239,7 +239,7 @@ func (e *LoginEditor) UpdatedItem() (*model.Item, error) {
 	}
 
 	credential := *e.basicAuth
-	credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: e.Username.Text}
+	credential.Username = model.UpdateEditableField(e.Username.Text, credential.Username, cxf.FieldTypeString)
 	e.PasswordSpec.Value = e.Password.Entry.Text
 	password, err := passwordFieldWithSettings(e.Password.Entry.Text, e.PasswordSpec, credential.Password)
 	if err != nil {

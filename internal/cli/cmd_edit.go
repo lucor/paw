@@ -418,7 +418,10 @@ func (cmd *EditCmd) editUsername(item *model.Item, username string) error {
 	if err != nil {
 		return err
 	}
-	credential.Username.Value = username
+	if index < 0 {
+		return fmt.Errorf("basic-auth credential is missing")
+	}
+	credential.Username = model.UpdateEditableField(username, credential.Username, cxf.FieldTypeString)
 	return item.SetBasicAuth(index, credential)
 }
 
@@ -968,10 +971,7 @@ func (cmd *EditCmd) editLogin(item *model.Item) error {
 			return err
 		}
 	}
-	if credential.Username == nil {
-		credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString}
-	}
-	credential.Username.Value = username
+	credential.Username = model.UpdateEditableField(username, credential.Username, cxf.FieldTypeString)
 	if changePassword {
 		password, err := cmd.generatePassword(model.PasswordSettingsFromField(credential.Password).Mode)
 		if err != nil {

@@ -5,6 +5,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strconv"
 	"strings"
@@ -147,6 +148,78 @@ func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
 	after, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	require.JSONEq(t, string(before), string(after))
+}
+
+func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		title         string
+		username      string
+		absent        bool
+		wantUsername  string
+		wantFieldType string
+	}{
+		{name: "title only", title: "Updated title", username: "dev@example.com", wantUsername: "dev@example.com", wantFieldType: "opaque-login-name"},
+		{name: "changed username", title: "GitHub", username: "new@example.com", wantUsername: "new@example.com", wantFieldType: "opaque-login-name"},
+		{name: "cleared username", title: "GitHub", username: "", wantUsername: "", wantFieldType: "opaque-login-name"},
+		{name: "absent username filled", title: "GitHub", username: "new@example.com", absent: true, wantUsername: "new@example.com", wantFieldType: cxf.FieldTypeString},
+		{name: "absent username stays present and empty", title: "GitHub", username: "", absent: true, wantUsername: "", wantFieldType: cxf.FieldTypeString},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			test.NewTempApp(t)
+			item := loginEditorFixture(t)
+			credential, index, err := item.BasicAuth()
+			require.NoError(t, err)
+			password, err := json.Marshal(credential.Password, json.Deterministic(true))
+			require.NoError(t, err)
+			if testCase.absent {
+				credential.Username = nil
+			} else {
+				item.Credentials[index] = jsontext.Value(`{"type":"basic-auth","username":{"id":"aGVsbG8","fieldType":"opaque-login-name","value":"dev@example.com","label":"Account","extensions":[{"name":"example.test/username","data":{"keep":true}}],"futureField":{"retain":true}},"password":` + string(password) + `,"futureCredential":{"retain":true}}`)
+			}
+			if testCase.absent {
+				item.Credentials[index] = jsontext.Value(`{"type":"basic-auth","password":` + string(password) + `}`)
+			}
+			beforeItem := cloneItem(item)
+			editor := newTestLoginEditor(t, item, false)
+			var beforeDecodedUsername *cxf.EditableField
+			if editor.basicAuth.Username != nil {
+				copy := *editor.basicAuth.Username
+				beforeDecodedUsername = &copy
+			}
+			editor.Title.SetText(testCase.title)
+			editor.Username.SetText(testCase.username)
+
+			updated, err := editor.UpdatedItem()
+			require.NoError(t, err)
+			got, err := model.DecodeCredentials(updated.Credentials)
+			require.NoError(t, err)
+			require.NotNil(t, got.BasicAuth.Username)
+			require.Equal(t, testCase.wantUsername, got.BasicAuth.Username.Value)
+			require.Equal(t, testCase.wantFieldType, got.BasicAuth.Username.FieldType)
+			require.Equal(t, "synthetic-secret", got.BasicAuth.Password.Value)
+			require.NotNil(t, got.Note, "unrelated credentials should remain present")
+			require.NotNil(t, got.TOTP, "unrelated credentials should remain present")
+			if !testCase.absent {
+				require.Equal(t, "aGVsbG8", *got.BasicAuth.Username.ID)
+				require.Equal(t, "Account", got.BasicAuth.Username.Label)
+				require.Len(t, got.BasicAuth.Username.Extensions, 1)
+				require.JSONEq(t, `{"name":"example.test/username","data":{"keep":true}}`, string(got.BasicAuth.Username.Extensions[0]))
+				var fieldMembers map[string]jsontext.Value
+				var credentialMembers map[string]jsontext.Value
+				require.NoError(t, json.Unmarshal(updated.Credentials[index], &credentialMembers))
+				require.NoError(t, json.Unmarshal(credentialMembers["username"], &fieldMembers))
+				require.Contains(t, string(fieldMembers["futureField"]), `"retain":true`)
+				require.Contains(t, string(credentialMembers["futureCredential"]), `"retain":true`)
+			}
+			require.Equal(t, beforeDecodedUsername, editor.basicAuth.Username, "the editor's decoded username must not be mutated")
+			before, err := json.Marshal(beforeItem, json.Deterministic(true))
+			require.NoError(t, err)
+			after, err := json.Marshal(item, json.Deterministic(true))
+			require.NoError(t, err)
+			require.Equal(t, before, after, "the original item must not be mutated")
+		})
+	}
 }
 
 func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
