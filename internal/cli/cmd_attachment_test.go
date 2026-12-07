@@ -17,6 +17,7 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 )
 
 type attachmentFailingWriter struct{ err error }
@@ -45,8 +46,7 @@ func TestAttachmentCLIAddListSaveRemove(t *testing.T) {
 	id, err := store.ListAttachments(key, item.ID)
 	require.NoError(t, err)
 	require.Len(t, id, 1)
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "saved file.bin")
 	stdout, stderr, err := runAttachmentCLI(t, base, []string{"attachment", "save", "--output", destination, path, id[0].ID})
 	require.NoError(t, err)
@@ -218,8 +218,7 @@ func runAttachmentCLIInput(t *testing.T, base *command, args []string, input str
 
 func readAttachmentForTest(t *testing.T, store *storage.FileStorage, vault *model.Vault, itemID, fileID string) []byte {
 	t.Helper()
-	directory, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	directory := test.TempDir(t)
 	path := filepath.Join(directory, "attachment.bin")
 	require.NoError(t, store.SaveAttachment(vault, itemID, fileID, path))
 	data, err := os.ReadFile(path)

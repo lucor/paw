@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestAttachmentSaveVerifiesAndPublishes(t *testing.T) {
@@ -27,8 +28,7 @@ func TestAttachmentSaveVerifiesAndPublishes(t *testing.T) {
 	size, digest, err := storeAttachment(root, key, itemID, fileID, bytes.NewReader(content))
 	require.NoError(t, err)
 	expected := cxf.File{Type: cxf.CredentialTypeFile, ID: fileID, Name: "original.bin", DecryptedSize: size, IntegrityHash: digest}
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "folder with spaces", "saved file.bin")
 	require.NoError(t, os.Mkdir(filepath.Dir(destination), 0700))
 	require.NoError(t, s.saveAttachmentFile(root, key, itemID, fileID, destination, expected))
@@ -57,8 +57,7 @@ func TestAttachmentSavePublishesEmptyFile(t *testing.T) {
 		DecryptedSize: size,
 		IntegrityHash: digest,
 	}
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "empty.bin")
 	require.NoError(t, s.saveAttachmentFile(root, key, itemID, fileID, destination, expected))
 	info, err := os.Stat(destination)
@@ -73,8 +72,7 @@ func TestAttachmentSavePreservesExistingDestinationAndCleansFailure(t *testing.T
 	size, digest, err := storeAttachment(root, key, itemID, fileID, bytes.NewReader(content))
 	require.NoError(t, err)
 	expected := cxf.File{Type: cxf.CredentialTypeFile, ID: fileID, Name: "private name", DecryptedSize: size, IntegrityHash: digest}
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "existing")
 	require.NoError(t, os.WriteFile(destination, []byte("sentinel"), 0600))
 	require.Error(t, s.saveAttachmentFile(root, key, itemID, fileID, destination, expected))
@@ -102,7 +100,7 @@ func TestAttachmentSavePreservesExistingDestinationAndCleansFailure(t *testing.T
 }
 
 func TestAttachmentSaveCleansFailures(t *testing.T) {
-	for _, test := range []struct {
+	for _, tc := range []struct {
 		name      string
 		wrongKey  bool
 		truncated bool
@@ -112,27 +110,26 @@ func TestAttachmentSaveCleansFailures(t *testing.T) {
 		{name: "truncated ciphertext", truncated: true},
 		{name: "size mismatch", badSize: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			s, root, itemID, key := newAttachmentSaveRoot(t)
 			fileID := testAttachmentID(t)
 			size, digest, err := storeAttachment(root, key, itemID, fileID, bytes.NewReader([]byte("attachment data")))
 			require.NoError(t, err)
 			expected := cxf.File{Type: cxf.CredentialTypeFile, ID: fileID, Name: "file.bin", DecryptedSize: size, IntegrityHash: digest}
-			if test.badSize {
+			if tc.badSize {
 				expected.DecryptedSize++
 			}
-			if test.truncated {
+			if tc.truncated {
 				path := filepath.Join(itemsDirectoryName, filesystemID(itemID), filesDirectoryName, attachmentFilename(fileID))
 				ciphertext, err := root.ReadFile(path)
 				require.NoError(t, err)
 				require.NoError(t, root.WriteFile(path, ciphertext[:len(ciphertext)-8], 0600))
 			}
-			if test.wrongKey {
+			if tc.wrongKey {
 				key, err = paw.MakeOneTimeKey()
 				require.NoError(t, err)
 			}
-			dir, err := filepath.EvalSymlinks(t.TempDir())
-			require.NoError(t, err)
+			dir := test.TempDir(t)
 			require.Error(t, s.saveAttachmentFile(root, key, itemID, fileID, filepath.Join(dir, "result"), expected))
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
@@ -149,8 +146,7 @@ func TestAttachmentSaveRejectsSymlinkDestinationParent(t *testing.T) {
 	size, digest, err := storeAttachment(root, key, itemID, fileID, bytes.NewReader([]byte("data")))
 	require.NoError(t, err)
 	expected := cxf.File{Type: cxf.CredentialTypeFile, ID: fileID, Name: "file.bin", DecryptedSize: size, IntegrityHash: digest}
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	base := test.TempDir(t)
 	target := filepath.Join(base, "target")
 	require.NoError(t, os.Mkdir(target, 0700))
 	link := filepath.Join(base, "link")
@@ -174,8 +170,7 @@ func TestAttachmentSaveStreamsGeneratedLargeContent(t *testing.T) {
 		DecryptedSize: sizeOnDisk,
 		IntegrityHash: digest,
 	}
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "large.bin")
 	require.NoError(t, s.saveAttachmentFile(root, key, itemID, fileID, destination, expected))
 	file, err := os.Open(destination)
@@ -206,8 +201,7 @@ func TestAttachmentSaveRejectsCorruptionWithoutPublishingTemporary(t *testing.T)
 	ciphertext, err := root.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, root.WriteFile(path, tamperAttachment(ciphertext), 0600))
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	corruptDestination := filepath.Join(destinationDir, "corrupt.bin")
 	require.Error(t, s.saveAttachmentFile(root, key, itemID, fileID, corruptDestination, expected))
 	require.NoFileExists(t, corruptDestination)

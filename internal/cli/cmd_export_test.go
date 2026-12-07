@@ -17,6 +17,7 @@ import (
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestExportCommandRejectsInvalidConfirmation(t *testing.T) {
@@ -277,8 +278,7 @@ func TestPawArchiveExportAndRestoreIncludesAttachments(t *testing.T) {
 	files, err := importedItem.Files()
 	require.NoError(t, err)
 	require.Len(t, files, 1)
-	destinationDir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "restored.bin")
 	require.NoError(t, store.SaveAttachment(importedVault, item.ID, files[0].ID, destination))
 	content, err := os.ReadFile(destination)

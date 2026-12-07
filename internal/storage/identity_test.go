@@ -157,7 +157,6 @@ func snapshotVaultFiles(t *testing.T, root string) map[string][]byte {
 // attachmentDestination returns a temporary path for restoring a test attachment.
 func attachmentDestination(t *testing.T) string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	dir := test.TempDir(t)
 	return filepath.Join(dir, "attachment.txt")
 }
