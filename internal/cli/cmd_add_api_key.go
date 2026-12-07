@@ -112,24 +112,14 @@ func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 		return nil, err
 	}
 
-	credential := cxf.APIKey{Type: cxf.CredentialTypeAPIKey}
-	if key != "" {
-		credential.Key = &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: key}
-	}
-	if username != "" {
-		credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: username}
-	}
-	if keyType != "" {
-		credential.KeyType = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: keyType}
-	}
-	if url != "" {
-		credential.URL = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: url}
-	}
-	if validFrom != "" {
-		credential.ValidFrom = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: validFrom}
-	}
-	if expiryDate != "" {
-		credential.ExpiryDate = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: expiryDate}
+	credential := cxf.APIKey{
+		Type:       cxf.CredentialTypeAPIKey,
+		Key:        model.UpdateOptionalEditableField(key, nil, cxf.FieldTypeConcealedString),
+		Username:   model.UpdateOptionalEditableField(username, nil, cxf.FieldTypeString),
+		KeyType:    model.UpdateOptionalEditableField(keyType, nil, cxf.FieldTypeString),
+		URL:        model.UpdateOptionalEditableField(url, nil, cxf.FieldTypeString),
+		ValidFrom:  model.UpdateOptionalEditableField(validFrom, nil, cxf.FieldTypeDate),
+		ExpiryDate: model.UpdateOptionalEditableField(expiryDate, nil, cxf.FieldTypeDate),
 	}
 	return model.NewAPIKey(cmd.itemName, credential)
 }
