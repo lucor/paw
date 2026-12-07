@@ -292,7 +292,6 @@ func TestMigratedCommandStaticValidation(t *testing.T) {
 		want string
 	}{
 		{[]string{"export", "--plaintext", "--paw", "vault", "backup"}, "cannot be combined"},
-		{[]string{"sync", "--clone", "--reconcile"}, "reconcile cannot be combined with clone"},
 		{[]string{"history", "show", "vault/note/item", "invalid"}, "invalid history index"},
 		{[]string{"agent", "sessions", "extra"}, "invalid arguments"},
 		{[]string{"attachment", "list", "vault/unknown/item"}, "invalid item type"},

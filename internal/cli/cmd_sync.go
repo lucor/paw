@@ -68,11 +68,10 @@ func newSyncCommand(base *command) *urfave.Command {
 		Name:        "sync",
 		Usage:       "Synchronize a vault with another Paw device",
 		ArgsUsage:   "[VAULT]",
-		Description: "Interactive command. Use 'sync VAULT' to synchronize an unlocked vault, 'sync --clone' to receive a new vault, or 'sync VAULT --reconcile' to match items with different IDs.",
+		Description: "Interactive command. Use 'sync VAULT' to synchronize an unlocked vault or 'sync --clone' to receive a new vault.",
 		Flags: []urfave.Flag{
 			&urfave.StringFlag{Name: "link", Usage: "Connect directly using a Paw Sync link"},
 			&urfave.BoolFlag{Name: "clone", Usage: "Clone a vault from another device"},
-			&urfave.BoolFlag{Name: "reconcile", Usage: "Match and consolidate items with different IDs"},
 		},
 		OnUsageError: onUsageError,
 	}
@@ -86,7 +85,6 @@ type SyncCmd struct {
 	*command
 	vaultName string
 	link      string
-	reconcile bool
 	clone     bool
 }
 
@@ -95,19 +93,15 @@ func (cmd *SyncCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	if err := validateArgs(c, 0, 1); err != nil {
 		return ctx, err
 	}
-	clone, reconcile := c.Bool("clone"), c.Bool("reconcile")
+	clone := c.Bool("clone")
 	if clone && c.Args().Len() != 0 {
 		return ctx, invalidArgumentsError("clone does not accept a vault argument")
-	}
-	if clone && reconcile {
-		return ctx, invalidArgumentsError("reconcile cannot be combined with clone")
 	}
 	if !clone && c.Args().Len() != 1 {
 		return ctx, invalidArgumentsError("invalid arguments: a vault argument is required")
 	}
 	cmd.vaultName = c.Args().First()
 	cmd.link = c.String("link")
-	cmd.reconcile = reconcile
 	cmd.clone = clone
 	return ctx, nil
 }
@@ -625,14 +619,6 @@ func (cmd *SyncCmd) syncWithPeer(ctx context.Context, session *pawsync.Session, 
 		return err
 	}
 	if _, err := session.RemoteVaultInfo(ctx); err != nil {
-		return err
-	}
-	if cmd.reconcile {
-		localVault, remoteVault := session.VaultReferences()
-		if err := cmd.Infof("%s", formatSyncVaultSummary(peer.Name, localVault, remoteVault)); err != nil {
-			return err
-		}
-		successful, err = cmd.reviewReconciliation(ctx, session, peer, vault, local, remote, input)
 		return err
 	}
 	diff, err := pawsync.BuildDiff(local, remote)

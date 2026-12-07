@@ -4,7 +4,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -68,17 +67,6 @@ func TestSyncDecisionMenusMatchParser(t *testing.T) {
 		}
 		require.Contains(t, menu, "[q] Cancel")
 	}
-}
-
-func TestReconcileSyncDecisionQCancels(t *testing.T) {
-	var output bytes.Buffer
-	cmd := &SyncCmd{command: &command{errOut: &output}}
-	input := make(chan syncInput, 1)
-	input <- syncInput{line: "q"}
-
-	_, err := cmd.askReconcileSyncDecision(context.Background(), input, pawsync.LocalOnly, "Peer")
-	require.ErrorIs(t, err, errCanceled)
-	require.Contains(t, output.String(), "[q] Cancel")
 }
 
 func TestSyncCommandRequiresExistingVault(t *testing.T) {

@@ -67,6 +67,38 @@ func TestBuildDiffClassifiesItemsAndSortsByID(t *testing.T) {
 		{ItemID: "same", Kind: Identical, Action: NoAction},
 		{ItemID: "state", Kind: StateDifferent, Action: RequiresUserChoice},
 	}, diff)
+
+	// Equal content hashes with different item IDs remain separate sync entries.
+	differentIDs, err := BuildDiff(
+		&Manifest{
+			Items: []ManifestItem{{
+				ID:          "identical-local",
+				ContentHash: hashByte(8),
+				StateHash:   hashByte(9),
+			}},
+		},
+		&Manifest{
+			Items: []ManifestItem{{
+				ID:          "identical-remote",
+				ContentHash: hashByte(8),
+				StateHash:   hashByte(10),
+			}},
+		},
+	)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []Difference{
+		{
+			ItemID: "identical-local",
+			Kind:   LocalOnly,
+			Action: CopyToResponder,
+		},
+		{
+			ItemID: "identical-remote",
+			Kind:   RemoteOnly,
+			Action: CopyToPlanner,
+		},
+	}, differentIDs)
+
 	empty, err := BuildDiff(&Manifest{}, &Manifest{})
 	require.NoError(t, err)
 	require.Empty(t, empty)

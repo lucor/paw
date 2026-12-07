@@ -28,7 +28,6 @@ func TestSyncRequiresTerminalBeforeAccessingVaultOrNetwork(t *testing.T) {
 		{"sync", "Personal", "--link", "invalid"},
 		{"sync", "--clone"},
 		{"sync", "--clone", "--link", "invalid"},
-		{"sync", "Personal", "--reconcile"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			out, stderr, err := executeSubcommand(t, args, newSyncCommand, &command{}, "")
