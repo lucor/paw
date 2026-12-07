@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 	"testing"
@@ -161,33 +162,54 @@ func TestSSHKeyEditorLayoutAcrossWindowWidths(t *testing.T) {
 func TestSSHKeyEditorUpdatesCredentialsAndClearsSensitiveValues(t *testing.T) {
 	test.NewTempApp(t)
 	item, originalKey := sshDetailFixture(t)
+	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01","extensions":[{"name":"example.test/date","data":{"keep":true}}],"futureField":{"nested":true}}}`)
+	item.Tags = []string{"existing"}
+	require.NoError(t, item.AppendCustomFields(cxf.CustomFields{
+		Type: cxf.CredentialTypeCustomFields,
+		Fields: []cxf.EditableField{{
+			FieldType: cxf.FieldTypeString,
+			Label:     "Environment",
+			Value:     "Production",
+		}},
+	}))
+	originalCredential := item.Credentials[0]
 	original, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
+	unchangedItem, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, originalCredential, unchangedItem.Credentials[0], "saving without edits must retain the original SSH credential JSON")
 	editor.Title.SetText("Updated production key")
 	editor.Passphrase.SetText("new passphrase")
 	editor.AddToAgent.SetChecked(true)
+	editor.tags.tags = append(editor.tags.tags, "deployment")
+	editor.customFields.groups[0].fields[0].field.Value = "Staging"
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
 	require.Equal(t, item.ID, updated.ID)
 	require.Equal(t, "Updated production key", updated.Title)
 	require.True(t, updated.Metadata.AddToAgent)
+	require.Equal(t, []string{"existing", "deployment"}, updated.Tags)
+	updatedFields, err := updated.CustomFields()
+	require.NoError(t, err)
+	require.Equal(t, "Staging", updatedFields[0].Credential.Fields[0].Value)
 	decoded, err := model.DecodeCredentials(updated.Credentials)
 	require.NoError(t, err)
 	require.Equal(t, originalKey.PrivateKey, decoded.SSHKey.PrivateKey)
 	require.Equal(t, "new passphrase", decoded.BasicAuth.Password.Value)
+	require.Equal(t, originalCredential, updated.Credentials[0], "editing other fields must retain the SSH credential JSON exactly")
 
-	unchanged, err := json.Marshal(item, json.Deterministic(true))
+	unchangedJSON, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
-	require.JSONEq(t, string(original), string(unchanged), "the editor must not mutate its input item")
+	require.JSONEq(t, string(original), string(unchangedJSON), "the editor must not mutate its input item")
 	require.True(t, editor.IsDirty())
 	require.False(t, editor.HasValidationErrors())
 
 	editor.ClearSensitive()
 	require.Empty(t, editor.Passphrase.Text)
 	require.Nil(t, editor.sshKey)
-	require.Empty(t, editor.initialPrivate)
+	require.False(t, editor.KeyReplaced())
 	require.Empty(t, editor.initialPass)
 	require.Empty(t, editor.publicText)
 	require.Empty(t, editor.publicPreview.Text)
@@ -228,8 +250,11 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	item, _ := sshDetailFixture(t)
+	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01"}}`)
+	originalCredential := item.Credentials[0]
 	editor, err := NewSSHKeyEditor(item, false)
 	require.NoError(t, err)
+	require.False(t, editor.KeyReplaced())
 	editor.ConnectWindow(window)
 	window.SetContent(editor.View)
 	editor.Passphrase.SetText("keep this passphrase")
@@ -237,6 +262,7 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	editor.PasswordSpec.Length = 5
 	before := editor.Fingerprint()
 	test.Tap(editor.GenerateButton)
+	require.True(t, editor.KeyReplaced())
 	require.NotEqual(t, before, editor.Fingerprint())
 	require.Equal(t, editor.Fingerprint(), editor.fingerprintLabel.Text)
 	test.Tap(editor.CopyFingerprintButton)
@@ -253,6 +279,33 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	settings := passwordSpecFromField(decoded.BasicAuth.Password)
 	require.Equal(t, paw.PassphrasePassword, settings.Mode)
 	require.Equal(t, 5, settings.Length)
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(updated.Credentials[0], &saved))
+	require.NotContains(t, saved, "futureCredential")
+	require.NotContains(t, saved, "creationDate")
+	require.NotEqual(t, originalCredential, updated.Credentials[0])
+}
+
+func TestSSHKeyEditorTracksExplicitSameKeyReplacementAndFailure(t *testing.T) {
+	test.NewTempApp(t)
+	item, key := sshDetailFixture(t)
+	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true}}`)
+	originalCredential := item.Credentials[0]
+	editor, err := NewSSHKeyEditor(item, false)
+	require.NoError(t, err)
+	require.False(t, editor.KeyReplaced())
+	require.Error(t, editor.SetCredential(cxf.SSHKey{}, ""))
+	require.False(t, editor.KeyReplaced())
+	require.Equal(t, originalCredential, item.Credentials[0])
+	require.NoError(t, editor.SetCredential(key, ""))
+	require.True(t, editor.KeyReplaced(), "explicitly importing the same key is still a replacement")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(updated.Credentials[0], &saved))
+	require.NotContains(t, saved, "futureCredential", "same-key replacement must discard old unknown properties")
+	require.NotEqual(t, originalCredential, updated.Credentials[0], "replacement serializes the supplied credential")
+	require.Equal(t, originalCredential, item.Credentials[0], "replacement must not mutate the source item")
 }
 
 func TestSSHKeyImportPickerUsesSharedDesktopDefaults(t *testing.T) {

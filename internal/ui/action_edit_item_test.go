@@ -173,6 +173,35 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 	}
 }
 
+func TestSSHKeyReplacementConfirmationIncludesSameKey(t *testing.T) {
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	item, key := sshDetailFixture(t)
+	a := &app{win: window}
+	window.SetContent(a.makeSSHKeyEditView(item, false))
+	require.NoError(t, a.sshEditor.SetCredential(key, ""))
+	require.True(t, a.sshEditor.KeyReplaced())
+	fynetest.Tap(a.sshEditor.SaveButton)
+
+	objects := test.LaidOutObjects(window.Canvas().Overlays().Top())
+	labels := make([]string, 0)
+	buttons := make(map[string]*widget.Button)
+	for _, object := range objects {
+		if label, ok := object.(*widget.Label); ok {
+			labels = append(labels, label.Text)
+		}
+		if button, ok := object.(*widget.Button); ok {
+			buttons[button.Text] = button
+		}
+	}
+	require.Contains(t, labels, "Replace SSH key?")
+	require.Contains(t, labels, "The existing key will be replaced when you save.")
+	require.Contains(t, buttons, "Replace")
+	require.Contains(t, buttons, "Cancel")
+	fynetest.Tap(buttons["Cancel"])
+	require.Equal(t, item.Credentials[0], a.sshEditor.item.Credentials[0], "cancelling must leave the original credential intact")
+}
+
 func TestSaveEditedSSHKeyDoesNotChangeAgentWhenStoreFails(t *testing.T) {
 	client := &lifecycleAgent{}
 	fynetest.NewTempApp(t)

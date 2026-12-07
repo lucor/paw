@@ -279,7 +279,7 @@ func TestSSHKeyReplacementRequiresConfirmation(t *testing.T) {
 	window.SetContent(a.makeEditItemView(item, false))
 	editor := a.sshEditor
 	test.Tap(editor.GenerateButton)
-	require.True(t, editor.KeyChanged(), "generation should mark the existing key for replacement")
+	require.True(t, editor.KeyReplaced(), "generation should mark the existing key for replacement")
 	test.Tap(editor.SaveButton)
 	confirmation := window.Canvas().Overlays().Top()
 	require.NotNil(t, confirmation)

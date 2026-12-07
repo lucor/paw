@@ -170,19 +170,39 @@ func TestTOTPUpdatePreservesUnknownCredentialMembers(t *testing.T) {
 	require.Contains(t, string(saved["secret"]), "MZXW6YTBOI")
 }
 
-func TestSSHKeyUpdatePreservesUnknownCredentialMembers(t *testing.T) {
+func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	credential, err := EncodeSSHKey(private, "ssh-ed25519", "updated")
 	require.NoError(t, err)
+	credential.KeyComment = "replacement"
+	credential.CreationDate = &cxf.EditableField{
+		FieldType: cxf.FieldTypeDate,
+		Value:     "2026-01-02",
+	}
 	item := &Item{Credentials: []jsontext.Value{
-		jsontext.Value(`{"type":"ssh-key","keyType":"ssh-ed25519","privateKey":"` + credential.PrivateKey + `","keyComment":"original","futureCredential":{"keep":true}}`),
+		jsontext.Value(`{"type":"note","content":"before"}`),
+		jsontext.Value(`{"type":"ssh-key","keyType":"ssh-ed25519","privateKey":"` + credential.PrivateKey + `","keyComment":"original","creationDate":{"fieldType":"date","value":"2020-01-01"},"expiryDate":{"fieldType":"date","value":"2030-01-01"},"keyGenerationSource":"old","futureCredential":{"keep":true}}`),
+		jsontext.Value(`{"type":"note","content":"after"}`),
 	}}
-	require.NoError(t, item.SetSSHKey(0, credential))
+	before, after := item.Credentials[0], item.Credentials[2]
+	require.NoError(t, item.ReplaceSSHKey(1, credential))
 	var saved map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal(item.Credentials[0], &saved))
-	require.Contains(t, string(saved["futureCredential"]), `"keep":true`)
-	require.Contains(t, string(saved["keyComment"]), "updated")
+	require.NoError(t, json.Unmarshal(item.Credentials[1], &saved))
+	require.NotContains(t, saved, "futureCredential")
+	require.NotContains(t, saved, "expiryDate")
+	require.NotContains(t, saved, "keyGenerationSource")
+	require.Contains(t, string(saved["keyComment"]), "replacement")
+	require.Contains(t, string(saved["creationDate"]), "2026-01-02")
+	require.Equal(t, before, item.Credentials[0])
+	require.Equal(t, after, item.Credentials[2])
+	require.EqualError(t, item.ReplaceSSHKey(3, credential), "credential index out of range")
+	require.EqualError(t, item.ReplaceSSHKey(-2, credential), "credential index out of range")
+	require.ErrorContains(t, item.ReplaceSSHKey(0, credential), "not an SSH key")
+	require.ErrorContains(t, item.ReplaceSSHKey(1, cxf.SSHKey{}), "invalid SSH key credential")
+	appended := &Item{}
+	require.NoError(t, appended.ReplaceSSHKey(-1, credential))
+	require.Len(t, appended.Credentials, 1)
 }
 
 func TestCredentialMissingAndMalformed(t *testing.T) {

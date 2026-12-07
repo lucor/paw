@@ -432,8 +432,9 @@ func (item *Item) SSHKey() (cxf.SSHKey, error) {
 	return *decoded.SSHKey, nil
 }
 
-// SetSSHKey replaces or appends an SSH key credential.
-func (item *Item) SetSSHKey(index int, credential cxf.SSHKey) error {
+// ReplaceSSHKey replaces or appends a complete SSH key credential. A replacement
+// does not inherit properties from the previous credential.
+func (item *Item) ReplaceSSHKey(index int, credential cxf.SSHKey) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
@@ -454,12 +455,6 @@ func (item *Item) SetSSHKey(index int, credential cxf.SSHKey) error {
 	}
 	if typeName != cxf.CredentialTypeSSHKey {
 		return errors.New("credential at index is not an SSH key")
-	}
-	encoded, err = preserveCredentialProperties(item.Credentials[index], encoded, []string{
-		"type", "keyType", "privateKey", "keyComment", "creationDate", "expiryDate", "keyGenerationSource",
-	})
-	if err != nil {
-		return fmt.Errorf("cannot preserve SSH key properties: %w", err)
 	}
 	item.Credentials[index] = encoded
 	return nil

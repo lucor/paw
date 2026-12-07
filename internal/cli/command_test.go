@@ -5,6 +5,8 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 	"strings"
@@ -300,6 +302,7 @@ func TestEditCanImportReplacementSSHKey(t *testing.T) {
 	require.NoError(t, err)
 	item, err := model.NewSSHKey("Deployment", oldCredential, "old passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
+	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01"}}`)
 	newKey, err := sshkey.GenerateKey()
 	require.NoError(t, err)
 	base := &command{
@@ -314,9 +317,14 @@ func TestEditCanImportReplacementSSHKey(t *testing.T) {
 	_, _, fingerprint, err := model.FormatSSHKey(credential)
 	require.NoError(t, err)
 	require.Equal(t, newKey.Fingerprint(), fingerprint)
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(item.Credentials[0], &saved))
+	require.NotContains(t, saved, "futureCredential")
+	require.NotContains(t, saved, "creationDate")
 	auth, _, err := item.BasicAuth()
 	require.NoError(t, err)
 	require.Empty(t, auth.Password.Value)
+	item.Credentials[0] = jsontext.Value(strings.TrimSuffix(string(item.Credentials[0]), "}") + `,"futureCredential":{"keep":true},"creationDate":{"fieldType":"date","value":"2020-01-01"}}`)
 	generatedKey, err := sshkey.GenerateKey()
 	require.NoError(t, err)
 	base.generateSSHKey = func() (*generatedSSHKey, error) {
@@ -334,6 +342,9 @@ func TestEditCanImportReplacementSSHKey(t *testing.T) {
 	_, _, fingerprint, err = model.FormatSSHKey(credential)
 	require.NoError(t, err)
 	require.Equal(t, generatedKey.Fingerprint(), fingerprint)
+	require.NoError(t, json.Unmarshal(item.Credentials[0], &saved))
+	require.NotContains(t, saved, "futureCredential")
+	require.NotContains(t, saved, "creationDate")
 }
 
 func TestEditSSHKeyCanChangePassphraseWithoutReplacingKey(t *testing.T) {
@@ -343,6 +354,7 @@ func TestEditSSHKeyCanChangePassphraseWithoutReplacingKey(t *testing.T) {
 	require.NoError(t, err)
 	item, err := model.NewSSHKey("Deployment", credential, "old passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
+	originalCredential := item.Credentials[0]
 	p := testInteractivePrompter(t, "n\ny\n")
 	p.readPassword = func() ([]byte, error) { return []byte("new passphrase"), nil }
 	cmd := &EditCmd{command: &command{prompter: p}}
@@ -355,6 +367,7 @@ func TestEditSSHKeyCanChangePassphraseWithoutReplacingKey(t *testing.T) {
 	_, _, fingerprint, err := model.FormatSSHKey(updated)
 	require.NoError(t, err)
 	require.Equal(t, key.Fingerprint(), fingerprint)
+	require.Equal(t, originalCredential, item.Credentials[0], "passphrase-only edits must preserve SSH credential JSON")
 }
 
 func TestInteractiveEditCanFinishWithoutOpeningStandardFields(t *testing.T) {

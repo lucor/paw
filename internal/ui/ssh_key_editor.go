@@ -4,9 +4,7 @@
 package ui
 
 import (
-	json "encoding/json/v2"
 	"errors"
-	"fmt"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -48,8 +46,7 @@ type SSHKeyEditor struct {
 	initialTitle     string
 	initialPass      string
 	initialAgent     bool
-	initialKeyType   string
-	initialPrivate   string
+	keyReplaced      bool
 	publicText       string
 	fingerprint      string
 	fingerprintLabel *widget.Label
@@ -105,7 +102,6 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 		AddToAgent:   widget.NewCheck("Add to SSH agent", nil),
 		PasswordSpec: passwordSpecFromField(decoded.BasicAuth.Password),
 		initialTitle: "", initialPass: passphrase, initialAgent: item.Metadata.AddToAgent,
-		initialKeyType: decoded.SSHKey.KeyType, initialPrivate: decoded.SSHKey.PrivateKey,
 		publicText: public, fingerprint: fingerprint,
 		fingerprintLabel: newText(fingerprint, bodyStyle),
 		keyType:          newText(strings.ToUpper(strings.TrimPrefix(decoded.SSHKey.KeyType, "ssh-")), bodyStyle),
@@ -223,7 +219,7 @@ func (e *SSHKeyEditor) togglePassphrase() {
 	e.Passphrase.Refresh()
 }
 
-// SetCredential updates the displayed key and passphrase after generation or import.
+// SetCredential stages an explicit replacement and updates the displayed key and passphrase.
 func (e *SSHKeyEditor) SetCredential(credential cxf.SSHKey, passphrase string) error {
 	_, public, fingerprint, err := model.FormatSSHKey(credential)
 	if err != nil {
@@ -231,6 +227,7 @@ func (e *SSHKeyEditor) SetCredential(credential cxf.SSHKey, passphrase string) e
 	}
 	e.HidePrivateKey()
 	e.sshKey = &credential
+	e.keyReplaced = true
 	e.publicText = public
 	e.fingerprint = fingerprint
 	e.fingerprintLabel.SetText(fingerprint)
@@ -292,24 +289,22 @@ func (e *SSHKeyEditor) PrivateKeyText() (string, error) {
 	return private, err
 }
 
-// KeyChanged reports whether the key material or algorithm has changed.
-func (e *SSHKeyEditor) KeyChanged() bool {
-	if e.sshKey == nil {
-		return false
-	}
-	return e.sshKey.KeyType != e.initialKeyType || e.sshKey.PrivateKey != e.initialPrivate
+// KeyReplaced reports whether an explicit SSH credential replacement is staged.
+func (e *SSHKeyEditor) KeyReplaced() bool {
+	return e.keyReplaced
 }
 
 // IsDirty reports whether any editable SSH-key value changed.
 func (e *SSHKeyEditor) IsDirty() bool {
 	return e.Title.Text != e.initialTitle || e.Passphrase.Text != e.initialPass || e.customFields.IsDirty() || e.tags.IsDirty() ||
-		e.AddToAgent.Checked != e.initialAgent || e.KeyChanged()
+		e.AddToAgent.Checked != e.initialAgent || e.KeyReplaced()
 }
 
 // HasValidationErrors reports whether the editor displays a field error.
 func (e *SSHKeyEditor) HasValidationErrors() bool { return e.titleError.Visible() }
 
-// UpdatedItem validates the fields and returns an updated item copy.
+// UpdatedItem validates the fields and returns an updated item copy. It preserves
+// the original SSH credential JSON unless a replacement has been staged.
 func (e *SSHKeyEditor) UpdatedItem() (*model.Item, error) {
 	if strings.TrimSpace(e.Title.Text) == "" {
 		err := errors.New("title is required")
@@ -320,13 +315,15 @@ func (e *SSHKeyEditor) UpdatedItem() (*model.Item, error) {
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
 	updated.Metadata.AddToAgent = e.AddToAgent.Checked
-	keyData, err := json.Marshal(e.sshKey, json.Deterministic(true))
-	if err != nil {
-		return nil, fmt.Errorf("cannot encode SSH key: %w", err)
+	// Leave the original JSON untouched unless the user explicitly replaces the credential.
+	if e.keyReplaced {
+		if err := updated.ReplaceSSHKey(e.sshKeyIndex, *e.sshKey); err != nil {
+			return nil, err
+		}
 	}
-	updated.Credentials[e.sshKeyIndex] = keyData
 	credential := *e.basicAuth
 	e.PasswordSpec.Value = e.Passphrase.Text
+	var err error
 	credential.Password, err = passwordFieldWithSettings(e.Passphrase.Text, e.PasswordSpec, credential.Password)
 	if err != nil {
 		return nil, err
@@ -361,7 +358,7 @@ func (e *SSHKeyEditor) ClearSensitive() {
 	e.sshKey = nil
 	e.basicAuth = nil
 	e.initialPass = ""
-	e.initialPrivate = ""
+	e.keyReplaced = false
 	e.publicText = ""
 	e.fingerprint = ""
 	e.publicPreview.SetText("")

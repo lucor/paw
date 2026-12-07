@@ -92,7 +92,7 @@ func (a *app) makeSSHKeyEditView(original *model.Item, isNew bool) fyne.CanvasOb
 			return
 		}
 		save := func() { a.saveEditedItem(item, isNew) }
-		if !isNew && editor.KeyChanged() {
+		if !isNew && editor.KeyReplaced() {
 			dialog.NewCustomConfirm("Replace SSH key?", "Replace", "Cancel", widget.NewLabel("The existing key will be replaced when you save."), func(replace bool) {
 				if replace {
 					save()

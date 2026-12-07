@@ -487,7 +487,7 @@ func (cmd *EditCmd) replaceSSHKey(item *model.Item) error {
 	if err != nil {
 		return err
 	}
-	if err := item.SetSSHKey(credentials.SSHKeyIndex, credential); err != nil {
+	if err := item.ReplaceSSHKey(credentials.SSHKeyIndex, credential); err != nil {
 		return err
 	}
 	auth, authIndex, err := item.BasicAuth()
