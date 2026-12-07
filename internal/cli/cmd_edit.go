@@ -1053,7 +1053,7 @@ func (cmd *EditCmd) editTOTP(item *model.Item) error {
 				return nil
 			}
 			if secret != "" {
-				totp.Secret = normalizeTOTPSecret(secret)
+				totp.Secret = model.NormalizeTOTPSecret(secret)
 			}
 		}
 	} else {
@@ -1070,7 +1070,7 @@ func (cmd *EditCmd) editTOTP(item *model.Item) error {
 		}
 		totp = cxf.TOTP{
 			Type:      cxf.CredentialTypeTOTP,
-			Secret:    normalizeTOTPSecret(secret),
+			Secret:    model.NormalizeTOTPSecret(secret),
 			Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
 			Period:    uint16(paw.TOTPIntervalDefault),
 			Digits:    uint16(paw.TOTPDigitsDefault),
@@ -1099,12 +1099,11 @@ func (cmd *EditCmd) editTOTPFromStdin(item *model.Item) error {
 	if err != nil {
 		return err
 	}
+	if current.TOTP != nil {
+		credential.Issuer = current.TOTP.Issuer
+		credential.Username = current.TOTP.Username
+	}
 	return item.SetTOTP(current.TOTPIndex, credential)
-}
-
-// normalizeTOTPSecret removes spaces from a Base32 authenticator secret.
-func normalizeTOTPSecret(secret string) string {
-	return strings.ToUpper(strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "", "-", "").Replace(secret))
 }
 
 const (

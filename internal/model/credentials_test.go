@@ -158,16 +158,104 @@ func TestBasicAuthUpdatePreservesUnknownCredentialAndFieldMembers(t *testing.T) 
 
 func TestTOTPUpdatePreservesUnknownCredentialMembers(t *testing.T) {
 	item := &Item{Credentials: []jsontext.Value{
-		jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6,"futureCredential":{"keep":true}}`),
+		jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6,"issuer":"Example","username":"alice","futureCredential":{"keep":true}}`),
 	}}
 	decoded, err := DecodeCredentials(item.Credentials)
 	require.NoError(t, err)
-	decoded.TOTP.Secret = "MZXW6YTBOI"
+	decoded.TOTP.Digits = 8
 	require.NoError(t, item.SetTOTP(decoded.TOTPIndex, *decoded.TOTP))
 	var saved map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(item.Credentials[0], &saved))
 	require.Contains(t, string(saved["futureCredential"]), `"keep":true`)
-	require.Contains(t, string(saved["secret"]), "MZXW6YTBOI")
+	require.Contains(t, string(saved["issuer"]), "Example")
+	require.Contains(t, string(saved["username"]), "alice")
+	require.Contains(t, string(saved["digits"]), "8")
+}
+
+func TestSetTOTPAppendUnchangedAndEquivalentSecret(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{jsontext.Value(`{"type":"note","content":"keep"}`)}}
+	other := append(jsontext.Value(nil), item.Credentials[0]...)
+	require.NoError(t, item.SetTOTP(-1, cxf.TOTP{
+		Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 6,
+	}))
+	require.Len(t, item.Credentials, 2)
+	require.Equal(t, other, item.Credentials[0])
+	original := jsontext.Value(`{ "type" : "totp", "secret" : "mzxw6ytboi", "algorithm":"sha1", "period":30, "digits":6, "issuer":"Example", "username":"alice", "future":{"keep":true} }`)
+	item.Credentials[1] = original
+	require.NoError(t, item.SetTOTP(1, cxf.TOTP{
+		Type: cxf.CredentialTypeTOTP, Secret: "MZXW6YTBOI======", Algorithm: "sha1", Period: 30, Digits: 6,
+		Issuer: "Example", Username: "alice",
+	}))
+	require.Equal(t, original, item.Credentials[1], "equivalent key material and settings preserve exact JSON")
+}
+
+func TestSetTOTPReplacementDropsInheritedMetadata(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{
+		jsontext.Value(`{"type":"note","content":"before"}`),
+		jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6,"issuer":"Old issuer","username":"old user","future":{"keep":true}}`),
+		jsontext.Value(`{"type":"note","content":"after"}`),
+	}}
+	before := append(jsontext.Value(nil), item.Credentials[0]...)
+	after := append(jsontext.Value(nil), item.Credentials[2]...)
+	require.NoError(t, item.SetTOTP(1, cxf.TOTP{
+		Type: cxf.CredentialTypeTOTP, Secret: "MZXW6YTBOI======", Algorithm: "sha512", Period: 47, Digits: 9,
+		Issuer: "supplied issuer", Username: "supplied user",
+	}))
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(item.Credentials[1], &saved))
+	require.NotContains(t, saved, "future")
+	require.NotContains(t, saved, "issuer")
+	require.NotContains(t, saved, "username")
+	var replacement cxf.TOTP
+	require.NoError(t, json.Unmarshal(item.Credentials[1], &replacement))
+	require.Equal(t, "sha512", replacement.Algorithm)
+	require.Equal(t, uint16(47), replacement.Period)
+	require.Equal(t, uint16(9), replacement.Digits)
+	require.Equal(t, before, item.Credentials[0])
+	require.Equal(t, after, item.Credentials[2])
+}
+
+func TestSetTOTPRejectsInvalidPreviousSecret(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{
+		jsontext.Value(`{"type":"totp","secret":"invalid!","algorithm":"sha1","period":30,"digits":6,"issuer":"Old issuer","username":"old user","future":{"keep":true}}`),
+	}}
+	before := append(jsontext.Value(nil), item.Credentials[0]...)
+	err := item.SetTOTP(0, cxf.TOTP{
+		Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha256", Period: 40, Digits: 7,
+	})
+	require.EqualError(t, err, "cannot decode previous TOTP credential")
+	require.Equal(t, before, item.Credentials[0])
+}
+
+func TestSetTOTPRejectsMalformedPreviousCredential(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{
+		jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":"wrong","digits":6}`),
+	}}
+	before := append(jsontext.Value(nil), item.Credentials[0]...)
+	replacement := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "MZXW6YTBOI======", Algorithm: "sha256", Period: 40, Digits: 7}
+	err := item.SetTOTP(0, replacement)
+	require.EqualError(t, err, "cannot decode previous TOTP credential")
+	require.Equal(t, before, item.Credentials[0])
+}
+
+func TestSetTOTPValidatesIndexAndCredential(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{jsontext.Value(`{"type":"note","content":"keep"}`)}}
+	before := append(jsontext.Value(nil), item.Credentials[0]...)
+	valid := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 6}
+	require.ErrorContains(t, item.SetTOTP(-2, valid), "index out of range")
+	require.ErrorContains(t, item.SetTOTP(1, valid), "index out of range")
+	require.ErrorContains(t, item.SetTOTP(0, valid), "not TOTP")
+	invalid := valid
+	invalid.Secret = "invalid!"
+	require.ErrorContains(t, item.SetTOTP(-1, invalid), "invalid TOTP credential")
+	require.Equal(t, before, item.Credentials[0])
+}
+
+func TestNormalizeTOTPSecret(t *testing.T) {
+	require.Equal(t, "JBSWY3DPEHPK3PXP", NormalizeTOTPSecret("jbsw \ty3dp\r\nehpk3pxp"))
+	require.Equal(t, "JBSW0Y3DPEHPK3PXP!", NormalizeTOTPSecret("jbsw0y3dpehpk3pxp!"))
+	credential := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: NormalizeTOTPSecret("JBSW0Y3DPEHPK3PXP!"), Algorithm: "sha1", Period: 30, Digits: 6}
+	require.Error(t, credential.Validate(), "normalization must preserve invalid characters for validation")
 }
 
 func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {

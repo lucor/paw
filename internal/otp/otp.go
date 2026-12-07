@@ -29,16 +29,19 @@ const (
 // TOTPFromBase32 generates a TOTP (Time-Based One-Time Password) value as
 // defined into the RFC6238 from a base32 encoded secret
 func TOTPFromBase32(h func() hash.Hash, decodedKey string, t time.Time, interval int, digits int) (string, error) {
-	// padding the decodedKey if needed
-	for len(decodedKey)%8 != 0 {
-		decodedKey += "="
-	}
-
-	secret, err := base32.StdEncoding.DecodeString(strings.ToUpper(decodedKey))
+	secret, err := DecodeBase32Secret(decodedKey)
 	if err != nil {
 		return "", err
 	}
 	return TOTP(h, secret, t, interval, digits)
+}
+
+// DecodeBase32Secret decodes a Base32 authenticator secret, accepting lowercase characters and omitted padding.
+func DecodeBase32Secret(secret string) ([]byte, error) {
+	for len(secret)%8 != 0 {
+		secret += "="
+	}
+	return base32.StdEncoding.DecodeString(strings.ToUpper(secret))
 }
 
 // TOTP generates a TOTP (Time-Based One-Time Password) value as defined into the RFC6238

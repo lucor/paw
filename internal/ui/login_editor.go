@@ -6,7 +6,6 @@ package ui
 import (
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -321,7 +320,7 @@ func (e *LoginEditor) setTOTPError(err error) {
 }
 
 func (e *LoginEditor) validateTOTPSecret(secret string) error {
-	secret = normalizeTOTPSecret(secret)
+	secret = model.NormalizeTOTPSecret(secret)
 	if secret == "" {
 		return nil
 	}
@@ -332,18 +331,15 @@ func (e *LoginEditor) validateTOTPSecret(secret string) error {
 	return nil
 }
 
-func normalizeTOTPSecret(secret string) string {
-	return strings.ToUpper(strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "", "-", "").Replace(secret))
-}
-
 func (e *LoginEditor) totpCredential(secret string) cxf.TOTP {
 	credential := e.totpSettings
 	credential.Secret = secret
 	return credential
 }
 
+// putTOTP validates and persists the authenticator, or removes it when cleared.
 func (e *LoginEditor) putTOTP(item *model.Item) error {
-	secret := normalizeTOTPSecret(e.TOTPSecret.Text)
+	secret := model.NormalizeTOTPSecret(e.TOTPSecret.Text)
 	if secret == "" {
 		if e.totpIndex < 0 {
 			return nil
@@ -358,14 +354,8 @@ func (e *LoginEditor) putTOTP(item *model.Item) error {
 	if err := credential.Validate(); err != nil {
 		return errors.New("enter a valid secret")
 	}
-	encoded, err := json.Marshal(credential, json.Deterministic(true))
-	if err != nil {
-		return errors.New("cannot encode TOTP credential")
-	}
-	if e.totpIndex < 0 {
-		item.Credentials = append(item.Credentials, encoded)
-	} else {
-		item.Credentials[e.totpIndex] = encoded
+	if err := item.SetTOTP(e.totpIndex, credential); err != nil {
+		return errors.New("cannot save TOTP credential")
 	}
 	return nil
 }

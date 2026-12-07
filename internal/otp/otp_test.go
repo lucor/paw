@@ -391,6 +391,25 @@ func TestTOTPFromBase32(t *testing.T) {
 	require.Len(t, v, DefaultDigits)
 }
 
+func TestDecodeBase32Secret(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		secret string
+	}{
+		{name: "uppercase without padding", secret: "MZXW6YTBOI"},
+		{name: "lowercase without padding", secret: "mzxw6ytboi"},
+		{name: "lowercase with padding", secret: "mzxw6ytboi======"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			decoded, err := DecodeBase32Secret(testCase.secret)
+			require.NoError(t, err)
+			require.Equal(t, []byte("foobar"), decoded)
+		})
+	}
+	_, err := DecodeBase32Secret("A")
+	require.Error(t, err)
+}
+
 func TestTOTPFromBase32InvalidKey(t *testing.T) {
 	key := "A"
 	_, err := TOTPFromBase32(sha1.New, key, time.Now().UTC(), DefaultInterval, DefaultDigits)

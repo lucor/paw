@@ -1,14 +1,24 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/otp"
 )
+
+// NormalizeTOTPSecret removes supported formatting characters from a Base32 authenticator secret and converts it to uppercase.
+func NormalizeTOTPSecret(secret string) string {
+	return strings.ToUpper(strings.NewReplacer(
+		" ", "", "\t", "", "\n", "", "\r", "", "-", "",
+	).Replace(secret))
+}
 
 // CustomFieldsGroup pairs a CXF custom-fields credential with its item position.
 type CustomFieldsGroup struct {
@@ -502,7 +512,7 @@ func (item *Item) SetNote(index int, note cxf.Note) error {
 	return nil
 }
 
-// SetTOTP replaces or appends a TOTP credential.
+// SetTOTP appends or updates a TOTP credential. Settings changes preserve metadata; changing the decoded secret replaces the credential without inherited metadata.
 func (item *Item) SetTOTP(index int, credential cxf.TOTP) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
@@ -510,11 +520,11 @@ func (item *Item) SetTOTP(index int, credential cxf.TOTP) error {
 	if err := credential.Validate(); err != nil {
 		return fmt.Errorf("invalid TOTP credential: %w", err)
 	}
-	encoded, err := json.Marshal(credential, json.Deterministic(true))
-	if err != nil {
-		return errors.New("cannot encode TOTP credential")
-	}
 	if index < 0 {
+		encoded, err := json.Marshal(credential, json.Deterministic(true))
+		if err != nil {
+			return errors.New("cannot encode TOTP credential")
+		}
 		item.Credentials = append(item.Credentials, encoded)
 		return nil
 	}
@@ -524,6 +534,30 @@ func (item *Item) SetTOTP(index int, credential cxf.TOTP) error {
 	}
 	if typeName != cxf.CredentialTypeTOTP {
 		return errors.New("credential at index is not TOTP")
+	}
+	var previous cxf.TOTP
+	if err := json.Unmarshal(item.Credentials[index], &previous); err != nil {
+		return errors.New("cannot decode previous TOTP credential")
+	}
+	previousKey, previousErr := otp.DecodeBase32Secret(previous.Secret)
+	newKey, newErr := otp.DecodeBase32Secret(credential.Secret)
+	sameSecret := previousErr == nil && newErr == nil && bytes.Equal(previousKey, newKey)
+	if sameSecret {
+		credential.Secret = previous.Secret
+		if credential == previous {
+			return nil
+		}
+	} else {
+		credential.Issuer = ""
+		credential.Username = ""
+	}
+	encoded, err := json.Marshal(credential, json.Deterministic(true))
+	if err != nil {
+		return errors.New("cannot encode TOTP credential")
+	}
+	if !sameSecret {
+		item.Credentials[index] = encoded
+		return nil
 	}
 	encoded, err = preserveCredentialProperties(item.Credentials[index], encoded, []string{
 		"type", "secret", "algorithm", "period", "digits", "issuer", "username",

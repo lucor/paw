@@ -25,8 +25,7 @@ import (
 func loginEditorFixture(t *testing.T) *model.Item {
 	t.Helper()
 	item := detailFixture(t)
-	totp, err := json.Marshal(cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 6}, json.Deterministic(true))
-	require.NoError(t, err)
+	totp := jsontext.Value(`{ "type":"totp", "secret":"JBSWY3DPEHPK3PXP", "algorithm":"sha1", "period":30, "digits":6, "issuer":"Example", "username":"alice", "future":{"keep":true} }`)
 	item.Credentials = append(item.Credentials, totp)
 	return item
 }
@@ -119,6 +118,7 @@ func TestNewLoginEditorHeaderAndDirtyState(t *testing.T) {
 func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
 	test.NewTempApp(t)
 	item := loginEditorFixture(t)
+	originalTOTP := append(jsontext.Value(nil), item.Credentials[2]...)
 	before, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	editor := newTestLoginEditor(t, item, false)
@@ -145,9 +145,43 @@ func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(item.Credentials[2], &oldTOTP))
 	require.NoError(t, json.Unmarshal(updated.Credentials[2], &newTOTP))
 	require.Equal(t, oldTOTP, newTOTP)
+	require.Equal(t, originalTOTP, updated.Credentials[2], "unrelated edits preserve exact TOTP JSON")
 	after, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	require.JSONEq(t, string(before), string(after))
+}
+
+func TestLoginEditorEquivalentTOTPSecretPreservesMetadata(t *testing.T) {
+	test.NewTempApp(t)
+	item := loginEditorFixture(t)
+	original := append(jsontext.Value(nil), item.Credentials[2]...)
+	editor := newTestLoginEditor(t, item, false)
+	editor.TOTPSecret.SetText("jbsw-y3dp-ehpk3pxp")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, updated.Credentials[2])
+}
+
+func TestLoginEditorTOTPSettingsUpdatePreservesMetadata(t *testing.T) {
+	test.NewTempApp(t)
+	item := loginEditorFixture(t)
+	editor := newTestLoginEditor(t, item, false)
+	editor.totpSettings.Algorithm = "sha512"
+	editor.totpSettings.Period = 47
+	editor.totpSettings.Digits = 9
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(updated.Credentials[2], &saved))
+	require.Contains(t, string(saved["issuer"]), "Example")
+	require.Contains(t, string(saved["username"]), "alice")
+	require.Contains(t, string(saved["future"]), `"keep":true`)
+	credentials, err := model.DecodeCredentials(updated.Credentials)
+	require.NoError(t, err)
+	require.Equal(t, "sha512", credentials.TOTP.Algorithm)
+	require.Equal(t, uint16(47), credentials.TOTP.Period)
+	require.Equal(t, uint16(9), credentials.TOTP.Digits)
+	require.Equal(t, "JBSWY3DPEHPK3PXP", credentials.TOTP.Secret)
 }
 
 func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
@@ -287,7 +321,7 @@ func TestTOTPSecretNormalizationPreservesInvalidCharacters(t *testing.T) {
 		{name: "ambiguous-digit-preserved", input: "JBSW0Y3DPEHPK3PXP", want: "JBSW0Y3DPEHPK3PXP"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			require.Equal(t, testCase.want, normalizeTOTPSecret(testCase.input))
+			require.Equal(t, testCase.want, model.NormalizeTOTPSecret(testCase.input))
 		})
 	}
 
@@ -537,15 +571,23 @@ func TestLoginEditorUpdatesAndRemovesTOTP(t *testing.T) {
 	require.Equal(t, "enter a valid secret", editor.totpError.Text)
 
 	editor.TOTPSecret.SetText("MZXW6YTBOI======")
+	editor.totpSettings.Algorithm = "sha512"
+	editor.totpSettings.Period = 47
+	editor.totpSettings.Digits = 9
 	require.False(t, editor.totpError.Visible(), "a corrected secret clears the error immediately")
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
 	decoded, err := model.DecodeCredentials(updated.Credentials)
 	require.NoError(t, err)
 	require.Equal(t, "MZXW6YTBOI======", decoded.TOTP.Secret)
-	require.Equal(t, "sha1", decoded.TOTP.Algorithm)
-	require.Equal(t, uint16(30), decoded.TOTP.Period)
-	require.Equal(t, uint16(6), decoded.TOTP.Digits)
+	require.Equal(t, "sha512", decoded.TOTP.Algorithm)
+	require.Equal(t, uint16(47), decoded.TOTP.Period)
+	require.Equal(t, uint16(9), decoded.TOTP.Digits)
+	var replacement map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(updated.Credentials[2], &replacement))
+	require.NotContains(t, replacement, "issuer")
+	require.NotContains(t, replacement, "username")
+	require.NotContains(t, replacement, "future")
 
 	editor.TOTPSecret.SetText("")
 	updated, err = editor.UpdatedItem()
