@@ -9,6 +9,8 @@ These PNGs are generated from official [Lucide Icons](https://github.com/lucide-
 - Dark stroke: #F3F3F3.
 - Active stroke: #0B8FF3.
 - Danger stroke: #E5484D.
-Regenerate from the repository root with the mise run generate-icons task. To choose another Lucide release, pass --version TAG to internal/ui/assets/icons/generate-icons.sh.
+Regenerate all configured icons from the repository root with `mise run generate-icons` or `go run ./cmd/generate-icons`.
+
+Regenerate selected icons with `mise run generate-icons -- globe terminal` or `go run ./cmd/generate-icons -- globe terminal`. Full generation accepts `--version TAG`; selective generation always uses the pinned Lucide release and leaves unrelated icons, this README and the license unchanged.
 
 The Lucide license and copyright notices are preserved in [LICENSE](LICENSE).

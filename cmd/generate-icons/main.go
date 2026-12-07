@@ -1,0 +1,641 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image/png"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	pinnedLucideVersion  = "1.54.0"
+	requiredResvgVersion = "0.48.1"
+	iconSize             = 64
+	maximumSVGSize       = 1 << 20
+	maximumLicenseSize   = 2 << 20
+	lucideBaseURL        = "https://raw.githubusercontent.com/lucide-icons/lucide"
+)
+
+type colorVariant uint8
+
+const (
+	light colorVariant = 1 << iota
+	dark
+	active
+	danger
+	success
+)
+
+type icon struct {
+	name     string
+	variants colorVariant
+}
+
+var icons = []icon{
+	{name: "archive", variants: light | dark},
+	{name: "archive-restore", variants: light | dark},
+	{name: "arrow-left", variants: light | dark},
+	{name: "binary", variants: light | dark},
+	{name: "briefcase-business", variants: light | dark},
+	{name: "bug", variants: light | dark},
+	{name: "check", variants: light | dark},
+	{name: "chevron-down", variants: light | dark},
+	{name: "chevron-right", variants: light | dark},
+	{name: "chevron-up", variants: light | dark},
+	{name: "circle-check", variants: success},
+	{name: "circle-plus", variants: light | dark | active},
+	{name: "circle-x", variants: danger},
+	{name: "cloud", variants: light | dark},
+	{name: "code", variants: light | dark},
+	{name: "code-xml", variants: light | dark},
+	{name: "copy", variants: light | dark},
+	{name: "copy-plus", variants: light | dark},
+	{name: "dices", variants: light | dark},
+	{name: "download", variants: light | dark},
+	{name: "ellipsis-vertical", variants: light | dark},
+	{name: "external-link", variants: light | dark},
+	{name: "eye", variants: light | dark},
+	{name: "eye-off", variants: light | dark},
+	{name: "file", variants: light | dark},
+	{name: "file-input", variants: light | dark},
+	{name: "file-key", variants: light | dark},
+	{name: "file-output", variants: light | dark},
+	{name: "file-text", variants: light | dark},
+	{name: "folder", variants: light | dark},
+	{name: "folder-open", variants: light | dark},
+	{name: "form", variants: light | dark},
+	{name: "globe", variants: light | dark},
+	{name: "hash", variants: light | dark},
+	{name: "house", variants: light | dark},
+	{name: "image", variants: light | dark},
+	{name: "info", variants: light | dark},
+	{name: "key-round", variants: light | dark},
+	{name: "laptop", variants: light | dark},
+	{name: "link", variants: light | dark},
+	{name: "list", variants: light | dark},
+	{name: "list-plus", variants: light | dark},
+	{name: "lock", variants: light | dark},
+	{name: "lock-keyhole", variants: light | dark},
+	{name: "lock-open", variants: light | dark},
+	{name: "minus", variants: light | dark},
+	{name: "pencil", variants: light | dark},
+	{name: "play", variants: light | dark},
+	{name: "plus", variants: light | dark},
+	{name: "qr-code", variants: light | dark},
+	{name: "refresh-cw", variants: light | dark},
+	{name: "rotate-ccw-key", variants: light | dark},
+	{name: "scale", variants: light | dark},
+	{name: "scroll-text", variants: light | dark},
+	{name: "search", variants: light | dark},
+	{name: "settings", variants: light | dark | active},
+	{name: "settings-2", variants: light | dark},
+	{name: "shield", variants: light | dark},
+	{name: "shield-check", variants: light | dark},
+	{name: "square-pen", variants: light | dark},
+	{name: "sun-moon", variants: light | dark},
+	{name: "tag", variants: light | dark},
+	{name: "tag-plus", variants: light | dark},
+	{name: "terminal", variants: light | dark},
+	{name: "timer", variants: light | dark | active},
+	{name: "trash", variants: light | dark | danger},
+	{name: "vault", variants: light | dark | active},
+	{name: "whole-word", variants: light | dark},
+}
+
+var variantOrder = []colorVariant{light, dark, active, danger, success}
+
+type options struct {
+	lucideVersion string
+	resvgPath     string
+	oxipngPath    string
+	outputDir     string
+	iconNames     []string
+	help          bool
+}
+
+type toolRunner interface {
+	output(context.Context, string, ...string) ([]byte, error)
+}
+
+type execToolRunner struct{}
+
+func (execToolRunner) output(ctx context.Context, executable string, args ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, executable, args...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message != "" {
+			return nil, fmt.Errorf("%s: %w: %s", executable, err, message)
+		}
+		return nil, fmt.Errorf("%s: %w", executable, err)
+	}
+	return output, nil
+}
+
+type generator struct {
+	client     *http.Client
+	baseURL    string
+	toolRunner toolRunner
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	options, err := parseOptions(args)
+	if err != nil {
+		return err
+	}
+	if options.help {
+		printUsage(os.Stdout)
+		return nil
+	}
+	selected, err := selectIcons(options.iconNames, options.lucideVersion)
+	if err != nil {
+		return err
+	}
+	repoRoot, err := findRepoRoot()
+	if err != nil {
+		return err
+	}
+	if options.outputDir == "" {
+		options.outputDir = filepath.Join(repoRoot, "internal", "ui", "assets", "icons")
+	} else if !filepath.IsAbs(options.outputDir) {
+		options.outputDir = filepath.Join(repoRoot, options.outputDir)
+	}
+	g := generator{
+		client:     &http.Client{Timeout: 15 * time.Second},
+		baseURL:    lucideBaseURL,
+		toolRunner: execToolRunner{},
+	}
+	return g.generate(context.Background(), options, selected)
+}
+
+func parseOptions(args []string) (options, error) {
+	parsed := options{
+		lucideVersion: pinnedLucideVersion,
+		resvgPath:     "resvg",
+		oxipngPath:    "oxipng",
+	}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		if argument == "--" {
+			parsed.iconNames = append(parsed.iconNames, args[index+1:]...)
+			break
+		}
+		if argument == "-h" || argument == "--help" {
+			parsed.help = true
+			continue
+		}
+		name, value, hasValue := strings.Cut(argument, "=")
+		switch name {
+		case "--version", "--resvg", "--oxipng", "--output-dir":
+			if !hasValue {
+				index++
+				if index >= len(args) {
+					return options{}, fmt.Errorf("%s requires a value", name)
+				}
+				value = args[index]
+			}
+			switch name {
+			case "--version":
+				parsed.lucideVersion = strings.TrimPrefix(value, "v")
+			case "--resvg":
+				parsed.resvgPath = value
+			case "--oxipng":
+				parsed.oxipngPath = value
+			case "--output-dir":
+				parsed.outputDir = value
+			}
+		default:
+			if strings.HasPrefix(argument, "-") {
+				return options{}, fmt.Errorf("unknown option %s", argument)
+			}
+			parsed.iconNames = append(parsed.iconNames, argument)
+		}
+	}
+	return parsed, nil
+}
+
+func selectIcons(names []string, lucideVersion string) ([]icon, error) {
+	if len(names) == 0 {
+		return append([]icon(nil), icons...), nil
+	}
+	if lucideVersion != pinnedLucideVersion {
+		return nil, fmt.Errorf("selective generation requires Lucide %s", pinnedLucideVersion)
+	}
+	byName := make(map[string]icon, len(icons))
+	for _, definition := range icons {
+		byName[definition.name] = definition
+	}
+	selected := make([]icon, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		definition, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown icon %q", name)
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		selected = append(selected, definition)
+	}
+	return selected, nil
+}
+
+func variantsForIcon(definition icon) []colorVariant {
+	variants := make([]colorVariant, 0, len(variantOrder))
+	for _, variant := range variantOrder {
+		if definition.variants&variant != 0 {
+			variants = append(variants, variant)
+		}
+	}
+	return variants
+}
+
+func colorForVariant(variant colorVariant) (string, error) {
+	switch variant {
+	case light:
+		return "#565656", nil
+	case dark:
+		return "#F3F3F3", nil
+	case active:
+		return "#0B8FF3", nil
+	case danger:
+		return "#E5484D", nil
+	case success:
+		return "#22C55E", nil
+	default:
+		return "", fmt.Errorf("unknown color variant %d", variant)
+	}
+}
+
+func printUsage(writer io.Writer) {
+	fmt.Fprintln(writer, `Usage: generate-icons [OPTIONS] [ICON ...]
+
+Generate all configured Lucide icons, or only the named icons.
+
+Options:
+	--version TAG       Lucide release (defaults to 1.54.0; selective mode requires it)
+	--resvg PATH        resvg CLI path (must be version 0.48.1)
+	--oxipng PATH       oxipng CLI path
+	--output-dir PATH   output directory (defaults to internal/ui/assets/icons)
+	-h, --help          show this help
+
+Examples:
+	mise run generate-icons
+	mise run generate-icons -- globe
+	mise run generate-icons -- globe terminal`)
+}
+
+func findRepoRoot() (string, error) {
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("cannot get working directory: %w", err)
+	}
+	for directory := workingDir; ; directory = filepath.Dir(directory) {
+		moduleFile := filepath.Join(directory, "go.mod")
+		content, readErr := os.ReadFile(moduleFile)
+		if readErr == nil && bytes.Contains(content, []byte("module go.lucor.dev/paw")) {
+			return directory, nil
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			break
+		}
+	}
+	return "", errors.New("cannot find the Paw repository root")
+}
+
+func (g generator) generate(ctx context.Context, options options, selected []icon) error {
+	if g.client == nil {
+		g.client = &http.Client{Timeout: 15 * time.Second}
+	}
+	if g.baseURL == "" {
+		g.baseURL = lucideBaseURL
+	}
+	if g.toolRunner == nil {
+		g.toolRunner = execToolRunner{}
+	}
+	resvgVersion, err := g.toolRunner.output(ctx, options.resvgPath, "--version")
+	if err != nil {
+		return fmt.Errorf("cannot check resvg version: %w", err)
+	}
+	if strings.TrimSpace(string(resvgVersion)) != requiredResvgVersion {
+		return fmt.Errorf("expected resvg %s, found %s", requiredResvgVersion, strings.TrimSpace(string(resvgVersion)))
+	}
+	oxipngOutput, err := g.toolRunner.output(ctx, options.oxipngPath, "--version")
+	if err != nil {
+		return fmt.Errorf("cannot check oxipng version: %w", err)
+	}
+	oxipngVersion := reportedOxipngVersion(string(oxipngOutput))
+
+	temporaryDir, err := os.MkdirTemp("", "paw-icons-")
+	if err != nil {
+		return fmt.Errorf("cannot create temporary icon directory: %w", err)
+	}
+	defer os.RemoveAll(temporaryDir)
+	if err := os.MkdirAll(filepath.Join(temporaryDir, "generated"), 0o755); err != nil {
+		return fmt.Errorf("cannot create temporary output directory: %w", err)
+	}
+
+	stagedFiles := make([]stagedFile, 0, len(selected)*2+2)
+	for _, definition := range selected {
+		source, err := g.download(ctx, g.iconURL(options.lucideVersion, definition.name), maximumSVGSize)
+		if err != nil {
+			return fmt.Errorf("cannot download Lucide icon %s: %w", definition.name, err)
+		}
+		if err := validateSVG(definition.name, source); err != nil {
+			return err
+		}
+		for _, variant := range variantsForIcon(definition) {
+			color, err := colorForVariant(variant)
+			if err != nil {
+				return err
+			}
+			colored := bytes.ReplaceAll(source, []byte("currentColor"), []byte(color))
+			roundTrip := bytes.ReplaceAll(colored, []byte(color), []byte("currentColor"))
+			if !bytes.Equal(source, roundTrip) {
+				return fmt.Errorf("stroke replacement changed SVG geometry for %s", definition.name)
+			}
+			svgPath := filepath.Join(temporaryDir, definition.name+"-"+variant.String()+".svg")
+			if err := os.WriteFile(svgPath, colored, 0o600); err != nil {
+				return fmt.Errorf("cannot write temporary SVG for %s: %w", definition.name, err)
+			}
+			variantDir := filepath.Join(temporaryDir, "generated", variant.String())
+			if err := os.MkdirAll(variantDir, 0o755); err != nil {
+				return fmt.Errorf("cannot create temporary %s output directory: %w", variant.String(), err)
+			}
+			pngPath := filepath.Join(variantDir, definition.name+".png")
+			_, err = g.toolRunner.output(ctx, options.resvgPath,
+				"--width", fmt.Sprint(iconSize), "--height", fmt.Sprint(iconSize),
+				"--shape-rendering", "geometricPrecision", svgPath, pngPath)
+			if err != nil {
+				return fmt.Errorf("cannot render %s icon: %w", definition.name, err)
+			}
+			_, err = g.toolRunner.output(ctx, options.oxipngPath,
+				"--opt", "2", "--strip", "safe", "--nb", "--nc", "--quiet", pngPath)
+			if err != nil {
+				return fmt.Errorf("cannot optimize %s icon: %w", definition.name, err)
+			}
+			pngData, err := os.ReadFile(pngPath)
+			if err != nil {
+				return fmt.Errorf("cannot read generated %s icon: %w", definition.name, err)
+			}
+			if err := validatePNG(pngData); err != nil {
+				return fmt.Errorf("invalid generated %s/%s.png: %w", variant.String(), definition.name, err)
+			}
+			stagedFiles = append(stagedFiles, stagedFile{
+				source:      pngPath,
+				destination: filepath.Join(options.outputDir, variant.String(), definition.name+".png"),
+			})
+			fmt.Printf("Generated %s/%s.png (%s)\n", variant.String(), definition.name, color)
+		}
+	}
+
+	selective := len(options.iconNames) > 0
+	if !selective {
+		license, err := g.download(ctx, g.licenseURL(options.lucideVersion), maximumLicenseSize)
+		if err != nil {
+			return fmt.Errorf("cannot download Lucide license: %w", err)
+		}
+		licensePath := filepath.Join(temporaryDir, "LICENSE")
+		if err := os.WriteFile(licensePath, license, 0o600); err != nil {
+			return fmt.Errorf("cannot write temporary Lucide license: %w", err)
+		}
+		readmePath := filepath.Join(temporaryDir, "README.md")
+		readme := []byte(readmeContent(options.lucideVersion, oxipngVersion))
+		if err := os.WriteFile(readmePath, readme, 0o600); err != nil {
+			return fmt.Errorf("cannot write temporary icon README: %w", err)
+		}
+		stagedFiles = append(stagedFiles,
+			stagedFile{source: licensePath, destination: filepath.Join(options.outputDir, "LICENSE")},
+			stagedFile{source: readmePath, destination: filepath.Join(options.outputDir, "README.md")},
+		)
+	}
+
+	if err := removeUnconfiguredVariants(options.outputDir, selected); err != nil {
+		return err
+	}
+	for _, file := range stagedFiles {
+		if err := replaceFile(file.source, file.destination); err != nil {
+			return fmt.Errorf("cannot replace %s: %w", file.destination, err)
+		}
+	}
+	if selective {
+		fmt.Printf("Generated selected Lucide icons using Lucide %s, resvg %s, and oxipng %s\n", options.lucideVersion, requiredResvgVersion, oxipngVersion)
+		return nil
+	}
+	fmt.Printf("Generated %d PNG icons using Lucide %s, resvg %s, and oxipng %s\n", len(stagedFiles)-2, options.lucideVersion, requiredResvgVersion, oxipngVersion)
+	return nil
+}
+
+type stagedFile struct {
+	source      string
+	destination string
+}
+
+func (g generator) iconURL(version, name string) string {
+	return strings.TrimRight(g.baseURL, "/") + "/" + url.PathEscape(version) + "/icons/" + url.PathEscape(name) + ".svg"
+}
+
+func (g generator) licenseURL(version string) string {
+	return strings.TrimRight(g.baseURL, "/") + "/" + url.PathEscape(version) + "/LICENSE"
+}
+
+func (g generator) download(ctx context.Context, address string, limit int64) ([]byte, error) {
+	var lastError error
+	for attempt := 0; attempt < 4; attempt++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return nil, err
+		}
+		response, err := g.client.Do(request)
+		if err != nil {
+			lastError = err
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		closeErr := response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("http status %s", response.Status)
+		}
+		if readErr != nil {
+			lastError = readErr
+			continue
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if int64(len(data)) > limit {
+			return nil, fmt.Errorf("response exceeds %d bytes", limit)
+		}
+		return data, nil
+	}
+	return nil, fmt.Errorf("request failed after retries: %w", lastError)
+}
+
+func validateSVG(name string, source []byte) error {
+	for _, required := range []string{
+		"width=\"24\"",
+		"height=\"24\"",
+		"viewBox=\"0 0 24 24\"",
+		"fill=\"none\"",
+		"stroke=\"currentColor\"",
+		"stroke-width=\"2\"",
+		"stroke-linecap=\"round\"",
+		"stroke-linejoin=\"round\"",
+	} {
+		if !bytes.Contains(source, []byte(required)) {
+			return fmt.Errorf("unexpected SVG source properties for %s (missing %s)", name, required)
+		}
+	}
+	if !bytes.Contains(source, []byte("currentColor")) {
+		return fmt.Errorf("lucide SVG %s has no currentColor value", name)
+	}
+	return nil
+}
+
+func validatePNG(data []byte) error {
+	if len(data) < 33 || !bytes.Equal(data[:8], []byte{137, 80, 78, 71, 13, 10, 26, 10}) {
+		return errors.New("invalid PNG signature or truncated IHDR")
+	}
+	if binary.BigEndian.Uint32(data[8:12]) != 13 || string(data[12:16]) != "IHDR" {
+		return errors.New("missing PNG IHDR")
+	}
+	if binary.BigEndian.Uint32(data[16:20]) != iconSize || binary.BigEndian.Uint32(data[20:24]) != iconSize {
+		return fmt.Errorf("expected %dx%d PNG", iconSize, iconSize)
+	}
+	if data[24] != 8 || data[25] != 6 {
+		return errors.New("PNG is not 8-bit RGBA")
+	}
+	configuration, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("cannot decode PNG: %w", err)
+	}
+	if configuration.Width != iconSize || configuration.Height != iconSize {
+		return fmt.Errorf("expected %dx%d PNG", iconSize, iconSize)
+	}
+	return nil
+}
+
+func reportedOxipngVersion(output string) string {
+	fields := strings.Fields(output)
+	if len(fields) > 1 {
+		return fields[1]
+	}
+	if len(fields) == 1 {
+		return fields[0]
+	}
+	return "unknown"
+}
+
+func readmeContent(version, oxipngVersion string) string {
+	return fmt.Sprintf(
+		"# Paw Lucide icon assets\n\n"+
+			"These PNGs are generated from official [Lucide Icons](https://github.com/lucide-icons/lucide) SVGs at release %q. The SVG path geometry is preserved; only the stroke color is changed before rendering.\n\n"+
+			"- PNG: 64 x 64 pixels, 8-bit RGBA, transparent background.\n"+
+			"- Renderer: [resvg](https://github.com/linebender/resvg) %s with geometric precision.\n"+
+			"- Lossless PNG optimization: oxipng %s.\n"+
+			"- Light stroke: #565656.\n"+
+			"- Dark stroke: #F3F3F3.\n"+
+			"- Active stroke: #0B8FF3.\n"+
+			"- Danger stroke: #E5484D.\n\n"+
+			"Regenerate all configured icons from the repository root with mise run generate-icons or go run ./cmd/generate-icons.\n"+
+			"Regenerate selected icons with mise run generate-icons -- globe terminal or go run ./cmd/generate-icons -- globe terminal.\n"+
+			"Full generation accepts --version TAG; selective generation always uses the pinned Lucide release and leaves unrelated icons, this README and the license unchanged.\n\n"+
+			"The Lucide license and copyright notices are preserved in [LICENSE](LICENSE).\n",
+		version, requiredResvgVersion, oxipngVersion,
+	)
+}
+
+func removeUnconfiguredVariants(outputDir string, selected []icon) error {
+	for _, definition := range selected {
+		for _, variant := range variantOrder {
+			if definition.variants&variant != 0 {
+				continue
+			}
+			path := filepath.Join(outputDir, variant.String(), definition.name+".png")
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("cannot remove stale icon %s: %w", path, err)
+			}
+		}
+	}
+	return nil
+}
+
+func replaceFile(source, destination string) error {
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(destination), ".generate-icons-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Chmod(0o644); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporaryPath, destination); err != nil {
+		if _, statErr := os.Stat(destination); statErr != nil {
+			return err
+		}
+		if removeErr := os.Remove(destination); removeErr != nil {
+			return err
+		}
+		return os.Rename(temporaryPath, destination)
+	}
+	return nil
+}
+
+func (v colorVariant) String() string {
+	switch v {
+	case light:
+		return "light"
+	case dark:
+		return "dark"
+	case active:
+		return "active"
+	case danger:
+		return "danger"
+	case success:
+		return "success"
+	default:
+		return "unknown"
+	}
+}

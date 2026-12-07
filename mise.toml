@@ -12,7 +12,7 @@ ANDROID_NDK_VERSION = "30.0.16248370"
 
 [tasks.generate-icons]
 description = "Generate Lucide PNG icons for the interface"
-run = "bash internal/ui/assets/icons/generate-icons.sh"
+run = "go run ./cmd/generate-icons"
 
 [tasks.generate-app-icon]
 description = "Render high-resolution app icons from the SVG source"
