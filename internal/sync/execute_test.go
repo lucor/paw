@@ -15,6 +15,7 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 )
 
 type mutatingAttachmentStore struct {
@@ -98,7 +99,11 @@ func TestExecuteCopiesAndDeletes(t *testing.T) {
 	require.NoError(t, err)
 	second, err := model.NewNote("Remote", "remote state")
 	require.NoError(t, err)
+	apiKey, err := model.NewAPIKey("Synthetic API key", test.APIKeyCredentialFixture())
+	require.NoError(t, err)
+	apiKey.Tags = []string{"synthetic", "sync"}
 	require.NoError(t, localStore.StoreItem(local, first))
+	require.NoError(t, localStore.StoreItem(local, apiKey))
 	require.NoError(t, remoteStore.StoreItem(remote, second))
 	firstFile, err := localStore.AddAttachment(local, first.ID, "local.txt", bytes.NewReader([]byte("local attachment")))
 	require.NoError(t, err)
@@ -177,10 +182,10 @@ func TestExecuteCopiesAndDeletes(t *testing.T) {
 		}{entry: entry, started: started, err: err})
 	})
 	require.NoError(t, err)
-	require.Len(t, result.Completed, 2)
+	require.Len(t, result.Completed, 3)
 	require.Nil(t, result.Failed)
 	require.Empty(t, result.Unattempted)
-	require.Len(t, progress, 4)
+	require.Len(t, progress, 6)
 	for index := 0; index < len(progress); index += 2 {
 		require.True(t, progress[index].started)
 		require.NoError(t, progress[index].err)
@@ -189,15 +194,25 @@ func TestExecuteCopiesAndDeletes(t *testing.T) {
 		require.Equal(t, progress[index].entry, progress[index+1].entry)
 	}
 	var received []SyncProgressEvent
-	for len(received) < 2 {
+	for len(received) < 4 {
 		received = append(received, <-receiverProgress)
 	}
-	require.Equal(t, first.ID, received[0].ItemID)
-	require.Equal(t, "Local", received[0].Title)
-	require.True(t, received[0].Started)
-	require.Equal(t, first.ID, received[1].ItemID)
-	require.True(t, received[1].Completed)
-	for _, original := range []*model.Item{first, second} {
+	for _, expected := range []struct {
+		item  *model.Item
+		title string
+	}{{item: first, title: "Local"}, {item: apiKey, title: "Synthetic API key"}} {
+		var events []SyncProgressEvent
+		for _, event := range received {
+			if event.ItemID == expected.item.ID {
+				events = append(events, event)
+			}
+		}
+		require.Len(t, events, 2)
+		require.Equal(t, expected.title, events[0].Title)
+		require.True(t, events[0].Started)
+		require.True(t, events[1].Completed)
+	}
+	for _, original := range []*model.Item{first, second, apiKey} {
 		localItem, err := localStore.LoadItem(local, original.ID)
 		require.NoError(t, err)
 		remoteItem, err := remoteStore.LoadItem(remote, original.ID)
@@ -253,6 +268,14 @@ func TestExecuteCopiesAndDeletes(t *testing.T) {
 	current.Title = "Updated"
 	require.NoError(t, current.SetHistory(history))
 	require.NoError(t, localStore.StoreItem(local, current))
+	currentAPIKey, err := localStore.LoadItem(local, apiKey.ID)
+	require.NoError(t, err)
+	credential, credentialIndex, err := currentAPIKey.APIKey()
+	require.NoError(t, err)
+	require.NotNil(t, credential.Key)
+	credential.Key.Value = "updated API secret"
+	require.NoError(t, currentAPIKey.SetAPIKey(credentialIndex, credential))
+	require.NoError(t, localStore.StoreItem(local, currentAPIKey))
 	localManifest, err = BuildManifest(ctx, localStore, local)
 	require.NoError(t, err)
 	remoteManifest, err = session.RemoteManifest(ctx, peer)
@@ -262,18 +285,36 @@ func TestExecuteCopiesAndDeletes(t *testing.T) {
 	plan, err = BuildPlan(diff, localManifest, remoteManifest)
 	require.NoError(t, err)
 	require.NoError(t, plan.SetDecision(first.ID, CopyLocalToRemote))
+	require.NoError(t, plan.SetDecision(apiKey.ID, CopyLocalToRemote))
 	_, err = session.Execute(ctx, peer, plan)
 	require.NoError(t, err)
-	remoteItem, err := remoteStore.LoadItem(remote, first.ID)
+	persistedLocal, err := localStore.LoadVault(local.Accounts[0].ID, local.Key())
 	require.NoError(t, err)
-	expectedHash, err := current.StateHash()
+	persistedRemote, err := remoteStore.LoadVault(remote.Accounts[0].ID, remote.Key())
+	require.NoError(t, err)
+	persistedLocalItem, err := localStore.LoadItem(persistedLocal, first.ID)
+	require.NoError(t, err)
+	remoteItem, err := remoteStore.LoadItem(persistedRemote, first.ID)
+	require.NoError(t, err)
+	expectedHash, err := persistedLocalItem.StateHash()
 	require.NoError(t, err)
 	actualHash, err := remoteItem.StateHash()
 	require.NoError(t, err)
 	require.Equal(t, expectedHash, actualHash)
+	localHistory, err := persistedLocalItem.History()
+	require.NoError(t, err)
 	remoteHistory, err := remoteItem.History()
 	require.NoError(t, err)
-	require.Equal(t, history, remoteHistory)
+	require.Equal(t, localHistory, remoteHistory)
+	persistedLocalAPIKey, err := localStore.LoadItem(persistedLocal, apiKey.ID)
+	require.NoError(t, err)
+	persistedAPIKey, err := remoteStore.LoadItem(persistedRemote, apiKey.ID)
+	require.NoError(t, err)
+	expectedAPIKeyHash, err := persistedLocalAPIKey.StateHash()
+	require.NoError(t, err)
+	actualAPIKeyHash, err := persistedAPIKey.StateHash()
+	require.NoError(t, err)
+	require.Equal(t, expectedAPIKeyHash, actualAPIKeyHash)
 
 	// Missing items are explicit decisions; exercise deletion on both devices.
 	require.NoError(t, remoteStore.DeleteItem(remote, first.ID))

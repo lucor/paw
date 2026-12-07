@@ -89,6 +89,104 @@ func TestWritePawArchiveIncludesCurrentAndHistoryAttachments(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestAPIKeyExportRestorePreservesStateAcrossFormats(t *testing.T) {
+	ctx := context.Background()
+	sourceStorage, sourceVault := newItemStoreVault(t)
+	credential := test.APIKeyCredentialFixture()
+	item, err := model.NewAPIKey("Synthetic API key", credential)
+	require.NoError(t, err)
+	item.Tags = []string{"synthetic", "backup"}
+	item.Extensions = append(item.Extensions, jsontext.Value(`{"name":"example.test/metadata","source":"fixture"}`))
+	previous := credential
+	previous.Key = &cxf.EditableField{
+		FieldType: cxf.FieldTypeConcealedString,
+		Value:     "previous secret",
+		Label:     "API secret",
+	}
+	require.NoError(t, item.SetAPIKey(0, previous))
+	history, err := item.History()
+	require.NoError(t, err)
+	require.NoError(t, history.AddSnapshot(item, 100))
+	require.NoError(t, item.SetAPIKey(0, credential))
+	require.NoError(t, item.SetHistory(history))
+	require.NoError(t, sourceStorage.StoreItem(sourceVault, item))
+	sourceVault, err = sourceStorage.LoadVault(sourceVault.Accounts[0].ID, sourceVault.Key())
+	require.NoError(t, err)
+	sourceItem, err := sourceStorage.LoadItem(sourceVault, item.ID)
+	require.NoError(t, err)
+	sourceHash := testItemStateHash(t, sourceItem)
+	sourceCredential, _, err := sourceItem.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, credential, sourceCredential)
+	require.Equal(t, []string{"synthetic", "backup"}, sourceItem.Tags)
+	require.Contains(t, sourceItem.Extensions, jsontext.Value(`{"name":"example.test/metadata","source":"fixture"}`))
+	sourceHistory, err := sourceItem.History()
+	require.NoError(t, err)
+	require.Len(t, sourceHistory.Entries, 1)
+	historicalItem := model.Item{Item: sourceHistory.Entries[0].Item}
+	historicalCredential, _, err := historicalItem.APIKey()
+	require.NoError(t, err)
+	require.NotNil(t, historicalCredential.Key)
+	require.Equal(t, "previous secret", historicalCredential.Key.Value)
+
+	for _, format := range []struct {
+		name  string
+		write func(*bytes.Buffer) error
+		read  func(*bytes.Buffer) (*PawBackup, error)
+	}{
+		{
+			name: "plaintext CXF",
+			write: func(dst *bytes.Buffer) error {
+				return WriteCXF(ctx, dst, sourceStorage, sourceVault)
+			},
+			read: func(src *bytes.Buffer) (*PawBackup, error) {
+				return ReadPawBackup(ctx, src, "")
+			},
+		},
+		{
+			name: "age-encrypted CXF",
+			write: func(dst *bytes.Buffer) error {
+				return WriteEncryptedCXF(ctx, dst, sourceStorage, sourceVault, "synthetic-export-password")
+			},
+			read: func(src *bytes.Buffer) (*PawBackup, error) {
+				return ReadPawBackup(ctx, src, "synthetic-export-password")
+			},
+		},
+		{
+			name: "Paw archive",
+			write: func(dst *bytes.Buffer) error {
+				return WritePawArchive(ctx, dst, sourceStorage, sourceVault, "synthetic-archive-password")
+			},
+			read: func(src *bytes.Buffer) (*PawBackup, error) {
+				return ReadPawArchive(ctx, src, "synthetic-archive-password")
+			},
+		},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			var exported bytes.Buffer
+			require.NoError(t, format.write(&exported))
+			backup, err := format.read(&exported)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, backup.Close()) })
+
+			destination := newTestFileStorage(t)
+			restoredVault, err := destination.Restore(ctx, backup, "Imported API keys", "synthetic-master-password")
+			require.NoError(t, err)
+			restoredVault, err = destination.LoadVault(restoredVault.Accounts[0].ID, restoredVault.Key())
+			require.NoError(t, err)
+			restoredItem, err := destination.LoadItem(restoredVault, item.ID)
+			require.NoError(t, err)
+			require.Equal(t, sourceHash, testItemStateHash(t, restoredItem))
+
+			reloadedSourceVault, err := sourceStorage.LoadVault(sourceVault.Accounts[0].ID, sourceVault.Key())
+			require.NoError(t, err)
+			reloadedSourceItem, err := sourceStorage.LoadItem(reloadedSourceVault, item.ID)
+			require.NoError(t, err)
+			require.Equal(t, sourceHash, testItemStateHash(t, reloadedSourceItem), "export must not change the source item")
+		})
+	}
+}
+
 func TestReadPawArchiveRejectsDataAfterTAREndMarker(t *testing.T) {
 	vault, store, _ := exportFixture(t)
 	var archive bytes.Buffer
