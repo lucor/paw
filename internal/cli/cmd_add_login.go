@@ -48,31 +48,36 @@ func (cmd *AddCmd) validateLogin(ctx context.Context, c *urfave.Command) (contex
 		return ctx, err
 	}
 	if cmd.totpStdin {
-		if !cmd.randomPassword {
+		if !cmd.password.random {
 			return ctx, invalidArgumentsError("--totp-stdin requires --generate-password because stdin is reserved for the authenticator")
 		}
 		cmd.input = c.Reader
 	}
-	cmd.username = c.String("username")
-	cmd.usernameSet = c.IsSet("username")
-	cmd.urlSet = c.IsSet("url")
-	if cmd.urlSet {
-		website, err := normalizeLoginURL(c.String("url"))
+	cmd.username = optionalStringFlag(c, "username")
+	cmd.loginURL = optionalStringFlag(c, "url")
+	if cmd.loginURL != nil {
+		website, err := normalizeLoginURL(*cmd.loginURL)
 		if err != nil {
 			return ctx, invalidArgumentsError("%w", err)
 		}
-		cmd.loginURL = website
+		cmd.loginURL = &website
 	}
 	return ctx, nil
 }
 
 // newLogin prompts for login fields and builds a CXF item.
 func (cmd *AddCmd) newLogin() (*model.Item, error) {
-	website := cmd.loginURL
-	username := cmd.username
+	website := ""
+	if cmd.loginURL != nil {
+		website = *cmd.loginURL
+	}
+	username := ""
+	if cmd.username != nil {
+		username = *cmd.username
+	}
 	var err error
 	if cmd.input == nil && cmd.prompter.interactive {
-		if !cmd.urlSet {
+		if cmd.loginURL == nil {
 			website, err = cmd.prompter.ask("URL")
 			if err != nil {
 				return nil, err
@@ -82,7 +87,7 @@ func (cmd *AddCmd) newLogin() (*model.Item, error) {
 				return nil, err
 			}
 		}
-		if !cmd.usernameSet {
+		if cmd.username == nil {
 			username, err = cmd.prompter.ask("Username")
 			if err != nil {
 				return nil, err

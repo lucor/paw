@@ -207,7 +207,7 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"edit", "--totp-stdin", "--field=Token", "vault/login/item"}, "cannot be combined"},
 		{[]string{"edit", "--password-stdin", "--totp-stdin", "vault/login/item"}, "cannot be combined"},
 		{[]string{"edit", "--password-stdin", "--field=Token", "vault/login/item"}, "cannot be combined"},
-		{[]string{"edit", "--username=mario", "vault/password/item"}, "only supported for login items"},
+		{[]string{"edit", "--username=mario", "vault/password/item"}, "only supported for login and API key items"},
 		{[]string{"edit", "--password-stdin", "vault/note/item"}, "only supported for login and password items"},
 		{[]string{"add", "note", "--tag=", "vault", "item"}, "--tag cannot be empty"},
 		{[]string{"add", "vault/note/item"}, "unknown add subcommand"},
@@ -387,7 +387,7 @@ func TestSSHKeyImportMissingFile(t *testing.T) {
 	base := &command{readFile: os.ReadFile, errOut: io.Discard}
 	base.out = io.Discard
 	base.prompter = testInteractivePrompter(t, "n\n")
-	cmd := &AddCmd{command: base, importPath: filepath.Join(t.TempDir(), "missing-key")}
+	cmd := &AddCmd{command: base, sshKey: addSSHKeyOptions{importPath: filepath.Join(t.TempDir(), "missing-key")}}
 	_, err := cmd.newSSHKey()
 	require.Error(t, err)
 	require.True(t, os.IsNotExist(err))

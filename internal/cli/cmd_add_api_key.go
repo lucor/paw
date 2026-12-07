@@ -13,7 +13,32 @@ import (
 	"go.lucor.dev/paw/internal/model"
 )
 
-// newAddAPIKeyCommand registers add api_key.
+// apiKeyOptions stores API key flags shared by add and edit.
+type apiKeyOptions struct {
+	stdin      bool
+	keyType    *string
+	url        *string
+	validFrom  *string
+	expiryDate *string
+}
+
+// parseAPIKeyOptions reads API key flags shared by add and edit.
+func parseAPIKeyOptions(command *urfave.Command) apiKeyOptions {
+	return apiKeyOptions{
+		stdin:      command.Bool("key-stdin"),
+		keyType:    optionalStringFlag(command, "key-type"),
+		url:        optionalStringFlag(command, "url"),
+		validFrom:  optionalStringFlag(command, "valid-from"),
+		expiryDate: optionalStringFlag(command, "expiry-date"),
+	}
+}
+
+// isZero reports whether no API key specific flags were supplied.
+func (options apiKeyOptions) isZero() bool {
+	return options == (apiKeyOptions{})
+}
+
+// newAddAPIKeyCommand registers add api-key.
 func newAddAPIKeyCommand(base *command) *urfave.Command {
 	cmd := &AddCmd{command: base, itemPath: itemPath{itemType: model.APIKeyItemType}}
 	return &urfave.Command{
@@ -41,27 +66,18 @@ func (cmd *AddCmd) validateAPIKey(ctx context.Context, c *urfave.Command) (conte
 	if err := cmd.validateItem(c); err != nil {
 		return ctx, err
 	}
-	cmd.apiKeyStdin = c.Bool("key-stdin")
-	if cmd.apiKeyStdin {
+	cmd.apiKey = parseAPIKeyOptions(c)
+	cmd.username = optionalStringFlag(c, "username")
+	if cmd.apiKey.stdin {
 		cmd.input = c.Reader
 	}
-	cmd.apiUsername = c.String("username")
-	cmd.apiUsernameSet = c.IsSet("username")
-	cmd.apiKeyType = c.String("key-type")
-	cmd.apiKeyTypeSet = c.IsSet("key-type")
-	cmd.apiURL = c.String("url")
-	cmd.apiURLSet = c.IsSet("url")
-	cmd.validFrom = c.String("valid-from")
-	cmd.validFromSet = c.IsSet("valid-from")
-	cmd.expiryDate = c.String("expiry-date")
-	cmd.expiryDateSet = c.IsSet("expiry-date")
 	return ctx, nil
 }
 
 // newAPIKey prompts for or reads optional credential fields and builds an API key item.
 func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 	key := ""
-	if cmd.apiKeyStdin {
+	if cmd.apiKey.stdin {
 		var err error
 		key, err = readAddSecret(cmd.input)
 		if err != nil {
@@ -75,23 +91,23 @@ func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 		}
 	}
 
-	username, err := cmd.apiKeyValue("Username", cmd.apiUsername, cmd.apiUsernameSet)
+	username, err := cmd.apiKeyValue("Username", cmd.username)
 	if err != nil {
 		return nil, err
 	}
-	keyType, err := cmd.apiKeyValue("Key type", cmd.apiKeyType, cmd.apiKeyTypeSet)
+	keyType, err := cmd.apiKeyValue("Key type", cmd.apiKey.keyType)
 	if err != nil {
 		return nil, err
 	}
-	url, err := cmd.apiKeyValue("URL", cmd.apiURL, cmd.apiURLSet)
+	url, err := cmd.apiKeyValue("URL", cmd.apiKey.url)
 	if err != nil {
 		return nil, err
 	}
-	validFrom, err := cmd.apiKeyValue("Valid from", cmd.validFrom, cmd.validFromSet)
+	validFrom, err := cmd.apiKeyValue("Valid from", cmd.apiKey.validFrom)
 	if err != nil {
 		return nil, err
 	}
-	expiryDate, err := cmd.apiKeyValue("Expiry date", cmd.expiryDate, cmd.expiryDateSet)
+	expiryDate, err := cmd.apiKeyValue("Expiry date", cmd.apiKey.expiryDate)
 	if err != nil {
 		return nil, err
 	}
@@ -119,9 +135,12 @@ func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 }
 
 // apiKeyValue prompts for an optional non-secret field when no flag supplied it.
-func (cmd *AddCmd) apiKeyValue(label, value string, set bool) (string, error) {
-	if set || cmd.apiKeyStdin || !cmd.prompter.interactive {
-		return value, nil
+func (cmd *AddCmd) apiKeyValue(label string, value *string) (string, error) {
+	if value != nil {
+		return *value, nil
+	}
+	if cmd.apiKey.stdin || !cmd.prompter.interactive {
+		return "", nil
 	}
 	return cmd.prompter.ask(label + " (optional)")
 }

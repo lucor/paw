@@ -307,7 +307,7 @@ func TestEditCanImportReplacementSSHKey(t *testing.T) {
 		readFile: func(string) ([]byte, error) { return newKey.MarshalPrivateKey(), nil },
 		errOut:   io.Discard,
 	}
-	cmd := &EditCmd{command: base, importPath: "replacement.key"}
+	cmd := &EditCmd{command: base, sshKey: editSSHKeyOptions{importPath: "replacement.key"}}
 	require.NoError(t, cmd.replaceSSHKey(item))
 	credential, err := item.SSHKey()
 	require.NoError(t, err)
@@ -326,8 +326,8 @@ func TestEditCanImportReplacementSSHKey(t *testing.T) {
 			Fingerprint: generatedKey.Fingerprint(),
 		}, nil
 	}
-	cmd.importPath = ""
-	cmd.generateKey = true
+	cmd.sshKey.importPath = ""
+	cmd.sshKey.generateKey = true
 	require.NoError(t, cmd.replaceSSHKey(item))
 	credential, err = item.SSHKey()
 	require.NoError(t, err)
@@ -494,7 +494,7 @@ func TestSSHKeyOperationsAreInjected(t *testing.T) {
 		require.Equal(t, "virtual-key", name)
 		return nil, failure
 	}
-	cmd.importPath = "virtual-key"
+	cmd.sshKey.importPath = "virtual-key"
 	item, err = cmd.newSSHKey()
 	require.ErrorIs(t, err, failure)
 	require.Nil(t, item)

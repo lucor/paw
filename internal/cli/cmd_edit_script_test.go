@@ -72,6 +72,46 @@ func TestEditScriptedLoginFieldsWithoutTTY(t *testing.T) {
 	require.Equal(t, "new-password", login.Password.Value)
 }
 
+// TestEditScriptedLoginUsernamePresence preserves or clears the username based on flag presence.
+func TestEditScriptedLoginUsernamePresence(t *testing.T) {
+	for _, testCase := range []struct {
+		name         string
+		flags        []string
+		input        string
+		wantUsername string
+	}{
+		{name: "omitted username", flags: []string{"--password-stdin"}, input: "new-password\n", wantUsername: "old-user"},
+		{name: "explicitly empty username", flags: []string{"--username="}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			base.prompter = newPrompter(strings.NewReader(""), base.errOut)
+			item, err := model.NewLogin("GitHub", "old-user", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			require.NoError(t, base.storage.StoreItem(vault, item))
+
+			args := []string{"edit", "--session", "active"}
+			args = append(args, testCase.flags...)
+			args = append(args, "Personal/login/GitHub")
+			_, _, err = executeSubcommand(t, args, newEditCommand, base, testCase.input)
+			require.NoError(t, err)
+
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("GitHub", model.LoginItemType)
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			login, _, err := updated.BasicAuth()
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantUsername, login.Username.Value)
+			if testCase.name == "omitted username" {
+				require.Equal(t, "new-password", login.Password.Value)
+			}
+		})
+	}
+}
+
 func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string

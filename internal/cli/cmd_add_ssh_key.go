@@ -17,6 +17,13 @@ import (
 	"go.lucor.dev/paw/internal/sshkey"
 )
 
+// addSSHKeyOptions stores SSH key creation flags.
+type addSSHKeyOptions struct {
+	importPath    string
+	addToAgent    bool
+	addToAgentSet bool
+}
+
 // newAddSSHKeyCommand registers add ssh-key.
 func newAddSSHKeyCommand(base *command) *urfave.Command {
 	cmd := &AddCmd{command: base, itemPath: itemPath{itemType: model.SSHKeyItemType}}
@@ -41,12 +48,12 @@ func (cmd *AddCmd) validateSSHKey(ctx context.Context, c *urfave.Command) (conte
 	if err := cmd.validateItem(c); err != nil {
 		return ctx, err
 	}
-	cmd.importPath = c.String("input")
-	if c.IsSet("input") && (strings.TrimSpace(cmd.importPath) == "" || cmd.importPath == "-") {
+	cmd.sshKey.importPath = c.String("input")
+	if c.IsSet("input") && (strings.TrimSpace(cmd.sshKey.importPath) == "" || cmd.sshKey.importPath == "-") {
 		return ctx, invalidArgumentsError("--input requires a private key file path")
 	}
-	cmd.addToAgent = c.Bool("add-to-agent")
-	cmd.addToAgentSet = c.IsSet("add-to-agent")
+	cmd.sshKey.addToAgent = c.Bool("add-to-agent")
+	cmd.sshKey.addToAgentSet = c.IsSet("add-to-agent")
 	return ctx, nil
 }
 
@@ -55,8 +62,8 @@ func (cmd *AddCmd) newSSHKey() (*model.Item, error) {
 	var privateKey crypto.PrivateKey
 	var publicKey ssh.PublicKey
 	var passphrase string
-	if cmd.importPath != "" {
-		data, err := cmd.readFile(cmd.importPath)
+	if cmd.sshKey.importPath != "" {
+		data, err := cmd.readFile(cmd.sshKey.importPath)
 		if err != nil {
 			return nil, err
 		}
@@ -92,8 +99,8 @@ func (cmd *AddCmd) newSSHKey() (*model.Item, error) {
 	if _, err := fmt.Fprintln(cmd.errOut, ssh.FingerprintSHA256(publicKey)); err != nil {
 		return nil, err
 	}
-	addToAgent := cmd.addToAgent
-	if cmd.wizard || !cmd.addToAgentSet && cmd.prompter.interactive {
+	addToAgent := cmd.sshKey.addToAgent
+	if cmd.wizard || !cmd.sshKey.addToAgentSet && cmd.prompter.interactive {
 		var err error
 		addToAgent, err = cmd.prompter.askYesNo("Add to SSH Agent?", false)
 		if err != nil {

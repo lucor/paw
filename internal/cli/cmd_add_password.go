@@ -15,6 +15,12 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 )
 
+// passwordOptions stores the selected password creation source.
+type passwordOptions struct {
+	random bool
+	stdin  bool
+}
+
 // newAddPasswordCommand registers add password.
 func newAddPasswordCommand(base *command) *urfave.Command {
 	cmd := &AddCmd{command: base, itemPath: itemPath{itemType: model.PasswordItemType}}
@@ -49,12 +55,12 @@ func (cmd *AddCmd) validatePassword(ctx context.Context, c *urfave.Command) (con
 
 // validatePasswordFlags checks that only one password source is selected.
 func (cmd *AddCmd) validatePasswordFlags(c *urfave.Command) error {
-	cmd.randomPassword = c.Bool("generate-password")
-	cmd.passwordStdin = c.Bool("password-stdin")
-	if cmd.randomPassword && cmd.passwordStdin {
+	cmd.password.random = c.Bool("generate-password")
+	cmd.password.stdin = c.Bool("password-stdin")
+	if cmd.password.random && cmd.password.stdin {
 		return invalidArgumentsError("--generate-password and --password-stdin cannot be combined")
 	}
-	if cmd.passwordStdin {
+	if cmd.password.stdin {
 		cmd.input = c.Reader
 	}
 	return nil
@@ -75,13 +81,13 @@ func (cmd *AddCmd) newPassword() (*model.Item, error) {
 
 // generatePassword uses the explicit source or prompts for a password mode.
 func (cmd *AddCmd) generatePassword(defaultMode paw.PasswordMode) (*paw.PasswordSpec, error) {
-	if cmd.randomPassword {
+	if cmd.password.random {
 		password := paw.NewRandomPassword()
 		var err error
 		password.Value, err = password.Pwgen()
 		return password, err
 	}
-	if cmd.passwordStdin {
+	if cmd.password.stdin {
 		password := paw.NewCustomPassword()
 		var err error
 		password.Value, err = readAddSecret(cmd.input)

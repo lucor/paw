@@ -26,31 +26,16 @@ type AddCmd struct {
 	*command
 	sessionID string
 	itemPath
-	vaultKey       *paw.Key
-	importPath     string
-	tags           []string
-	username       string
-	loginURL       string
-	usernameSet    bool
-	urlSet         bool
-	randomPassword bool
-	passwordStdin  bool
-	totpStdin      bool
-	addToAgent     bool
-	addToAgentSet  bool
-	apiKeyStdin    bool
-	apiUsername    string
-	apiUsernameSet bool
-	apiKeyType     string
-	apiKeyTypeSet  bool
-	apiURL         string
-	apiURLSet      bool
-	validFrom      string
-	validFromSet   bool
-	expiryDate     string
-	expiryDateSet  bool
-	wizard         bool
-	input          io.Reader
+	vaultKey  *paw.Key
+	tags      []string
+	username  *string
+	loginURL  *string
+	password  passwordOptions
+	sshKey    addSSHKeyOptions
+	apiKey    apiKeyOptions
+	totpStdin bool
+	wizard    bool
+	input     io.Reader
 }
 
 // newAddCommand constructs the item-add command.

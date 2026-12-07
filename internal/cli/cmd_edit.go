@@ -33,22 +33,18 @@ type EditCmd struct {
 	remove        bool
 	tag           string
 	name          string
-	importPath    string
-	generateKey   bool
+	sshKey        editSSHKeyOptions
 	totpStdin     bool
 	passwordStdin bool
-	username      string
-	usernameSet   bool
-	apiKeyStdin   bool
-	apiKeyType    string
-	apiKeyTypeSet bool
-	apiURL        string
-	apiURLSet     bool
-	validFrom     string
-	validFromSet  bool
-	expiryDate    string
-	expiryDateSet bool
+	username      *string
+	apiKey        apiKeyOptions
 	input         io.Reader
+}
+
+// editSSHKeyOptions stores SSH key replacement flags.
+type editSSHKeyOptions struct {
+	importPath  string
+	generateKey bool
 }
 
 // newEditCommand constructs the item-edit command.
@@ -160,23 +156,19 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	generateKey := c.Bool("generate-key")
 	totpStdin := c.Bool("totp-stdin")
 	passwordStdin := c.Bool("password-stdin")
-	apiKeyStdin := c.Bool("key-stdin")
-	usernameSet := c.IsSet("username")
-	apiKeyTypeSet := c.IsSet("key-type")
-	apiURLSet := c.IsSet("url")
-	validFromSet := c.IsSet("valid-from")
-	expiryDateSet := c.IsSet("expiry-date")
-	if usernameSet && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
+	apiKeyOptions := parseAPIKeyOptions(c)
+	username := optionalStringFlag(c, "username")
+	if username != nil && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
 		return ctx, invalidArgumentsError("--username is only supported for login and API key items")
 	}
-	if (apiKeyStdin || apiKeyTypeSet || apiURLSet || validFromSet || expiryDateSet) && path.itemType != model.APIKeyItemType {
+	if !apiKeyOptions.isZero() && path.itemType != model.APIKeyItemType {
 		return ctx, invalidArgumentsError("API key flags are only supported for API key items")
 	}
-	if apiKeyStdin && (field != "" && !remove || totpStdin || passwordStdin) {
+	if apiKeyOptions.stdin && (field != "" && !remove || totpStdin || passwordStdin) {
 		return ctx, invalidArgumentsError("--key-stdin cannot be combined with --field, --totp-stdin, or --password-stdin")
 	}
 	sessionID := c.String("session")
-	if apiKeyStdin && sessionID == "" {
+	if apiKeyOptions.stdin && sessionID == "" {
 		return ctx, invalidArgumentsError("--key-stdin requires an active vault session")
 	}
 	if passwordStdin && path.itemType != model.LoginItemType && path.itemType != model.PasswordItemType {
@@ -209,23 +201,14 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.typeName = typeName
 	cmd.tag = tag
 	cmd.name = name
-	cmd.importPath = importPath
-	cmd.generateKey = generateKey
+	cmd.sshKey.importPath = importPath
+	cmd.sshKey.generateKey = generateKey
 	cmd.totpStdin = totpStdin
 	cmd.passwordStdin = passwordStdin
-	cmd.apiKeyStdin = apiKeyStdin
-	cmd.username = c.String("username")
-	cmd.usernameSet = usernameSet
-	cmd.apiKeyType = c.String("key-type")
-	cmd.apiKeyTypeSet = apiKeyTypeSet
-	cmd.apiURL = c.String("url")
-	cmd.apiURLSet = apiURLSet
-	cmd.validFrom = c.String("valid-from")
-	cmd.validFromSet = validFromSet
-	cmd.expiryDate = c.String("expiry-date")
-	cmd.expiryDateSet = expiryDateSet
+	cmd.username = username
+	cmd.apiKey = apiKeyOptions
 	cmd.remove = remove
-	if field != "" && !remove || totpStdin || passwordStdin || apiKeyStdin {
+	if field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin {
 		cmd.input = c.Reader
 	}
 	return ctx, nil
@@ -239,7 +222,7 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		return err
 	}
 	var key *paw.Key
-	if cmd.apiKeyStdin {
+	if cmd.apiKey.stdin {
 		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)
 		if resolveErr != nil {
 			return resolveErr
@@ -270,16 +253,16 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if cmd.name != "" {
 		err = cmd.renameItem(item, vault, cmd.name)
 	}
-	if err == nil && cmd.usernameSet && cmd.itemType == model.LoginItemType {
-		err = cmd.editUsername(item, cmd.username)
+	if err == nil && cmd.username != nil && cmd.itemType == model.LoginItemType {
+		err = cmd.editUsername(item, *cmd.username)
 	}
 	if err == nil && cmd.passwordStdin {
 		err = cmd.editPasswordFromStdin(item)
 	}
-	if err == nil && cmd.itemType == model.APIKeyItemType && (cmd.apiKeyStdin || cmd.usernameSet || cmd.apiKeyTypeSet || cmd.apiURLSet || cmd.validFromSet || cmd.expiryDateSet) {
+	if err == nil && cmd.itemType == model.APIKeyItemType && (cmd.username != nil || !cmd.apiKey.isZero()) {
 		err = cmd.editAPIKeyFlags(item)
 	}
-	if err == nil && (cmd.importPath != "" || cmd.generateKey) {
+	if err == nil && !cmd.sshKey.isZero() {
 		err = cmd.replaceSSHKey(item)
 	}
 	if err == nil && cmd.totpStdin {
@@ -290,20 +273,7 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	} else if err == nil && !cmd.hasScriptedEdits() && cmd.prompter.interactive {
 		err = cmd.editInteractive(item, vault)
 	} else if err == nil && !cmd.hasScriptedEdits() {
-		switch cmd.itemType {
-		case model.LoginItemType:
-			err = cmd.editLogin(item)
-		case model.PasswordItemType:
-			err = cmd.editPassword(item)
-		case model.NoteItemType:
-			err = cmd.editNote(item)
-		case model.SSHKeyItemType:
-			err = cmd.editSSHKey(item)
-		case model.APIKeyItemType:
-			err = cmd.editAPIKey(item)
-		default:
-			return fmt.Errorf("unsupported item type: %q", cmd.itemType)
-		}
+		err = cmd.editStandardFields(item)
 	}
 	if err != nil {
 		return err
@@ -413,7 +383,12 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.
 func (cmd *EditCmd) hasScriptedEdits() bool {
-	return cmd.name != "" || cmd.usernameSet || cmd.passwordStdin || cmd.apiKeyStdin || cmd.apiKeyTypeSet || cmd.apiURLSet || cmd.validFromSet || cmd.expiryDateSet || cmd.importPath != "" || cmd.generateKey || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+}
+
+// isZero reports whether no SSH key replacement was requested.
+func (options editSSHKeyOptions) isZero() bool {
+	return options == (editSSHKeyOptions{})
 }
 
 // renameItem updates the item title and records the change in its vault.
@@ -470,7 +445,7 @@ func (cmd *EditCmd) replaceSSHKey(item *model.Item) error {
 	var passphrase string
 	var privateKey crypto.PrivateKey
 	var publicKey ssh.PublicKey
-	if cmd.generateKey {
+	if cmd.sshKey.generateKey {
 		generated, err := cmd.generateSSHKey()
 		if err != nil {
 			return err
@@ -481,7 +456,7 @@ func (cmd *EditCmd) replaceSSHKey(item *model.Item) error {
 		}
 		privateKey, publicKey = parsed.PrivateKey(), parsed.PublicKey()
 	} else {
-		data, err := cmd.readFile(cmd.importPath)
+		data, err := cmd.readFile(cmd.sshKey.importPath)
 		if err != nil {
 			return fmt.Errorf("cannot read SSH key file: %w", err)
 		}
@@ -551,20 +526,7 @@ func (cmd *EditCmd) editInteractive(item *model.Item, vault *model.Vault) error 
 			if err := cmd.renameItem(item, vault, name); err != nil {
 				return err
 			}
-			switch cmd.itemType {
-			case model.LoginItemType:
-				editErr = cmd.editLogin(item)
-			case model.PasswordItemType:
-				editErr = cmd.editPassword(item)
-			case model.NoteItemType:
-				editErr = cmd.editNote(item)
-			case model.SSHKeyItemType:
-				editErr = cmd.editSSHKey(item)
-			case model.APIKeyItemType:
-				editErr = cmd.editAPIKey(item)
-			default:
-				editErr = fmt.Errorf("unsupported item type: %q", cmd.itemType)
-			}
+			editErr = cmd.editStandardFields(item)
 		case "Custom fields":
 			editErr = cmd.editCustomInteractive(item)
 		case "Tags":
@@ -575,6 +537,24 @@ func (cmd *EditCmd) editInteractive(item *model.Item, vault *model.Vault) error 
 		if editErr != nil {
 			return editErr
 		}
+	}
+}
+
+// editStandardFields dispatches to the editor for the item's standard fields.
+func (cmd *EditCmd) editStandardFields(item *model.Item) error {
+	switch cmd.itemType {
+	case model.LoginItemType:
+		return cmd.editLogin(item)
+	case model.PasswordItemType:
+		return cmd.editPassword(item)
+	case model.NoteItemType:
+		return cmd.editNote(item)
+	case model.SSHKeyItemType:
+		return cmd.editSSHKey(item)
+	case model.APIKeyItemType:
+		return cmd.editAPIKey(item)
+	default:
+		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}
 }
 

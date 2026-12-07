@@ -16,27 +16,27 @@ func (cmd *EditCmd) editAPIKeyFlags(item *model.Item) error {
 	if err != nil {
 		return err
 	}
-	if cmd.apiKeyStdin {
+	if cmd.apiKey.stdin {
 		value, err := readAddSecret(cmd.input)
 		if err != nil {
 			return fmt.Errorf("read API key from stdin: %w", err)
 		}
 		setAPIKeyField(&credential.Key, value, cxf.FieldTypeConcealedString, false)
 	}
-	if cmd.usernameSet {
-		setAPIKeyField(&credential.Username, cmd.username, cxf.FieldTypeString, cmd.username == "")
+	if cmd.username != nil {
+		setAPIKeyField(&credential.Username, *cmd.username, cxf.FieldTypeString, *cmd.username == "")
 	}
-	if cmd.apiKeyTypeSet {
-		setAPIKeyField(&credential.KeyType, cmd.apiKeyType, cxf.FieldTypeString, cmd.apiKeyType == "")
+	if cmd.apiKey.keyType != nil {
+		setAPIKeyField(&credential.KeyType, *cmd.apiKey.keyType, cxf.FieldTypeString, *cmd.apiKey.keyType == "")
 	}
-	if cmd.apiURLSet {
-		setAPIKeyField(&credential.URL, cmd.apiURL, cxf.FieldTypeString, cmd.apiURL == "")
+	if cmd.apiKey.url != nil {
+		setAPIKeyField(&credential.URL, *cmd.apiKey.url, cxf.FieldTypeString, *cmd.apiKey.url == "")
 	}
-	if cmd.validFromSet {
-		setAPIKeyField(&credential.ValidFrom, cmd.validFrom, cxf.FieldTypeDate, cmd.validFrom == "")
+	if cmd.apiKey.validFrom != nil {
+		setAPIKeyField(&credential.ValidFrom, *cmd.apiKey.validFrom, cxf.FieldTypeDate, *cmd.apiKey.validFrom == "")
 	}
-	if cmd.expiryDateSet {
-		setAPIKeyField(&credential.ExpiryDate, cmd.expiryDate, cxf.FieldTypeDate, cmd.expiryDate == "")
+	if cmd.apiKey.expiryDate != nil {
+		setAPIKeyField(&credential.ExpiryDate, *cmd.apiKey.expiryDate, cxf.FieldTypeDate, *cmd.apiKey.expiryDate == "")
 	}
 	return item.SetAPIKey(index, credential)
 }

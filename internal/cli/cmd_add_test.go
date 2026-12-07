@@ -243,6 +243,39 @@ func TestAddSSHKeyRegistersEnabledKeyForSession(t *testing.T) {
 	}
 }
 
+// TestAddSSHKeyExplicitFalseAgentFlagSkipsPrompt distinguishes an explicit false from an omitted flag.
+func TestAddSSHKeyExplicitFalseAgentFlagSkipsPrompt(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		flag        string
+		input       string
+		wantEnabled bool
+	}{
+		{name: "omitted flag prompts", input: "y\n", wantEnabled: true},
+		{name: "explicit false skips prompt", flag: "--add-to-agent=false"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			base.prompter = testInteractivePrompter(t, testCase.input)
+			args := []string{"add", "--session", "active", "ssh-key"}
+			if testCase.flag != "" {
+				args = append(args, testCase.flag)
+			}
+			args = append(args, "Personal", "Deploy")
+			_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+			require.NoError(t, err)
+
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("Deploy", model.SSHKeyItemType)
+			require.NoError(t, err)
+			item, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantEnabled, item.Metadata.AddToAgent)
+		})
+	}
+}
+
 func TestAddInteractiveSelection(t *testing.T) {
 	base, vault := addTestCommand(t)
 	// Select the first vault and the Note type, then give the item a name.
