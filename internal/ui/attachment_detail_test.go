@@ -220,9 +220,15 @@ func TestApplicationItemDetailSavesAttachmentThroughPicker(t *testing.T) {
 
 // TestApplicationItemDetailUnsupportedAttachmentActions verifies unsupported items have no attachment controls in the application view.
 func TestApplicationItemDetailUnsupportedAttachmentActions(t *testing.T) {
-	for _, kind := range []string{"password", "ssh"} {
+	for _, kind := range []string{"password", "ssh", "api_key"} {
 		t.Run(kind, func(t *testing.T) {
-			item := detailItemFixture(t, kind)
+			var item *model.Item
+			switch kind {
+			case "api_key":
+				item = apiKeyEditorFixture(t)
+			default:
+				item = detailItemFixture(t, kind)
+			}
 			application, window, store, vault := newAttachmentApplication(t, item)
 			storedItem, err := store.LoadItem(vault, item.ID)
 			require.NoError(t, err)

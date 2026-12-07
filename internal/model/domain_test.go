@@ -20,6 +20,7 @@ func TestItemTypeCompatibility(t *testing.T) {
 		{PasswordItemType, 4, "password"},
 		{LoginItemType, 8, "login"},
 		{SSHKeyItemType, 16, "ssh_key"},
+		{APIKeyItemType, 32, "api_key"},
 	} {
 		require.Equal(t, test.value, int(test.kind))
 		kind, err := ItemTypeFromString(test.name)
@@ -67,6 +68,7 @@ func TestItemTypeIsZero(t *testing.T) {
 		{itemType: PasswordItemType},
 		{itemType: LoginItemType},
 		{itemType: SSHKeyItemType},
+		{itemType: APIKeyItemType},
 		{itemType: 0, want: true},
 		{itemType: 1, want: true},
 	} {

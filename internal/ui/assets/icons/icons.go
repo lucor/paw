@@ -52,6 +52,8 @@ var (
 	ScrollText = themed("scroll-text")
 	// Code identifies the source code.
 	Code = themed("code")
+	// APIKey identifies API keys.
+	APIKey = themed("code-xml")
 	// Bug identifies issue reporting.
 	Bug = themed("bug")
 	// CircleX marks a failed operation.

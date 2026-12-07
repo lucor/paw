@@ -255,6 +255,8 @@ func syncReviewItemIcon(itemType model.ItemType) fyne.Resource {
 		return icons.Password
 	case model.NoteItemType:
 		return icons.Note
+	case model.APIKeyItemType:
+		return icons.APIKey
 	case model.SSHKeyItemType:
 		return icons.SSH
 	default:

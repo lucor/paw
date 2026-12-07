@@ -26,12 +26,14 @@ type Credentials struct {
 	TOTPIndex      int
 	SSHKey         *cxf.SSHKey
 	SSHKeyIndex    int
+	APIKey         *cxf.APIKey
+	APIKeyIndex    int
 	CustomFields   []CustomFieldsGroup
 }
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.
 func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
-	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1}
+	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1}
 	for index, raw := range raws {
 		typeName, err := cxf.CredentialTypeOf(raw)
 		if err != nil {
@@ -78,6 +80,16 @@ func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 			}
 			decoded.SSHKey = &credential
 			decoded.SSHKeyIndex = index
+		case cxf.CredentialTypeAPIKey:
+			if decoded.APIKey != nil {
+				continue
+			}
+			var credential cxf.APIKey
+			if err := json.Unmarshal(raw, &credential); err != nil {
+				return decoded, err
+			}
+			decoded.APIKey = &credential
+			decoded.APIKeyIndex = index
 		case cxf.CredentialTypeCustomFields:
 			var credential cxf.CustomFields
 			if err := json.Unmarshal(raw, &credential); err != nil {
@@ -87,6 +99,59 @@ func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 		}
 	}
 	return decoded, nil
+}
+
+// APIKey reads the first API key credential and its position.
+func (item *Item) APIKey() (cxf.APIKey, int, error) {
+	decoded, err := DecodeCredentials(item.Credentials)
+	if decoded.APIKey == nil {
+		return cxf.APIKey{}, -1, err
+	}
+	return *decoded.APIKey, decoded.APIKeyIndex, err
+}
+
+// SetAPIKey replaces or appends an API key credential.
+func (item *Item) SetAPIKey(index int, credential cxf.APIKey) error {
+	if index < -1 || index >= len(item.Credentials) {
+		return errors.New("credential index out of range")
+	}
+	if err := credential.Validate(); err != nil {
+		return fmt.Errorf("invalid API key credential: %w", err)
+	}
+	encoded, err := json.Marshal(credential, json.Deterministic(true))
+	if err != nil {
+		return errors.New("cannot encode API key credential")
+	}
+	if index < 0 {
+		item.Credentials = append(item.Credentials, encoded)
+		return nil
+	}
+	typeName, err := cxf.CredentialTypeOf(item.Credentials[index])
+	if err != nil {
+		return err
+	}
+	if typeName != cxf.CredentialTypeAPIKey {
+		return errors.New("credential at index is not an API key")
+	}
+	var previous cxf.APIKey
+	if err := json.Unmarshal(item.Credentials[index], &previous); err != nil {
+		return err
+	}
+	previousEncoded, err := json.Marshal(previous, json.Deterministic(true))
+	if err != nil {
+		return errors.New("cannot encode existing API key credential")
+	}
+	if string(previousEncoded) == string(encoded) {
+		return nil
+	}
+	encoded, err = preserveCredentialUnknown(item.Credentials[index], encoded, []string{
+		"type", "key", "username", "keyType", "url", "validFrom", "expiryDate",
+	})
+	if err != nil {
+		return fmt.Errorf("cannot preserve API key properties: %w", err)
+	}
+	item.Credentials[index] = encoded
+	return nil
 }
 
 // CustomFields returns every custom-fields credential in item order.

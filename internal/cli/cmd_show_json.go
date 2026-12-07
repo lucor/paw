@@ -57,6 +57,29 @@ func (item showJSON) MarshalJSON() ([]byte, error) {
 	if decoded.Note != nil {
 		output["note"] = decoded.Note.Content.Value
 	}
+	if decoded.APIKey != nil {
+		credential := decoded.APIKey
+		apiKey := make(map[string]any)
+		if credential.Key != nil {
+			apiKey["key"] = credential.Key.Value
+		}
+		if credential.Username != nil {
+			apiKey["username"] = credential.Username.Value
+		}
+		if credential.KeyType != nil {
+			apiKey["keyType"] = credential.KeyType.Value
+		}
+		if credential.URL != nil {
+			apiKey["url"] = credential.URL.Value
+		}
+		if credential.ValidFrom != nil {
+			apiKey["validFrom"] = credential.ValidFrom.Value
+		}
+		if credential.ExpiryDate != nil {
+			apiKey["expiryDate"] = credential.ExpiryDate.Value
+		}
+		output["apiKey"] = apiKey
+	}
 	if decoded.SSHKey != nil {
 		key := decoded.SSHKey
 		privateKey, publicKey, fingerprint, err := model.FormatSSHKey(*key)

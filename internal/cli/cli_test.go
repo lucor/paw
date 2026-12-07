@@ -166,7 +166,7 @@ func TestAllCommandHelp(t *testing.T) {
 	paths := [][]string{
 		{"attachment"}, {"attachment", "add"}, {"attachment", "list"}, {"attachment", "save"}, {"attachment", "remove"},
 		{"agent"}, {"agent", "start"}, {"agent", "sessions"},
-		{"add"}, {"add", "login"}, {"add", "password"}, {"add", "note"}, {"add", "ssh-key"},
+		{"add"}, {"add", "login"}, {"add", "password"}, {"add", "note"}, {"add", "ssh-key"}, {"add", "api-key"},
 		{"edit"}, {"export"}, {"history"}, {"history", "list"}, {"history", "show"}, {"history", "restore"},
 		{"init"}, {"ls"}, {"lock"}, {"pwgen"}, {"pwgen", "random"}, {"pwgen", "passphrase"}, {"pwgen", "pin"},
 		{"rm"}, {"restore"}, {"show"}, {"sync"}, {"unlock"}, {"version"},

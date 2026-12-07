@@ -38,6 +38,17 @@ type AddCmd struct {
 	totpStdin      bool
 	addToAgent     bool
 	addToAgentSet  bool
+	apiKeyStdin    bool
+	apiUsername    string
+	apiUsernameSet bool
+	apiKeyType     string
+	apiKeyTypeSet  bool
+	apiURL         string
+	apiURLSet      bool
+	validFrom      string
+	validFromSet   bool
+	expiryDate     string
+	expiryDateSet  bool
 	wizard         bool
 	input          io.Reader
 }
@@ -56,6 +67,7 @@ func newAddCommand(base *command) *urfave.Command {
 			newAddPasswordCommand(base),
 			newAddNoteCommand(base),
 			newAddSSHKeyCommand(base),
+			newAddAPIKeyCommand(base),
 		},
 		Flags: []urfave.Flag{
 			sessionFlag(),
@@ -151,6 +163,8 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		item, err = cmd.newLogin()
 	case model.SSHKeyItemType:
 		item, err = cmd.newSSHKey()
+	case model.APIKeyItemType:
+		item, err = cmd.newAPIKey()
 	default:
 		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}
@@ -210,7 +224,7 @@ func (cmd *AddCmd) selectItem() error {
 	}
 	cmd.vaultKey = key
 	var types []huh.Option[model.ItemType]
-	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType} {
+	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType} {
 		types = append(types, huh.NewOption(kind.Label(), kind))
 	}
 	if err := cmd.prompter.runHuh(huh.NewSelect[model.ItemType]().Title("Item type").Options(types...).Value(&cmd.itemType)); err != nil {

@@ -48,7 +48,7 @@ func (base *command) completeVaults(itemPath bool) urfave.ShellCompleteFunc {
 				fmt.Fprintln(out, vault.Name)
 				continue
 			}
-			for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType} {
+			for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType} {
 				fmt.Fprintf(out, "%s/%s/\n", vault.Name, kind)
 			}
 		}

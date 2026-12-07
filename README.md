@@ -43,7 +43,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 * Browser extension autofill
 * CXF import from other password managers
-* Support for more CXF credential types, including passkeys, credit cards, API keys, Wi-Fi credentials, and identity documents
+* Support for more CXF credential types, including passkeys, credit cards, Wi-Fi credentials, and identity documents
 * Email masking support
 
 ## Installation
@@ -161,7 +161,7 @@ Details: [Vault encryption](https://paw.pm/docs/security/vault-encryption/) and 
 
 ### Items
 
-Paw supports Login, Password, Secure note, and SSH key items, with item history and encrypted file attachments.
+Paw supports Login, Password, Secure note, SSH key, and API key items, with item history and encrypted file attachments.
 
 Details: [Items and history](https://paw.pm/docs/data/items-history/).
 

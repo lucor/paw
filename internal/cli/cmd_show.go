@@ -306,6 +306,33 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 		if err := cmd.Printf("Add to agent: %s\n", addToAgent); err != nil {
 			return err
 		}
+	case model.APIKeyItemType:
+		credential, _, err := item.APIKey()
+		if err != nil {
+			return err
+		}
+		apiKey := ""
+		if credential.Key != nil && credential.Key.Value != "" {
+			apiKey = secretValue(credential.Key.Value, cmd.reveal)
+		}
+		if err := cmd.Printf("API key: %s\n", safeTerminalText(apiKey)); err != nil {
+			return err
+		}
+		if err := cmd.Printf("Username: %s\n", safeTerminalText(editableDisplayValue(credential.Username, cmd.reveal))); err != nil {
+			return err
+		}
+		if err := cmd.Printf("Key type: %s\n", safeTerminalText(editableDisplayValue(credential.KeyType, cmd.reveal))); err != nil {
+			return err
+		}
+		if err := cmd.Printf("URL: %s\n", safeTerminalText(editableDisplayValue(credential.URL, cmd.reveal))); err != nil {
+			return err
+		}
+		if err := cmd.Printf("Valid from: %s\n", safeTerminalText(editableDisplayValue(credential.ValidFrom, cmd.reveal))); err != nil {
+			return err
+		}
+		if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(editableDisplayValue(credential.ExpiryDate, cmd.reveal))); err != nil {
+			return err
+		}
 	case model.NoteItemType:
 		note, _, err := item.Note()
 		if err != nil {
@@ -452,6 +479,15 @@ func itemDefaultSecret(item *model.Item, itemType model.ItemType) (string, strin
 		}
 		privateKey, _, _, err := model.FormatSSHKey(credential)
 		return privateKey, "private key", err
+	case model.APIKeyItemType:
+		credential, _, err := item.APIKey()
+		if err != nil {
+			return "", "", err
+		}
+		if credential.Key == nil || credential.Key.Value == "" {
+			return "", "", fmt.Errorf("item has no default copyable secret")
+		}
+		return credential.Key.Value, "API key", nil
 	default:
 		return "", "", fmt.Errorf("item has no default copyable secret")
 	}
@@ -529,6 +565,29 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		if credential, _, err := item.BasicAuth(); err == nil && credential.Password != nil {
 			add("password", credential.Password.Value)
 			add("passphrase", credential.Password.Value)
+		}
+	case model.APIKeyItemType:
+		credential, _, err := item.APIKey()
+		if err != nil {
+			return "", err
+		}
+		if credential.Key != nil {
+			add("api key", credential.Key.Value)
+		}
+		if credential.Username != nil {
+			add("username", credential.Username.Value)
+		}
+		if credential.KeyType != nil {
+			add("key type", credential.KeyType.Value)
+		}
+		if credential.URL != nil {
+			add("url", credential.URL.Value)
+		}
+		if credential.ValidFrom != nil {
+			add("valid from", credential.ValidFrom.Value)
+		}
+		if credential.ExpiryDate != nil {
+			add("expiry date", credential.ExpiryDate.Value)
 		}
 	}
 	for _, raw := range item.Credentials {

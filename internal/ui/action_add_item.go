@@ -6,6 +6,7 @@ package ui
 import (
 	"fmt"
 
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 )
@@ -27,6 +28,8 @@ func newItemTemplate(itemType model.ItemType) (*model.Item, error) {
 		}
 		credential.KeyComment = "SSH key"
 		return model.NewSSHKey("", credential, "", settings)
+	case model.APIKeyItemType:
+		return model.NewAPIKey("", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 	default:
 		return nil, fmt.Errorf("unsupported item type %d", itemType)
 	}

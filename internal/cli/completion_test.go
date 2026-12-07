@@ -28,6 +28,7 @@ func TestVaultCompletion(t *testing.T) {
 	}{
 		{args: []string{"unlock"}, want: "Personal Vault\n"},
 		{args: []string{"show"}, want: "Personal Vault/login/\n"},
+		{args: []string{"show"}, want: "Personal Vault/api_key/\n"},
 		{args: []string{"edit"}, want: "Personal Vault/note/\n"},
 		{args: []string{"add", "login"}, want: "Personal Vault\n"},
 		{args: []string{"unlock", "--life"}, want: "--lifetime"},

@@ -348,6 +348,9 @@ type addSSHKeyCall struct {
 
 // Key returns the test vault key for the active session.
 func (a addTestAgent) Key(_ string, session string) (*paw.Key, error) {
+	if session == "invalid" {
+		return nil, errors.New("session invalid")
+	}
 	if session != "active" {
 		return nil, errors.New("session expired")
 	}

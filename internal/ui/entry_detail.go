@@ -82,6 +82,8 @@ func newEntryDetailWithActions(
 		resource = icons.Note
 	case model.SSHKeyItemType:
 		resource = icons.SSH
+	case model.APIKeyItemType:
+		resource = icons.APIKey
 	default:
 		return nil, nil, fmt.Errorf("unsupported entry category")
 	}
@@ -114,6 +116,15 @@ func newEntryDetailWithActions(
 			return nil, nil, err
 		}
 		bodyObjects = append(bodyObjects, sshDetails...)
+		clearSensitive = append(clearSensitive, secrets...)
+	} else if item.Metadata.Type == model.APIKeyItemType {
+		if decoded.APIKey == nil {
+			return nil, nil, fmt.Errorf("API key credential is missing")
+		}
+		apiKeyDetails, secrets := detailAPIKey(*decoded.APIKey)
+		if apiKeyDetails != nil {
+			bodyObjects = append(bodyObjects, apiKeyDetails)
+		}
 		clearSensitive = append(clearSensitive, secrets...)
 	} else {
 		if auth := decoded.BasicAuth; auth != nil {
@@ -265,6 +276,42 @@ func newEntryDetailWithActions(
 	bodyScroll = container.NewVScroll(body)
 	detailPage = newSecondaryPage(header, nil, bodyScroll)
 	return detailPage, clear, nil
+}
+
+func detailAPIKey(credential cxf.APIKey) (fyne.CanvasObject, []*detailSecret) {
+	var fields []fyne.CanvasObject
+	var secrets []*detailSecret
+	if credential.Key != nil {
+		field, secret := detailSecretField("API key", credential.Key.Value)
+		if field != nil {
+			fields = append(fields, field)
+			secrets = append(secrets, secret)
+		}
+	}
+	for _, value := range []struct {
+		label string
+		field *cxf.EditableField
+	}{
+		{label: "Username", field: credential.Username},
+		{label: "Key type", field: credential.KeyType},
+		{label: "URL", field: credential.URL},
+		{label: "Valid from", field: credential.ValidFrom},
+		{label: "Expiry date", field: credential.ExpiryDate},
+	} {
+		if value.field == nil || value.field.Value == "" {
+			continue
+		}
+		label := value.label
+		fieldValue := value.field.Value
+		text := newText(fieldValue, bodyStyle)
+		text.Wrapping = fyne.TextWrapBreak
+		copy := newIconButton("Copy "+label, icons.Copy, func() { detailCopy(label, fieldValue) })
+		fields = append(fields, newDetailField(label, text, copy))
+	}
+	if len(fields) == 0 {
+		return nil, secrets
+	}
+	return container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNamePadding)), fields...), secrets
 }
 
 func detailSSHKey(window fyne.Window, title string, credential cxf.SSHKey, passphrase *cxf.BasicAuth, openFullValue func(string, string, bool, func(string))) ([]fyne.CanvasObject, []*detailSecret, error) {

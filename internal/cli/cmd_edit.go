@@ -39,6 +39,15 @@ type EditCmd struct {
 	passwordStdin bool
 	username      string
 	usernameSet   bool
+	apiKeyStdin   bool
+	apiKeyType    string
+	apiKeyTypeSet bool
+	apiURL        string
+	apiURLSet     bool
+	validFrom     string
+	validFromSet  bool
+	expiryDate    string
+	expiryDateSet bool
 	input         io.Reader
 }
 
@@ -49,7 +58,7 @@ func newEditCommand(base *command) *urfave.Command {
 		Name:        "edit",
 		Usage:       "Edit an item",
 		ArgsUsage:   "VAULT/TYPE/ITEM",
-		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --input and --generate-key. --password-stdin and --totp-stdin read secrets from stdin.",
+		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --input and --generate-key. API keys support --key-stdin and API key field flags. --password-stdin and --totp-stdin read secrets from stdin.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
 			&urfave.StringFlag{
@@ -85,8 +94,13 @@ func newEditCommand(base *command) *urfave.Command {
 				Name:  "totp-stdin",
 				Usage: "Read a Base32 authenticator secret from stdin",
 			},
-			&urfave.StringFlag{Name: "username", Usage: "Set the login username"},
+			&urfave.StringFlag{Name: "username", Usage: "Set the login or API key username"},
 			&urfave.BoolFlag{Name: "password-stdin", Usage: "Read the replacement password from stdin"},
+			&urfave.BoolFlag{Name: "key-stdin", Usage: "Read the replacement API key from stdin"},
+			&urfave.StringFlag{Name: "key-type", Usage: "Set the API key type"},
+			&urfave.StringFlag{Name: "url", Usage: "Set the API endpoint URL"},
+			&urfave.StringFlag{Name: "valid-from", Usage: "Set the API key valid-from date"},
+			&urfave.StringFlag{Name: "expiry-date", Usage: "Set the API key expiry date"},
 		},
 		OnUsageError: onUsageError,
 	}
@@ -146,9 +160,24 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	generateKey := c.Bool("generate-key")
 	totpStdin := c.Bool("totp-stdin")
 	passwordStdin := c.Bool("password-stdin")
+	apiKeyStdin := c.Bool("key-stdin")
 	usernameSet := c.IsSet("username")
-	if usernameSet && path.itemType != model.LoginItemType {
-		return ctx, invalidArgumentsError("--username is only supported for login items")
+	apiKeyTypeSet := c.IsSet("key-type")
+	apiURLSet := c.IsSet("url")
+	validFromSet := c.IsSet("valid-from")
+	expiryDateSet := c.IsSet("expiry-date")
+	if usernameSet && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
+		return ctx, invalidArgumentsError("--username is only supported for login and API key items")
+	}
+	if (apiKeyStdin || apiKeyTypeSet || apiURLSet || validFromSet || expiryDateSet) && path.itemType != model.APIKeyItemType {
+		return ctx, invalidArgumentsError("API key flags are only supported for API key items")
+	}
+	if apiKeyStdin && (field != "" && !remove || totpStdin || passwordStdin) {
+		return ctx, invalidArgumentsError("--key-stdin cannot be combined with --field, --totp-stdin, or --password-stdin")
+	}
+	sessionID := c.String("session")
+	if apiKeyStdin && sessionID == "" {
+		return ctx, invalidArgumentsError("--key-stdin requires an active vault session")
 	}
 	if passwordStdin && path.itemType != model.LoginItemType && path.itemType != model.PasswordItemType {
 		return ctx, invalidArgumentsError("--password-stdin is only supported for login and password items")
@@ -175,7 +204,7 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 		return ctx, invalidArgumentsError("--generate-key cannot be combined with --remove")
 	}
 	cmd.itemPath = path
-	cmd.sessionID = c.String("session")
+	cmd.sessionID = sessionID
 	cmd.field = field
 	cmd.typeName = typeName
 	cmd.tag = tag
@@ -184,10 +213,19 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.generateKey = generateKey
 	cmd.totpStdin = totpStdin
 	cmd.passwordStdin = passwordStdin
+	cmd.apiKeyStdin = apiKeyStdin
 	cmd.username = c.String("username")
 	cmd.usernameSet = usernameSet
+	cmd.apiKeyType = c.String("key-type")
+	cmd.apiKeyTypeSet = apiKeyTypeSet
+	cmd.apiURL = c.String("url")
+	cmd.apiURLSet = apiURLSet
+	cmd.validFrom = c.String("valid-from")
+	cmd.validFromSet = validFromSet
+	cmd.expiryDate = c.String("expiry-date")
+	cmd.expiryDateSet = expiryDateSet
 	cmd.remove = remove
-	if field != "" && !remove || totpStdin || passwordStdin {
+	if field != "" && !remove || totpStdin || passwordStdin || apiKeyStdin {
 		cmd.input = c.Reader
 	}
 	return ctx, nil
@@ -200,7 +238,20 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-	key, err := cmd.loadVaultKey(cmd.vaultName, cmd.sessionID)
+	var key *paw.Key
+	if cmd.apiKeyStdin {
+		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		cmd.vaultID = info.ID
+		key, err = cmd.loadVaultKeyWithSession(info.ID, cmd.sessionID)
+		if err != nil {
+			return fmt.Errorf("could not use vault session: %w", err)
+		}
+	} else {
+		key, err = cmd.loadVaultKey(cmd.vaultName, cmd.sessionID)
+	}
 	if err != nil {
 		return err
 	}
@@ -219,11 +270,14 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if cmd.name != "" {
 		err = cmd.renameItem(item, vault, cmd.name)
 	}
-	if err == nil && cmd.usernameSet {
+	if err == nil && cmd.usernameSet && cmd.itemType == model.LoginItemType {
 		err = cmd.editUsername(item, cmd.username)
 	}
 	if err == nil && cmd.passwordStdin {
 		err = cmd.editPasswordFromStdin(item)
+	}
+	if err == nil && cmd.itemType == model.APIKeyItemType && (cmd.apiKeyStdin || cmd.usernameSet || cmd.apiKeyTypeSet || cmd.apiURLSet || cmd.validFromSet || cmd.expiryDateSet) {
+		err = cmd.editAPIKeyFlags(item)
 	}
 	if err == nil && (cmd.importPath != "" || cmd.generateKey) {
 		err = cmd.replaceSSHKey(item)
@@ -245,6 +299,8 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 			err = cmd.editNote(item)
 		case model.SSHKeyItemType:
 			err = cmd.editSSHKey(item)
+		case model.APIKeyItemType:
+			err = cmd.editAPIKey(item)
 		default:
 			return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 		}
@@ -357,7 +413,7 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.
 func (cmd *EditCmd) hasScriptedEdits() bool {
-	return cmd.name != "" || cmd.usernameSet || cmd.passwordStdin || cmd.importPath != "" || cmd.generateKey || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+	return cmd.name != "" || cmd.usernameSet || cmd.passwordStdin || cmd.apiKeyStdin || cmd.apiKeyTypeSet || cmd.apiURLSet || cmd.validFromSet || cmd.expiryDateSet || cmd.importPath != "" || cmd.generateKey || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
 }
 
 // renameItem updates the item title and records the change in its vault.
@@ -504,6 +560,8 @@ func (cmd *EditCmd) editInteractive(item *model.Item, vault *model.Vault) error 
 				editErr = cmd.editNote(item)
 			case model.SSHKeyItemType:
 				editErr = cmd.editSSHKey(item)
+			case model.APIKeyItemType:
+				editErr = cmd.editAPIKey(item)
 			default:
 				editErr = fmt.Errorf("unsupported item type: %q", cmd.itemType)
 			}

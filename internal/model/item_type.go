@@ -21,6 +21,8 @@ const (
 	LoginItemType
 	// SSHKeyItemType is the SSH Key Item type
 	SSHKeyItemType
+	// APIKeyItemType is the API key Item type
+	APIKeyItemType
 )
 
 // Label returns the item type label used in the UI
@@ -34,6 +36,8 @@ func (it ItemType) Label() string {
 		return "Login"
 	case SSHKeyItemType:
 		return "SSH key"
+	case APIKeyItemType:
+		return "API key"
 	}
 	return "Invalid item type"
 }
@@ -49,13 +53,15 @@ func (it ItemType) String() string {
 		return "login"
 	case SSHKeyItemType:
 		return "ssh_key"
+	case APIKeyItemType:
+		return "api_key"
 	}
 	return "invalid"
 }
 
 // IsZero reports whether the item type has no recognized value.
 func (it ItemType) IsZero() bool {
-	return it != NoteItemType && it != PasswordItemType && it != LoginItemType && it != SSHKeyItemType
+	return it != NoteItemType && it != PasswordItemType && it != LoginItemType && it != SSHKeyItemType && it != APIKeyItemType
 }
 
 // ItemTypeFromString returns the item type from a string
@@ -71,6 +77,8 @@ func ItemTypeFromString(v string) (ItemType, error) {
 		itemType = PasswordItemType
 	case SSHKeyItemType.String():
 		itemType = SSHKeyItemType
+	case APIKeyItemType.String():
+		itemType = APIKeyItemType
 	default:
 		err = fmt.Errorf("invalid item type %q", v)
 	}

@@ -39,6 +39,7 @@ const (
 	EntryPassword EntryKind = "password"
 	EntryLogin    EntryKind = "login"
 	EntrySSH      EntryKind = "ssh"
+	EntryAPIKey   EntryKind = "api_key"
 )
 
 // EntryListOptions connects the list to vault navigation and saved filters.
@@ -240,7 +241,7 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	add := newIconButton("Add entry", icons.Plus, nil)
 	add.Importance = widget.LowImportance
 	add.OnTapped = func() {
-		items := make([]*fyne.MenuItem, 0, 4)
+		items := make([]*fyne.MenuItem, 0, 5)
 		for _, entry := range []struct {
 			kind EntryKind
 			name string
@@ -248,6 +249,7 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 		}{
 			{EntryNote, "Note", icons.Note}, {EntryPassword, "Password", icons.Password},
 			{EntryLogin, "Login", icons.Login}, {EntrySSH, "SSH key", icons.SSH},
+			{EntryAPIKey, "API key", icons.APIKey},
 		} {
 			kind := entry.kind
 			item := fyne.NewMenuItem(entry.name, func() { options.AddEntry(kind) })
