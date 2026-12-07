@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
@@ -69,10 +70,19 @@ func TestAddAPIKeyScriptedAndInteractive(t *testing.T) {
 
 	t.Run("interactive wizard", func(t *testing.T) {
 		base, vault := addTestCommand(t)
-		base.prompter = testInteractivePrompter(t, "1\n5\nService\nalice\nBearer\nhttps://api.example.test\n2026-01-02\n2027-03-04\nn\n")
+		base.prompter = testInteractivePrompter(t, "1\n5\nService\ny\nalice\nBearer\nhttps://api.example.test\n2026-01-02\n2027-03-04\nn\n")
+		var prompts strings.Builder
+		runForm := base.prompter.runForm
+		base.prompter.runForm = func(form *huh.Form) error {
+			form.Init()
+			prompts.WriteString(form.View())
+			return runForm(form)
+		}
 		base.prompter.readPassword = func() ([]byte, error) { return []byte("api-secret"), nil }
 		out, _, err := executeSubcommand(t, []string{"add", "--session", "active"}, newAddCommand, base, "")
 		require.NoError(t, err)
+		require.Contains(t, prompts.String(), "Valid from (YYYY-MM-DD)")
+		require.Contains(t, prompts.String(), "Expiry date (YYYY-MM-DD)")
 		loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 		require.NoError(t, err)
 		summary, err := loaded.FindItem("Service", model.APIKeyItemType)
@@ -83,6 +93,10 @@ func TestAddAPIKeyScriptedAndInteractive(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "api-secret", credential.Key.Value)
 		require.Equal(t, "alice", credential.Username.Value)
+		require.Equal(t, "Bearer", credential.KeyType.Value)
+		require.Equal(t, "https://api.example.test", credential.URL.Value)
+		require.Equal(t, "2026-01-02", credential.ValidFrom.Value)
+		require.Equal(t, "2027-03-04", credential.ExpiryDate.Value)
 		require.Equal(t, summary.ID+"\n", out)
 	})
 
@@ -100,6 +114,84 @@ func TestAddAPIKeyScriptedAndInteractive(t *testing.T) {
 		credential, _, err := item.APIKey()
 		require.NoError(t, err)
 		require.Nil(t, credential.Key)
+		require.Nil(t, credential.Username)
+		require.Nil(t, credential.KeyType)
+		require.Nil(t, credential.URL)
+		require.Nil(t, credential.ValidFrom)
+		require.Nil(t, credential.ExpiryDate)
+	})
+
+	t.Run("interactive additional fields declined while explicit flags are honored", func(t *testing.T) {
+		base, vault := addTestCommand(t)
+		base.prompter = testInteractivePrompter(t, "n\n")
+		base.prompter.readPassword = func() ([]byte, error) { return []byte("exact-api-key"), nil }
+		_, _, err := executeSubcommand(t, []string{"add", "--session", "active", "api-key", "--username", "flag-user", "Personal", "Service"}, newAddCommand, base, "")
+		require.NoError(t, err)
+		loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+		require.NoError(t, err)
+		summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+		require.NoError(t, err)
+		item, err := base.storage.LoadItem(loaded, summary.ID)
+		require.NoError(t, err)
+		credential, _, err := item.APIKey()
+		require.NoError(t, err)
+		require.Equal(t, "exact-api-key", credential.Key.Value)
+		require.Equal(t, "flag-user", credential.Username.Value)
+		require.Nil(t, credential.KeyType)
+		require.Nil(t, credential.URL)
+		require.Nil(t, credential.ValidFrom)
+		require.Nil(t, credential.ExpiryDate)
+	})
+
+	t.Run("accepted additional fields skip explicitly supplied empty flags", func(t *testing.T) {
+		base, vault := addTestCommand(t)
+		base.prompter = testInteractivePrompter(t, "y\nPrivate scheme\n2026-01-02\n2027-03-04\n")
+		base.prompter.readPassword = func() ([]byte, error) { return []byte("created-secret"), nil }
+		args := []string{
+			"add", "--session", "active", "api-key", "--username=", "--url=",
+			"Personal", "Service",
+		}
+		_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+		require.NoError(t, err)
+		loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+		require.NoError(t, err)
+		summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+		require.NoError(t, err)
+		item, err := base.storage.LoadItem(loaded, summary.ID)
+		require.NoError(t, err)
+		credential, _, err := item.APIKey()
+		require.NoError(t, err)
+		require.Equal(t, "created-secret", credential.Key.Value)
+		require.Nil(t, credential.Username)
+		require.Equal(t, "Private scheme", credential.KeyType.Value)
+		require.Nil(t, credential.URL)
+		require.Equal(t, "2026-01-02", credential.ValidFrom.Value)
+		require.Equal(t, "2027-03-04", credential.ExpiryDate.Value)
+	})
+
+	t.Run("all optional flags skip confirmation", func(t *testing.T) {
+		base, vault := addTestCommand(t)
+		base.prompter = testInteractivePrompter(t, "")
+		base.prompter.runForm = func(*huh.Form) error {
+			t.Fatal("unexpected prompt when all optional fields are supplied")
+			return nil
+		}
+		base.prompter.readPassword = func() ([]byte, error) { return []byte("all-flags-secret"), nil }
+		args := []string{
+			"add", "--session", "active", "api-key", "--username=", "--key-type=", "--url=",
+			"--valid-from=", "--expiry-date=", "Personal", "Service",
+		}
+		_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+		require.NoError(t, err)
+		loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+		require.NoError(t, err)
+		summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+		require.NoError(t, err)
+		item, err := base.storage.LoadItem(loaded, summary.ID)
+		require.NoError(t, err)
+		credential, _, err := item.APIKey()
+		require.NoError(t, err)
+		require.Equal(t, "all-flags-secret", credential.Key.Value)
 		require.Nil(t, credential.Username)
 		require.Nil(t, credential.KeyType)
 		require.Nil(t, credential.URL)
@@ -149,6 +241,10 @@ func TestAddAPIKeyStdinDoesNotPromptForOtherFields(t *testing.T) {
 	base.prompter.readPassword = func() ([]byte, error) {
 		t.Fatal("unexpected API key prompt")
 		return nil, nil
+	}
+	base.prompter.runForm = func(*huh.Form) error {
+		t.Fatal("unexpected interactive form")
+		return nil
 	}
 	out, stderr, err := executeSubcommand(t, []string{"add", "--session", "active", "api-key", "--key-stdin", "Personal", "Service"}, newAddCommand, base, "secret\n")
 	require.NoError(t, err)
@@ -244,6 +340,60 @@ func TestShowAPIKeyMasksAndSupportsExplicitAccess(t *testing.T) {
 	require.Equal(t, "https://api.example.test", apiKey["url"])
 	require.Equal(t, "2026-01-02", apiKey["validFrom"])
 	require.Equal(t, "2027-03-04", apiKey["expiryDate"])
+}
+
+func TestShowAPIKeyOmitsAbsentAndEmptyOptionalFields(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := apiKeyTestItem(t, "Service", "")
+	credential, index, err := item.APIKey()
+	require.NoError(t, err)
+	credential.Username = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: ""}
+	credential.KeyType = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "  "}
+	credential.URL = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: ""}
+	credential.ValidFrom = &cxf.EditableField{FieldType: "opaque-date", Value: ""}
+	// ExpiryDate remains absent to cover both missing and explicitly empty fields.
+	require.NoError(t, item.SetAPIKey(index, credential))
+	require.NoError(t, base.storage.StoreItem(vault, item))
+
+	output, stderr, err := executeSubcommand(t, []string{"show", "--session", "active", "Personal/api_key/Service"}, newShowCommand, base, "")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	require.Contains(t, output, "API key: \n")
+	require.Contains(t, output, "Key type:   \n", "whitespace is a populated underlying value")
+	for _, label := range []string{"Username:", "URL:", "Valid from:", "Expiry date:"} {
+		require.NotContains(t, output, label)
+	}
+}
+
+func TestAddAPIKeyInteractiveDateValidationCanBeCorrected(t *testing.T) {
+	base, vault := addTestCommand(t)
+	base.prompter = testInteractivePrompter(t, "1\n5\nService\ny\nalice\nBearer\nhttps://api.example.test\n\n2026-02-30\n2026-03-01\nn\n")
+	base.prompter.readPassword = func() ([]byte, error) { return []byte("api-secret"), nil }
+	var promptOutput strings.Builder
+	base.prompter.output = &promptOutput
+	_, _, err := executeSubcommand(t, []string{"add", "--session", "active"}, newAddCommand, base, "")
+	require.NoError(t, err)
+	require.Contains(t, promptOutput.String(), "invalid date")
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+	require.NoError(t, err)
+	item, err := base.storage.LoadItem(loaded, summary.ID)
+	require.NoError(t, err)
+	credential, _, err := item.APIKey()
+	require.NoError(t, err)
+	require.Nil(t, credential.ValidFrom, "empty optional date is accepted")
+	require.Equal(t, "2026-03-01", credential.ExpiryDate.Value)
+}
+
+func TestAddAPIKeyInvalidFlagDateDoesNotPersist(t *testing.T) {
+	base, vault := addTestCommand(t)
+	_, _, err := executeSubcommand(t, []string{"add", "--session", "active", "api-key", "--valid-from", "2026-02-30", "Personal", "Invalid"}, newAddCommand, base, "")
+	require.ErrorContains(t, err, "api-key.validFrom.value: invalid date")
+	loaded, loadErr := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, loadErr)
+	_, findErr := loaded.FindItem("Invalid", model.APIKeyItemType)
+	require.Error(t, findErr)
 }
 
 func TestShowAPIKeyFieldSelectionRejectsAbsentOptionalFields(t *testing.T) {

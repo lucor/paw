@@ -58,35 +58,42 @@ func (cmd *EditCmd) editAPIKey(item *model.Item) error {
 		}
 		credential.Key = editAPIKeyField(value, credential.Key, cxf.FieldTypeConcealedString)
 	}
-	username, changed, err := cmd.editAPIKeyValue("Username", credential.Username)
+	editAdditional, err := cmd.prompter.askYesNo("Edit additional fields?", false)
+	if err != nil {
+		return err
+	}
+	if !editAdditional {
+		return item.SetAPIKey(index, credential)
+	}
+	username, changed, err := cmd.editAPIKeyValue("Username", credential.Username, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
 		credential.Username = editAPIKeyField(username, credential.Username, cxf.FieldTypeString)
 	}
-	keyType, changed, err := cmd.editAPIKeyValue("Key type", credential.KeyType)
+	keyType, changed, err := cmd.editAPIKeyValue("Key type (e.g. Bearer, JWT)", credential.KeyType, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
 		credential.KeyType = editAPIKeyField(keyType, credential.KeyType, cxf.FieldTypeString)
 	}
-	url, changed, err := cmd.editAPIKeyValue("URL", credential.URL)
+	url, changed, err := cmd.editAPIKeyValue("URL", credential.URL, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
 		credential.URL = editAPIKeyField(url, credential.URL, cxf.FieldTypeString)
 	}
-	validFrom, changed, err := cmd.editAPIKeyValue("Valid from", credential.ValidFrom)
+	validFrom, changed, err := cmd.editAPIKeyValue("Valid from (YYYY-MM-DD)", credential.ValidFrom, model.ValidateOptionalDate)
 	if err != nil {
 		return err
 	}
 	if changed {
 		credential.ValidFrom = editAPIKeyField(validFrom, credential.ValidFrom, cxf.FieldTypeDate)
 	}
-	expiryDate, changed, err := cmd.editAPIKeyValue("Expiry date", credential.ExpiryDate)
+	expiryDate, changed, err := cmd.editAPIKeyValue("Expiry date (YYYY-MM-DD)", credential.ExpiryDate, model.ValidateOptionalDate)
 	if err != nil {
 		return err
 	}
@@ -97,12 +104,21 @@ func (cmd *EditCmd) editAPIKey(item *model.Item) error {
 }
 
 // editAPIKeyValue reports whether the user changed or explicitly cleared a field.
-func (cmd *EditCmd) editAPIKeyValue(label string, field *cxf.EditableField) (string, bool, error) {
+func (cmd *EditCmd) editAPIKeyValue(label string, field *cxf.EditableField, validator func(string) error) (string, bool, error) {
 	old := ""
 	if field != nil {
 		old = field.Value
 	}
-	value, err := cmd.prompter.askWithDefault(label+" (:clear removes it)", old)
+	if validator != nil {
+		validate := validator
+		validator = func(value string) error {
+			if value == old || value == ":clear" {
+				return nil
+			}
+			return validate(value)
+		}
+	}
+	value, err := cmd.prompter.askInput(label+" (:clear removes it)", old, validator)
 	if err != nil {
 		return "", false, err
 	}

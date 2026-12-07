@@ -145,7 +145,9 @@ func TestAPIKeyCategoryFilteringSummaryIconAndAddRouting(t *testing.T) {
 	require.Contains(t, auditTexts(editView), "New API key")
 	routedEditor, err := NewAPIKeyEditor(template, true)
 	require.NoError(t, err)
-	require.Equal(t, []string{"Title", "API key", "Username", "Key type", "URL", "Valid from", "Expiry date", ""}, formItemLabels(routedEditor.form))
+	require.Equal(t, []string{"Title", "API key", "", ""}, formItemLabels(routedEditor.form))
+	require.IsType(t, &widget.Entry{}, routedEditor.KeyType)
+	require.Equal(t, "e.g. Bearer, JWT", routedEditor.KeyType.PlaceHolder)
 }
 
 func TestVaultAPIKeyCategoryFiltering(t *testing.T) {

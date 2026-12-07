@@ -318,20 +318,30 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 		if err := cmd.Printf("API key: %s\n", safeTerminalText(apiKey)); err != nil {
 			return err
 		}
-		if err := cmd.Printf("Username: %s\n", safeTerminalText(editableDisplayValue(credential.Username, cmd.reveal))); err != nil {
-			return err
+		if credential.Username != nil && credential.Username.Value != "" {
+			if err := cmd.Printf("Username: %s\n", safeTerminalText(editableDisplayValue(credential.Username, cmd.reveal))); err != nil {
+				return err
+			}
 		}
-		if err := cmd.Printf("Key type: %s\n", safeTerminalText(editableDisplayValue(credential.KeyType, cmd.reveal))); err != nil {
-			return err
+		if credential.KeyType != nil && credential.KeyType.Value != "" {
+			if err := cmd.Printf("Key type: %s\n", safeTerminalText(editableDisplayValue(credential.KeyType, cmd.reveal))); err != nil {
+				return err
+			}
 		}
-		if err := cmd.Printf("URL: %s\n", safeTerminalText(editableDisplayValue(credential.URL, cmd.reveal))); err != nil {
-			return err
+		if credential.URL != nil && credential.URL.Value != "" {
+			if err := cmd.Printf("URL: %s\n", safeTerminalText(editableDisplayValue(credential.URL, cmd.reveal))); err != nil {
+				return err
+			}
 		}
-		if err := cmd.Printf("Valid from: %s\n", safeTerminalText(editableDisplayValue(credential.ValidFrom, cmd.reveal))); err != nil {
-			return err
+		if credential.ValidFrom != nil && credential.ValidFrom.Value != "" {
+			if err := cmd.Printf("Valid from: %s\n", safeTerminalText(editableDisplayValue(credential.ValidFrom, cmd.reveal))); err != nil {
+				return err
+			}
 		}
-		if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(editableDisplayValue(credential.ExpiryDate, cmd.reveal))); err != nil {
-			return err
+		if credential.ExpiryDate != nil && credential.ExpiryDate.Value != "" {
+			if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(editableDisplayValue(credential.ExpiryDate, cmd.reveal))); err != nil {
+				return err
+			}
 		}
 	case model.NoteItemType:
 		note, _, err := item.Note()

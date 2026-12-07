@@ -37,13 +37,68 @@ func TestAPIKeyEditorFieldsAndMasking(t *testing.T) {
 	window.SetContent(editor.View)
 	window.Resize(fyne.NewSize(430, 926))
 	require.True(t, editor.APIKey.Password)
+	require.Equal(t, "2026-01-01", editor.ValidFrom.Text)
+	require.Equal(t, "2027-01-01", editor.ExpiryDate.Text)
+	require.Equal(t, "YYYY-MM-DD", editor.ValidFrom.PlaceHolder)
+	require.Equal(t, "YYYY-MM-DD", editor.ExpiryDate.PlaceHolder)
+	require.Equal(t, "https://api.example.com", editor.URL.PlaceHolder)
+	require.Equal(t, "e.g. Bearer, JWT", editor.KeyType.PlaceHolder)
+	require.Empty(t, editor.Title.PlaceHolder)
+	require.Empty(t, editor.APIKey.PlaceHolder)
+	require.Empty(t, editor.Username.PlaceHolder)
+	require.False(t, editor.IsDirty())
 	require.Equal(t, "  old-secret\n", editor.APIKey.Text)
+	editor.Title.SetText("Existing dates")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	credential, _, err := updated.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, "2026-01-01", credential.ValidFrom.Value, "locale display must preserve the calendar date")
+	require.Equal(t, "2027-01-01", credential.ExpiryDate.Value, "locale display must preserve the calendar date")
 	labels := make([]string, len(editor.form.Items))
 	for index, item := range editor.form.Items {
 		labels[index] = item.Text
 	}
-	require.Equal(t, []string{"Title", "API key", "Username", "Key type", "URL", "Valid from", "Expiry date", ""}, labels)
+	require.Equal(t, []string{"Title", "API key", "", ""}, labels)
+	require.True(t, editor.additional.expanded)
 	require.Contains(t, auditTexts(editor.View), "New API key")
+}
+
+func TestAPIKeyEditorAdditionalFieldsDisclosureStateAndDirtyState(t *testing.T) {
+	fynetest.NewTempApp(t)
+	empty, err := model.NewAPIKey("", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
+	require.NoError(t, err)
+	editor, err := NewAPIKeyEditor(empty, true)
+	require.NoError(t, err)
+	require.False(t, editor.additional.expanded)
+	require.False(t, editor.IsDirty())
+	require.Empty(t, editor.KeyType.Text)
+	require.Empty(t, editor.ValidFrom.Text)
+	require.Empty(t, editor.ExpiryDate.Text)
+	editor.additional.toggle()
+	require.True(t, editor.additional.expanded)
+	require.False(t, editor.IsDirty())
+	editor.Username.SetText("entered while expanded")
+	values := []string{editor.Username.Text, editor.KeyType.Text, editor.URL.Text, editor.ValidFrom.Text, editor.ExpiryDate.Text}
+	editor.additional.toggle()
+	require.False(t, editor.additional.expanded)
+	require.True(t, editor.IsDirty())
+	require.Equal(t, values, []string{editor.Username.Text, editor.KeyType.Text, editor.URL.Text, editor.ValidFrom.Text, editor.ExpiryDate.Text})
+	editor.additional.toggle()
+	require.True(t, editor.additional.expanded)
+	require.Equal(t, values, []string{editor.Username.Text, editor.KeyType.Text, editor.URL.Text, editor.ValidFrom.Text, editor.ExpiryDate.Text})
+
+	populated, err := model.NewAPIKey("Populated", cxf.APIKey{
+		Type:      cxf.CredentialTypeAPIKey,
+		URL:       &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "https://example.test"},
+		ValidFrom: &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2026-01-01"},
+	})
+	require.NoError(t, err)
+	populatedEditor, err := NewAPIKeyEditor(populated, false)
+	require.NoError(t, err)
+	require.True(t, populatedEditor.additional.expanded)
+	require.False(t, populatedEditor.IsDirty())
+	require.Equal(t, "2026-01-01", populatedEditor.ValidFrom.Text)
 }
 
 func TestAPIKeyEditorCreatesAndEditsAllCXFFieldsWithoutMutatingOriginal(t *testing.T) {
@@ -56,6 +111,8 @@ func TestAPIKeyEditorCreatesAndEditsAllCXFFieldsWithoutMutatingOriginal(t *testi
 	originalOther := append(jsontext.Value(nil), item.Credentials[1]...)
 	editor, err := NewAPIKeyEditor(item, false)
 	require.NoError(t, err)
+	window := fynetest.NewTempWindow(t, editor.View)
+	window.Resize(fyne.NewSize(430, 926))
 	editor.Title.SetText("Updated service")
 	editor.APIKey.SetText("\tnew key  \n")
 	editor.Username.SetText("bob")
@@ -82,6 +139,15 @@ func TestAPIKeyEditorCreatesAndEditsAllCXFFieldsWithoutMutatingOriginal(t *testi
 	require.Contains(t, string(updated.Credentials[0]), `"label":"Token"`)
 	require.Contains(t, string(updated.Credentials[0]), `"extensions":[{"name":"example.test/field","data":{"keep":true}}]`)
 	require.Equal(t, originalOther, updated.Credentials[1])
+
+	clearEditor, err := NewAPIKeyEditor(updated, false)
+	require.NoError(t, err)
+	clearEditor.KeyType.SetText("")
+	cleared, err := clearEditor.UpdatedItem()
+	require.NoError(t, err)
+	clearedCredential, _, err := cleared.APIKey()
+	require.NoError(t, err)
+	require.Nil(t, clearedCredential.KeyType)
 }
 
 func TestAPIKeyEditorOptionalFieldsDateValidationAndDirtyTitleState(t *testing.T) {
@@ -90,6 +156,8 @@ func TestAPIKeyEditorOptionalFieldsDateValidationAndDirtyTitleState(t *testing.T
 	require.NoError(t, err)
 	editor, err := NewAPIKeyEditor(item, true)
 	require.NoError(t, err)
+	window := fynetest.NewTempWindow(t, editor.View)
+	window.Resize(fyne.NewSize(430, 926))
 	require.False(t, editor.IsDirty())
 	require.True(t, editor.SaveButton.Disabled())
 	editor.Title.SetText(" ")
@@ -99,10 +167,24 @@ func TestAPIKeyEditorOptionalFieldsDateValidationAndDirtyTitleState(t *testing.T
 	editor.Title.SetText("Service")
 	require.False(t, editor.HasValidationErrors())
 	require.True(t, editor.IsDirty())
-	editor.ValidFrom.SetText("2026-02-30")
+	validDate := "2026-02-28"
+	editor.ValidFrom.SetText(validDate)
 	_, err = editor.UpdatedItem()
-	require.Error(t, err, "CXF rejects invalid date values")
+	require.NoError(t, err)
+	require.NoError(t, editor.ValidFrom.Validate())
+	require.NoError(t, editor.ExpiryDate.Validate(), "empty optional date is valid")
+	editor.ValidFrom.SetText("not a date")
+	require.Error(t, editor.ValidFrom.Validate())
+	_, err = editor.UpdatedItem()
+	require.ErrorContains(t, err, "invalid date")
+	require.False(t, editor.HasValidationErrors(), "date validation uses the existing error dialog path")
 	editor.ValidFrom.SetText("")
+	require.NoError(t, editor.ValidFrom.Validate(), "clearing a date clears its validation error")
+	editor.ExpiryDate.SetText("2026-02-30")
+	require.Error(t, editor.ExpiryDate.Validate(), "impossible calendar dates are invalid")
+	editor.ExpiryDate.SetText("2026-03-01")
+	require.NoError(t, editor.ExpiryDate.Validate(), "correcting an invalid date clears its validation error")
+	editor.ExpiryDate.SetText("")
 	editor.APIKey.SetText("\n ")
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
@@ -119,7 +201,7 @@ func TestAPIKeyEditorOptionalFieldsDateValidationAndDirtyTitleState(t *testing.T
 func TestAPIKeyEditorTitleOnlyEditKeepsCredentialJSON(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item := apiKeyEditorFixture(t)
-	item.Credentials[0] = jsontext.Value(`{"type":"api-key","key":{"fieldType":"concealed-string","value":"  old-secret\n","futureField":{"keep":true}},"futureCredential":{"keep":true}}`)
+	item.Credentials[0] = jsontext.Value(`{"type":"api-key","key":{"fieldType":"concealed-string","value":"  old-secret\n","futureField":{"keep":true}},"validFrom":{"fieldType":"custom-date","value":"","label":"Empty date","futureDateMember":{"keep":true}},"expiryDate":{"fieldType":"date","value":"2027-01-01","label":"Expiry","futureDateMember":{"keep":true}},"url":{"fieldType":"string","value":"","label":"Empty URL","futureField":{"keep":true}},"keyType":{"fieldType":"custom-kind","value":"Private scheme","label":"Kind"},"futureCredential":{"keep":true}}`)
 	original := append(jsontext.Value(nil), item.Credentials[0]...)
 	editor, err := NewAPIKeyEditor(item, false)
 	require.NoError(t, err)
@@ -128,6 +210,33 @@ func TestAPIKeyEditorTitleOnlyEditKeepsCredentialJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original, updated.Credentials[0])
 	require.Equal(t, original, item.Credentials[0])
+}
+
+func TestAPIKeyEditorPreservesCustomDateAndValidatesChanges(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := apiKeyEditorFixture(t)
+	item.Credentials[0] = jsontext.Value(`{"type":"api-key","validFrom":{"fieldType":"custom-date","value":"spring 2026","label":"Start"}}`)
+	editor, err := NewAPIKeyEditor(item, false)
+	require.NoError(t, err)
+	require.NoError(t, editor.ValidFrom.Validate())
+	editor.Title.SetText("Renamed service")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.JSONEq(t, string(item.Credentials[0]), string(updated.Credentials[0]))
+	editor.ValidFrom.SetText("2026-02-30")
+	require.ErrorContains(t, editor.ValidFrom.Validate(), "invalid date")
+	updated, err = editor.UpdatedItem()
+	require.Nil(t, updated)
+	require.ErrorContains(t, err, "invalid date")
+	editor.ValidFrom.SetText("2026-03-01")
+	require.NoError(t, editor.ValidFrom.Validate())
+	updated, err = editor.UpdatedItem()
+	require.NoError(t, err)
+	updatedCredential, _, err := updated.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, "2026-03-01", updatedCredential.ValidFrom.Value)
+	require.Equal(t, "custom-date", updatedCredential.ValidFrom.FieldType)
+	require.Equal(t, "Start", updatedCredential.ValidFrom.Label)
 }
 
 func TestAPIKeyEditorPastePreservesExactCredential(t *testing.T) {

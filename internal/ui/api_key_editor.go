@@ -38,6 +38,7 @@ type APIKeyEditor struct {
 	form             *widget.Form
 	customFields     *customFieldsEditor
 	customDisclosure *customFieldsDisclosure
+	additional       *apiKeyAdditionalDisclosure
 	tags             *tagsEditor
 }
 
@@ -82,17 +83,23 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 	editor.APIKey.SetText(editableValue(credential.Key))
 	editor.Username.SetText(editableValue(credential.Username))
 	editor.KeyType.SetText(editableValue(credential.KeyType))
+	editor.KeyType.SetPlaceHolder("e.g. Bearer, JWT")
 	editor.URL.SetText(editableValue(credential.URL))
+	editor.URL.SetPlaceHolder("https://api.example.com")
+	editor.ValidFrom.Validator = unchangedDateValidator(editableValue(credential.ValidFrom))
+	editor.ExpiryDate.Validator = unchangedDateValidator(editableValue(credential.ExpiryDate))
 	editor.ValidFrom.SetText(editableValue(credential.ValidFrom))
+	editor.ValidFrom.SetPlaceHolder("YYYY-MM-DD")
 	editor.ExpiryDate.SetText(editableValue(credential.ExpiryDate))
+	editor.ExpiryDate.SetPlaceHolder("YYYY-MM-DD")
 	editor.initialTitle = editor.Title.Text
 	editor.initialFields = [6]string{
 		editor.APIKey.Text,
 		editor.Username.Text,
 		editor.KeyType.Text,
 		editor.URL.Text,
-		editor.ValidFrom.Text,
-		editor.ExpiryDate.Text,
+		editableValue(credential.ValidFrom),
+		editableValue(credential.ExpiryDate),
 	}
 	editor.titleError.Hide()
 	editor.Title.OnChanged = func(value string) {
@@ -102,14 +109,19 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 		}
 	}
 	optionalFields := container.NewVBox(editor.customDisclosure.View, widget.NewSeparator(), editor.tags.View)
-	editor.form = widget.NewForm(
-		widget.NewFormItem("Title", container.NewVBox(editor.Title, editor.titleError)),
-		widget.NewFormItem("API key", editor.APIKey),
+	additionalFields := widget.NewForm(
 		widget.NewFormItem("Username", editor.Username),
 		widget.NewFormItem("Key type", editor.KeyType),
 		widget.NewFormItem("URL", editor.URL),
 		widget.NewFormItem("Valid from", editor.ValidFrom),
 		widget.NewFormItem("Expiry date", editor.ExpiryDate),
+	)
+	additionalFields.Orientation = widget.Vertical
+	editor.additional = newAPIKeyAdditionalDisclosure(additionalFields, hasAPIKeyAdditionalFields(credential))
+	editor.form = widget.NewForm(
+		widget.NewFormItem("Title", container.NewVBox(editor.Title, editor.titleError)),
+		widget.NewFormItem("API key", editor.APIKey),
+		widget.NewFormItem("", editor.additional.View),
 		widget.NewFormItem("", optionalFields),
 	)
 	editor.form.Orientation = widget.Vertical
@@ -128,6 +140,15 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 	return editor, nil
 }
 
+func unchangedDateValidator(old string) func(string) error {
+	return func(value string) error {
+		if value == old {
+			return nil
+		}
+		return model.ValidateOptionalDate(value)
+	}
+}
+
 // UpdatedItem validates the form and returns an updated copy of its API key item.
 func (e *APIKeyEditor) UpdatedItem() (*model.Item, error) {
 	if strings.TrimSpace(e.Title.Text) == "" {
@@ -136,6 +157,12 @@ func (e *APIKeyEditor) UpdatedItem() (*model.Item, error) {
 		return nil, err
 	}
 	setFieldError(e.titleError, nil)
+	if err := e.ValidFrom.Validate(); err != nil {
+		return nil, err
+	}
+	if err := e.ExpiryDate.Validate(); err != nil {
+		return nil, err
+	}
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
 	credential := *e.credential
@@ -170,8 +197,10 @@ func (e *APIKeyEditor) IsDirty() bool {
 		e.customFields.IsDirty() || e.tags.IsDirty()
 }
 
-// HasValidationErrors reports whether the editor displays a title error.
-func (e *APIKeyEditor) HasValidationErrors() bool { return e.titleError.Visible() }
+// HasValidationErrors reports whether the editor displays a field error.
+func (e *APIKeyEditor) HasValidationErrors() bool {
+	return e.titleError.Visible()
+}
 
 // editableValue returns an optional CXF field's exact stored value.
 func editableValue(field *cxf.EditableField) string {

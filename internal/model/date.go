@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package model
+
+import (
+	"errors"
+	"time"
+)
+
+// ValidateOptionalDate accepts an empty value or an exact calendar date.
+func ValidateOptionalDate(value string) error {
+	if value == "" {
+		return nil
+	}
+	date, err := time.Parse(time.DateOnly, value)
+	if err != nil || date.Format(time.DateOnly) != value {
+		return errors.New("invalid date")
+	}
+	return nil
+}

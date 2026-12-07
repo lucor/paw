@@ -55,12 +55,7 @@ func (r singleByteReader) Read(b []byte) (int, error) {
 
 // ask displays a prompt and returns the entered line.
 func (p *prompter) ask(prompt string) (string, error) {
-	var value string
-	field := huh.NewInput().Title(safeTerminalText(prompt)).Value(&value)
-	if err := p.runHuh(field); err != nil {
-		return "", err
-	}
-	return value, nil
+	return p.askInput(prompt, "", nil)
 }
 
 // selectOption displays a keyboard-navigable selection from fixed options.
@@ -121,8 +116,15 @@ func (p *prompter) editMultiline(prompt, initial string) (string, error) {
 
 // askWithDefault displays the previous value and keeps it when input is empty.
 func (p *prompter) askWithDefault(prompt, old string) (string, error) {
+	return p.askInput(prompt, old, nil)
+}
+
+func (p *prompter) askInput(prompt, old string, validator func(string) error) (string, error) {
 	value := old
 	field := huh.NewInput().Title(safeTerminalText(prompt)).Value(&value)
+	if validator != nil {
+		field.Validate(validator)
+	}
 	if err := p.runHuh(field); err != nil {
 		return old, err
 	}

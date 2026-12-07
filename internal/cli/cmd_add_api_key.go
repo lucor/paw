@@ -91,23 +91,31 @@ func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 		}
 	}
 
-	username, err := cmd.apiKeyValue("Username", cmd.username)
+	editAdditional := false
+	var err error
+	if cmd.prompter.interactive && !cmd.apiKey.stdin && hasUnspecifiedAPIKeyFields(cmd.username, cmd.apiKey) {
+		editAdditional, err = cmd.prompter.askYesNo("Add additional fields?", false)
+		if err != nil {
+			return nil, err
+		}
+	}
+	username, err := cmd.apiKeyValue("Username", cmd.username, editAdditional, nil)
 	if err != nil {
 		return nil, err
 	}
-	keyType, err := cmd.apiKeyValue("Key type", cmd.apiKey.keyType)
+	keyType, err := cmd.apiKeyValue("Key type (e.g. Bearer, JWT)", cmd.apiKey.keyType, editAdditional, nil)
 	if err != nil {
 		return nil, err
 	}
-	url, err := cmd.apiKeyValue("URL", cmd.apiKey.url)
+	url, err := cmd.apiKeyValue("URL", cmd.apiKey.url, editAdditional, nil)
 	if err != nil {
 		return nil, err
 	}
-	validFrom, err := cmd.apiKeyValue("Valid from", cmd.apiKey.validFrom)
+	validFrom, err := cmd.apiKeyValue("Valid from (YYYY-MM-DD)", cmd.apiKey.validFrom, editAdditional, model.ValidateOptionalDate)
 	if err != nil {
 		return nil, err
 	}
-	expiryDate, err := cmd.apiKeyValue("Expiry date", cmd.apiKey.expiryDate)
+	expiryDate, err := cmd.apiKeyValue("Expiry date (YYYY-MM-DD)", cmd.apiKey.expiryDate, editAdditional, model.ValidateOptionalDate)
 	if err != nil {
 		return nil, err
 	}
@@ -124,13 +132,17 @@ func (cmd *AddCmd) newAPIKey() (*model.Item, error) {
 	return model.NewAPIKey(cmd.itemName, credential)
 }
 
+func hasUnspecifiedAPIKeyFields(username *string, options apiKeyOptions) bool {
+	return username == nil || options.keyType == nil || options.url == nil || options.validFrom == nil || options.expiryDate == nil
+}
+
 // apiKeyValue prompts for an optional non-secret field when no flag supplied it.
-func (cmd *AddCmd) apiKeyValue(label string, value *string) (string, error) {
+func (cmd *AddCmd) apiKeyValue(label string, value *string, editAdditional bool, validator func(string) error) (string, error) {
 	if value != nil {
 		return *value, nil
 	}
-	if cmd.apiKey.stdin || !cmd.prompter.interactive {
+	if cmd.apiKey.stdin || !cmd.prompter.interactive || !editAdditional {
 		return "", nil
 	}
-	return cmd.prompter.ask(label + " (optional)")
+	return cmd.prompter.askInput(label+" (optional)", "", validator)
 }

@@ -121,14 +121,31 @@ func FindFormEntry(t testing.TB, form *widget.Form, label string) *widget.Entry 
 	t.Helper()
 	var found *widget.Entry
 	fyne.DoAndWait(func() {
-		for _, item := range form.Items {
-			if item.Text == label {
-				found = firstFormEntry(item.Widget)
-				break
-			}
-		}
+		found = firstFormEntry(findFormItem(form, label))
 	})
 	require.NotNil(t, found, "form entry %q", label)
+	return found
+}
+
+func findFormItem(form *widget.Form, label string) fyne.CanvasObject {
+	var found fyne.CanvasObject
+	for _, item := range form.Items {
+		if item.Text == label {
+			found = item.Widget
+			return found
+		}
+	}
+	for _, object := range LaidOutObjects(form) {
+		nested, ok := object.(*widget.Form)
+		if !ok || nested == form {
+			continue
+		}
+		for _, item := range nested.Items {
+			if item.Text == label {
+				return item.Widget
+			}
+		}
+	}
 	return found
 }
 
