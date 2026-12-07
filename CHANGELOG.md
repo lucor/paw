@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- all: add support for API key items ([#18](https://github.com/lucor/paw/issues/18)).
+
+### Changed
+
+- cli: simplify optional field handling and interactive prompts.
+- cli: remove the legacy `sync --reconcile` mode.
+- chore: replace the icon generation script with a Go command.
+
+### Fixed
+
+- all: preserve CXF metadata when editing login, TOTP, SSH key, and note credentials.
+- all: preserve SSH key credentials unless explicitly replaced.
+- cli: handle missing usernames when editing login items.
+- otp: improve TOTP secret normalization and validation.
+
 ## 0.35.1 - 04 Dec 2026
 
 ### Fixed
