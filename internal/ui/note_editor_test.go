@@ -4,21 +4,25 @@
 package ui
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// noteEditorFixture creates a Note with unrelated TOTP data for editor tests.
 func noteEditorFixture(t *testing.T) *model.Item {
 	t.Helper()
 	item, err := model.NewNote("Recovery codes", "First private line.\nSecond private line.")
@@ -29,8 +33,78 @@ func noteEditorFixture(t *testing.T) *model.Item {
 	return item
 }
 
+// TestNoteEditorPreservesRawCredentialWhenContentIsUnchanged checks the component no-op path.
+func TestNoteEditorPreservesRawCredentialWhenContentIsUnchanged(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := noteEditorFixture(t)
+	raw := jsontext.Value(`{"type":"note","content":{"id":"YWJj","fieldType":"concealed-string","value":"First private line.\nSecond private line.","label":"Original label","extensions":[{"name":"example.test/field","value":1}],"futureContent":{"keep":true}},"extensions":[{"name":"example.test/credential","value":2}],"futureCredential":{"keep":true}}`)
+	item.Credentials[0] = raw
+	editor, err := NewNoteEditor(item, false)
+	require.NoError(t, err)
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, raw, updated.Credentials[0])
+}
+
+// TestNoteEditSavePersistsUnchangedRawCredentialAndShowsDetail checks the app's wired Note Save action.
+func TestNoteEditSavePersistsUnchangedRawCredentialAndShowsDetail(t *testing.T) {
+	fynetest.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	item := noteEditorFixture(t)
+	raw := jsontext.Value(`{"type":"note","content":{"id":"YWJj","fieldType":"concealed-string","value":"First private line.\nSecond private line.","label":"Original label","futureContent":{"keep":true}},"futureCredential":{"keep":true}}`)
+	item.Credentials[0] = raw
+	require.NoError(t, store.StoreItem(vault, item))
+	a := &app{
+		win:           window,
+		storage:       store,
+		vault:         vault,
+		vaultID:       vault.Accounts[0].ID,
+		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		main:          container.NewScroll(nil),
+		filter:        make(map[string]*vaultFilterOptions),
+		unlockedVault: make(map[string]*model.Vault),
+	}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeItemDetail) })
+	fyne.DoAndWait(func() { a.showEditItemView(item, false) })
+	var view fyne.CanvasObject
+	fyne.DoAndWait(func() { view = window.Content() })
+
+	var save *widget.Button
+	var title *widget.Entry
+	fyne.DoAndWait(func() {
+		for _, object := range fynetest.LaidOutObjects(view) {
+			if button, ok := object.(*widget.Button); ok && button.Text == "Save" {
+				save = button
+			}
+			if entry, ok := object.(*widget.Entry); ok && entry.Text == item.Title {
+				title = entry
+			}
+		}
+	})
+	require.NotNil(t, title)
+	require.NotNil(t, save)
+	fyne.DoAndWait(func() {
+		title.SetText("Renamed memo")
+		fynetest.Tap(save)
+	})
+
+	loadedVault, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	loaded, err := store.LoadItem(loadedVault, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed memo", loaded.Title)
+	require.Equal(t, raw, loaded.Credentials[0])
+	var detailText []string
+	fyne.DoAndWait(func() { detailText = auditTexts(window.Content()) })
+	require.Contains(t, detailText, "First private line.\nSecond private line.")
+}
+
 func TestNoteEditorControlsAndInteractions(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	editor, err := NewNoteEditor(noteEditorFixture(t), false)
 	require.NoError(t, err)
@@ -45,7 +119,7 @@ func TestNoteEditorControlsAndInteractions(t *testing.T) {
 	require.Equal(t, comparison.MinSize().Height, rowsHeight, "note content should start with six visible rows")
 	editor.Notes.SetText(strings.Repeat("long note line\n", 40))
 	require.Equal(t, rowsHeight, editor.Notes.MinSize().Height, "long notes should scroll inside the entry without growing it")
-	objects := test.LaidOutObjects(editor.View)
+	objects := fynetest.LaidOutObjects(editor.View)
 	var labels []string
 	for _, object := range objects {
 		if label, ok := object.(*widget.Label); ok && (label.Text == "Title" || label.Text == "Notes") {
@@ -60,7 +134,7 @@ func TestNoteEditorControlsAndInteractions(t *testing.T) {
 	require.NotNil(t, addField)
 	require.Equal(t, icons.ListPlus.Name(), addField.Icon.Name())
 	var body *container.Scroll
-	for _, object := range test.LaidOutObjects(editor.View) {
+	for _, object := range fynetest.LaidOutObjects(editor.View) {
 		if scroll, ok := object.(*container.Scroll); ok {
 			body = scroll
 			break
@@ -68,7 +142,7 @@ func TestNoteEditorControlsAndInteractions(t *testing.T) {
 	}
 	require.NotNil(t, body)
 	shortHeight := body.Size().Height
-	test.Type(editor.Notes, " keyboard input")
+	fynetest.Type(editor.Notes, " keyboard input")
 	require.Contains(t, editor.Notes.Text, "keyboard input")
 	require.Greater(t, editor.SaveButton.Size().Width, float32(0), "Save should remain accessible on a narrow screen")
 	position := editor.SaveButton.Position()
@@ -80,7 +154,7 @@ func TestNoteEditorControlsAndInteractions(t *testing.T) {
 }
 
 func TestNoteEditorTabOrderStartsWithTitle(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	editor, err := NewNoteEditor(noteEditorFixture(t), true)
 	require.NoError(t, err)
@@ -96,7 +170,7 @@ func TestNoteEditorTabOrderStartsWithTitle(t *testing.T) {
 }
 
 func TestNoteEditorUpdatesContentAndPreservesOtherCredentials(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	item := noteEditorFixture(t)
 	before, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
@@ -118,7 +192,7 @@ func TestNoteEditorUpdatesContentAndPreservesOtherCredentials(t *testing.T) {
 }
 
 func TestNoteEditorValidatesTitleAndTracksDirtyState(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	editor, err := NewNoteEditor(noteEditorFixture(t), true)
 	require.NoError(t, err)
 	require.Equal(t, "New note", editor.headerTitle.Text)
@@ -140,17 +214,17 @@ func TestNoteEditorValidatesTitleAndTracksDirtyState(t *testing.T) {
 func TestNoteEditorGolden(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
-			app := test.NewTempApp(t)
+			app := fynetest.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			window := test.NewTempWindow(t, nil)
 			editor, err := NewNoteEditor(noteEditorFixture(t), false)
 			require.NoError(t, err)
 			window.SetContent(editor.View)
 			window.Resize(fyne.NewSize(430, 926))
-			test.LaidOutObjects(editor.View)
+			fynetest.LaidOutObjects(editor.View)
 			require.True(t, editor.SaveButton.Visible())
 			require.Greater(t, editor.SaveButton.Size().Width, float32(0))
-			test.AssertImageMatches(t, "note-editor-"+variantName(variant)+".png", window.Canvas().Capture())
+			fynetest.AssertImageMatches(t, "note-editor-"+variantName(variant)+".png", window.Canvas().Capture())
 		})
 	}
 }

@@ -985,44 +985,8 @@ func (cmd *EditCmd) editLogin(item *model.Item) error {
 	if err := item.SetBasicAuth(index, credential); err != nil {
 		return err
 	}
-	note, noteIndex, err := item.Note()
-	if err != nil {
+	if err := cmd.editNote(item); err != nil {
 		return err
-	}
-	if cmd.prompter.interactive {
-		change, err := cmd.prompter.askYesNo("Change note?", false)
-		if err != nil {
-			return err
-		}
-		if change {
-			value, err := cmd.prompter.editMultiline("Note", note.Content.Value)
-			if err != nil {
-				return err
-			}
-			note.Type = cxf.CredentialTypeNote
-			if noteIndex < 0 {
-				note.Content.FieldType = cxf.FieldTypeString
-			}
-			note.Content.Value = value
-			if err := item.SetNote(noteIndex, note); err != nil {
-				return err
-			}
-		}
-	} else {
-		value, err := cmd.prompter.askWithDefault("Note", note.Content.Value)
-		if err != nil {
-			return err
-		}
-		if value != "" || noteIndex >= 0 {
-			note.Type = cxf.CredentialTypeNote
-			if noteIndex < 0 {
-				note.Content.FieldType = cxf.FieldTypeString
-			}
-			note.Content.Value = value
-			if err := item.SetNote(noteIndex, note); err != nil {
-				return err
-			}
-		}
 	}
 	if cmd.prompter.interactive {
 		return cmd.editTOTP(item)
@@ -1193,6 +1157,12 @@ func (cmd *EditCmd) editNote(item *model.Item) error {
 		if err != nil {
 			return err
 		}
+	}
+	if index < 0 && value == "" && item.Metadata.Type == model.LoginItemType {
+		return nil
+	}
+	if index >= 0 && value == note.Content.Value {
+		return nil
 	}
 	note.Type = cxf.CredentialTypeNote
 	if index < 0 {

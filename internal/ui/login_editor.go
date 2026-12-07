@@ -248,13 +248,18 @@ func (e *LoginEditor) UpdatedItem() (*model.Item, error) {
 	if err := updated.SetBasicAuth(e.basicAuthIndex, credential); err != nil {
 		return nil, err
 	}
-	if e.note != nil || e.Notes.Text != "" {
-		note := cxf.Note{Type: cxf.CredentialTypeNote, Content: cxf.EditableField{FieldType: cxf.FieldTypeString, Value: e.Notes.Text}}
+	if (e.note != nil && e.Notes.Text != e.note.Content.Value) || (e.note == nil && e.Notes.Text != "") {
+		note := cxf.Note{
+			Type: cxf.CredentialTypeNote,
+			Content: cxf.EditableField{
+				FieldType: cxf.FieldTypeString,
+				Value:     e.Notes.Text,
+			},
+		}
 		if e.note != nil {
 			note = *e.note
-			note.Content.FieldType = cxf.FieldTypeString
-			note.Content.Value = e.Notes.Text
 		}
+		note.Content.Value = e.Notes.Text
 		if err := updated.SetNote(e.noteIndex, note); err != nil {
 			return nil, err
 		}

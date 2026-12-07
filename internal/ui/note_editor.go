@@ -114,11 +114,12 @@ func (e *NoteEditor) UpdatedItem() (*model.Item, error) {
 	setFieldError(e.titleError, nil)
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
-	note := *e.note
-	note.Content.FieldType = cxf.FieldTypeString
-	note.Content.Value = e.Notes.Text
-	if err := updated.SetNote(e.noteIndex, note); err != nil {
-		return nil, err
+	if e.Notes.Text != e.note.Content.Value {
+		note := *e.note
+		note.Content.Value = e.Notes.Text
+		if err := updated.SetNote(e.noteIndex, note); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.customFields.Apply(updated); err != nil {
 		return nil, err

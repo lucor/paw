@@ -256,6 +256,18 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 	}
 }
 
+// TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged checks the component no-op path.
+func TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged(t *testing.T) {
+	test.NewTempApp(t)
+	item := loginEditorFixture(t)
+	raw := jsontext.Value(`{"type":"note","content":{"id":"YWJj","fieldType":"concealed-string","value":"Personal account for development.","label":"Original label","futureContent":{"keep":true}},"futureCredential":{"keep":true}}`)
+	item.Credentials[1] = raw
+	editor := newTestLoginEditor(t, item, false)
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, raw, updated.Credentials[1])
+}
+
 func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
 	test.NewTempApp(t)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
