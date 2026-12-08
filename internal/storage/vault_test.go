@@ -36,6 +36,37 @@ func TestCreateVaultWithKeyStoresTheProvidedKey(t *testing.T) {
 	require.Equal(t, "Personal", loadedVault.Metadata.VaultName)
 }
 
+func TestCreateVaultWithWorkFactorRejectsInvalidWorkFactorWithoutPublishingVault(t *testing.T) {
+	store := newTestFileStorage(t)
+	before, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+
+	vault, err := store.CreateVaultWithWorkFactor("Personal", "password", paw.ScryptWorkFactorMax+1)
+	require.Error(t, err)
+	require.Nil(t, vault)
+
+	after, err := os.ReadDir(storageRootPath(store))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	vaults, err := store.Vaults()
+	require.NoError(t, err)
+	require.Empty(t, vaults)
+}
+
+func TestCreateVaultWithWorkFactorPersistsRequestedScryptWorkFactor(t *testing.T) {
+	store := newTestFileStorage(t)
+	vault, err := store.CreateVaultWithWorkFactor("Personal", "password", 19)
+	require.NoError(t, err)
+
+	identity, err := os.Open(keyPath(store, vault.Accounts[0].ID))
+	require.NoError(t, err)
+	defer identity.Close()
+
+	workFactor, err := paw.ReadScryptWorkFactor(identity)
+	require.NoError(t, err)
+	require.Equal(t, 19, workFactor)
+}
+
 func TestCreateVaultWithKeyRejectsStorageLockContention(t *testing.T) {
 	store := newTestFileStorage(t)
 	key, err := paw.GenerateKey()

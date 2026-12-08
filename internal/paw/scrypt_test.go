@@ -40,6 +40,7 @@ func TestReadScryptWorkFactor(t *testing.T) {
 		header     string
 		wantFactor int
 		wantError  bool
+		wantErr    string
 	}{
 		{name: "minimum", header: staticScryptHeader("18"), wantFactor: 18},
 		{name: "maximum", header: staticScryptHeader("22"), wantFactor: 22},
@@ -50,7 +51,7 @@ func TestReadScryptWorkFactor(t *testing.T) {
 		{name: "below range", header: staticScryptHeader("17"), wantError: true},
 		{name: "above range", header: staticScryptHeader("23"), wantError: true},
 		{name: "wrong recipient type", header: staticScryptHeaderWithStanza("x25519 key"), wantError: true},
-		{name: "ambiguous recipients", header: staticScryptHeaderWithStanza("scrypt AAAAAAAAAAAAAAAAAAAAAA 18\n-> scrypt AAAAAAAAAAAAAAAAAAAAAA 18"), wantError: true},
+		{name: "ambiguous recipients", header: staticScryptHeaderWithStanza("scrypt AAAAAAAAAAAAAAAAAAAAAA 18\nAA\n-> scrypt AAAAAAAAAAAAAAAAAAAAAA 18"), wantError: true, wantErr: "expected one age recipient stanza, found 2"},
 		{name: "malformed age header", header: armorStaticHeader("not an age header\n"), wantError: true},
 	}
 
@@ -58,7 +59,11 @@ func TestReadScryptWorkFactor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			factor, err := paw.ReadScryptWorkFactor(bytes.NewBufferString(tt.header))
 			if tt.wantError {
-				require.Error(t, err)
+				if tt.wantErr != "" {
+					require.ErrorContains(t, err, tt.wantErr)
+				} else {
+					require.Error(t, err)
+				}
 				return
 			}
 			require.NoError(t, err)

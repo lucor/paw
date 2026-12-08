@@ -134,15 +134,12 @@ func (s *FileStorage) Vaults() ([]model.VaultInfo, error) {
 
 // CreateVault saves a new CXF vault before publishing its catalog entry.
 func (s *FileStorage) CreateVault(name, password string, appearances ...model.VaultAppearance) (*model.Vault, error) {
-	key, err := paw.GenerateKey()
-	if err != nil {
-		return nil, fmt.Errorf("could not create vault key: %w", err)
-	}
-	recipient, err := age.NewScryptRecipient(password)
-	if err != nil {
-		return nil, err
-	}
-	vault, _, err := s.createVaultWithKey(name, key, recipient, false, appearances...)
+	return s.CreateVaultWithWorkFactor(name, password, paw.ScryptWorkFactorDefault, appearances...)
+}
+
+// CreateVaultWithWorkFactor saves a new CXF vault using the requested password work factor.
+func (s *FileStorage) CreateVaultWithWorkFactor(name, password string, workFactor int, appearances ...model.VaultAppearance) (*model.Vault, error) {
+	vault, _, err := s.createVault(name, password, false, workFactor, appearances...)
 	return vault, err
 }
 
@@ -183,17 +180,17 @@ func (s *FileStorage) SaveVaultKey(vaultID string, key *paw.Key, recipient *age.
 // CreateCloneVault creates a pending clone and returns its locked marker handle.
 // The caller must pass the handle to CompleteClone or DeleteCloneVault.
 func (s *FileStorage) CreateCloneVault(name, password string, appearances ...model.VaultAppearance) (*model.Vault, *os.File, error) {
-	return s.createVault(name, password, true, appearances...)
+	return s.createVault(name, password, true, paw.ScryptWorkFactorDefault, appearances...)
 }
 
-func (s *FileStorage) createVault(name, password string, clonePending bool, appearances ...model.VaultAppearance) (*model.Vault, *os.File, error) {
-	key, err := paw.GenerateKey()
+func (s *FileStorage) createVault(name, password string, clonePending bool, workFactor int, appearances ...model.VaultAppearance) (*model.Vault, *os.File, error) {
+	recipient, err := paw.NewScryptRecipient(password, workFactor)
 	if err != nil {
 		return nil, nil, err
 	}
-	recipient, err := age.NewScryptRecipient(password)
+	key, err := paw.GenerateKey()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("could not create vault key: %w", err)
 	}
 	return s.createVaultWithKey(name, key, recipient, clonePending, appearances...)
 }
