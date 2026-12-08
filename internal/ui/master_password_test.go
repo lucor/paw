@@ -8,14 +8,24 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 )
 
 func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 	test.NewTempApp(t)
-	v := newMasterPasswordView(func() {}, false)
+	v := newMasterPasswordView(func() {}, 19, false)
 	w := test.NewTempWindow(t, v.view)
 	w.Resize(fyne.NewSize(320, 540))
+	require.Equal(t, "19 — 512 MiB", v.workFactor.Selected)
+	var advanced *widget.Accordion
+	for _, object := range test.LaidOutObjects(v.view) {
+		if candidate, ok := object.(*widget.Accordion); ok {
+			advanced = candidate
+		}
+	}
+	require.NotNil(t, advanced)
+	require.False(t, advanced.Items[0].Open)
 	require.True(t, v.submit.Disabled())
 	v.current.SetText("old password")
 	v.password.Entry.SetText("new password")
@@ -29,6 +39,10 @@ func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 	v.confirm.SetText("new password")
 	require.NoError(t, v.confirm.Validate())
 	require.False(t, v.submit.Disabled())
+	v.password.Entry.SetText("old password")
+	v.confirm.SetText("old password")
+	require.NoError(t, v.confirm.Validate())
+	require.False(t, v.submit.Disabled(), "identical current and new passwords should allow a work-factor-only change")
 	v.clear()
 	require.Empty(t, v.current.Text)
 	require.Empty(t, v.password.Entry.Text)
@@ -38,7 +52,7 @@ func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 
 func TestMasterPasswordActivityIsCenteredDuringOperation(t *testing.T) {
 	test.NewTempApp(t)
-	v := newMasterPasswordView(func() {}, false)
+	v := newMasterPasswordView(func() {}, 18, false)
 	w := test.NewTempWindow(t, v.view)
 	w.Resize(fyne.NewSize(400, 640))
 	test.LaidOutObjects(v.view)

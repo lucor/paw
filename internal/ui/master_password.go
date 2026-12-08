@@ -20,6 +20,7 @@ type masterPasswordView struct {
 	view             fyne.CanvasObject
 	current, confirm *widget.Entry
 	password         *PasswordField
+	workFactor       *widget.Select
 	submit, back     *widget.Button
 	message          *widget.Label
 	currentError     *widget.Label
@@ -29,8 +30,10 @@ type masterPasswordView struct {
 	operationDone    chan struct{}
 }
 
-func newMasterPasswordView(back func(), estimatorDisabled bool) *masterPasswordView {
+func newMasterPasswordView(back func(), workFactor int, estimatorDisabled bool) *masterPasswordView {
 	v := &masterPasswordView{current: widget.NewPasswordEntry(), confirm: widget.NewPasswordEntry(), password: NewPasswordField(estimatorDisabled), message: newText("", bodyStyle), activity: widget.NewActivity()}
+	advanced, workFactorSelect := newScryptAdvanced(workFactor)
+	v.workFactor = workFactorSelect
 	v.message.Hide()
 	v.currentError = newErrorText("Current master password is incorrect.")
 	v.currentError.Hide()
@@ -73,7 +76,7 @@ func newMasterPasswordView(back func(), estimatorDisabled bool) *masterPasswordV
 	progress := container.NewCenter(v.activity)
 	progress.Hide()
 	v.progress = progress
-	content := container.NewStack(container.NewVScroll(container.NewVBox(form, newText("Your vault will use the new master password the next time you unlock it.", captionStyle))), progress)
+	content := container.NewStack(container.NewVScroll(container.NewVBox(form, newText("Your vault will use the new master password the next time you unlock it.", captionStyle), advanced)), progress)
 	v.view = newSecondaryPage(newPageHeader(v.back, title, nil), container.NewVBox(v.message, v.submit), content)
 	return v
 }
@@ -115,13 +118,24 @@ func (a *app) showChangeMasterPassword() {
 			break
 		}
 	}
-	v := newMasterPasswordView(func() { a.closeMasterPasswordView(); a.showVaultSettings() }, a.passwordEstimatorDisabled())
+	workFactor, err := a.storage.VaultScryptWorkFactor(id)
+	if err != nil {
+		dialog.ShowError(err, a.win)
+		return
+	}
+	v := newMasterPasswordView(func() { a.closeMasterPasswordView(); a.showVaultSettings() }, workFactor, a.passwordEstimatorDisabled())
+	initialWorkFactor := workFactor
 	a.passwordChange = v
 	v.submit.OnTapped = func() {
 		if a.vault == nil || a.vaultID != id || v.current.Text == "" || v.password.Entry.Text == "" || v.confirm.Text != v.password.Entry.Text {
 			return
 		}
 		current, next := v.current.Text, v.password.Entry.Text
+		selectedWorkFactor := selectedScryptWorkFactor(v.workFactor)
+		var workFactor *int
+		if selectedWorkFactor != 0 && selectedWorkFactor != initialWorkFactor {
+			workFactor = &selectedWorkFactor
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		v.cancel = cancel
 		v.submit.Disable()
@@ -129,6 +143,7 @@ func (a *app) showChangeMasterPassword() {
 		v.current.Disable()
 		v.password.Entry.Disable()
 		v.confirm.Disable()
+		v.workFactor.Disable()
 		v.message.Hide()
 		v.currentError.Hide()
 		v.progress.Show()
@@ -137,7 +152,7 @@ func (a *app) showChangeMasterPassword() {
 		v.operationDone = make(chan struct{})
 		done := v.operationDone
 		go func() {
-			err := a.storage.ChangeMasterPassword(ctx, id, current, next, nil)
+			err := a.storage.ChangeMasterPassword(ctx, id, current, next, workFactor)
 			fyne.Do(func() {
 				defer close(done)
 				if err == nil && a.vault != nil && a.vaultID == id {
@@ -156,6 +171,7 @@ func (a *app) showChangeMasterPassword() {
 				v.current.Enable()
 				v.password.Entry.Enable()
 				v.confirm.Enable()
+				v.workFactor.Enable()
 				v.submit.Enable()
 				if errors.Is(err, storage.ErrIncorrectMasterPassword) {
 					v.currentError.Show()

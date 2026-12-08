@@ -159,7 +159,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	vaultSettings := NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() {}, func() {}, func() {}, func() {})
 	capture("vault-settings", vaultSettings)
 	captureAt("vault-settings-narrow", vaultSettings, fyne.NewSize(320, 540))
-	masterPassword := newMasterPasswordView(func() {}, false)
+	masterPassword := newMasterPasswordView(func() {}, paw.ScryptWorkFactorDefault, false)
 	capture("change-master-password", masterPassword.view)
 	masterPassword.current.SetText("example current password")
 	masterPassword.password.Entry.SetText("example new master password")

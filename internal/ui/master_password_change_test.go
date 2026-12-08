@@ -27,6 +27,7 @@ func TestMasterPasswordChangeLocksVault(t *testing.T) {
 	a.showChangeMasterPassword()
 	v := a.passwordChange
 	require.NotNil(t, v)
+	require.Equal(t, -1, v.workFactor.SelectedIndex(), "the work factor 10 fixture should remain unselected")
 	v.current.SetText("incorrect password")
 	v.password.Entry.SetText("new password")
 	v.confirm.SetText("new password")
@@ -38,7 +39,11 @@ func TestMasterPasswordChangeLocksVault(t *testing.T) {
 	}
 	require.True(t, v.currentError.Visible())
 	require.False(t, v.progress.Visible())
+	require.False(t, v.workFactor.Disabled())
 	require.Same(t, vault, a.vault)
+	workFactor, err := store.VaultScryptWorkFactor(id)
+	require.NoError(t, err)
+	require.Equal(t, 10, workFactor)
 	v.current.SetText("old password")
 	require.False(t, v.currentError.Visible())
 	test.Tap(v.submit)
@@ -49,6 +54,9 @@ func TestMasterPasswordChangeLocksVault(t *testing.T) {
 	}
 	require.Nil(t, a.vault)
 	require.Empty(t, a.unlockedVault)
+	workFactor, err = store.VaultScryptWorkFactor(id)
+	require.NoError(t, err)
+	require.Equal(t, 10, workFactor, "an unselected work factor should preserve the existing low-cost identity")
 	require.Empty(t, v.current.Text)
 	require.Empty(t, v.password.Entry.Text)
 	_, err = store.LoadVaultKey(id, "old password")
