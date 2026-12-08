@@ -43,8 +43,13 @@ func TestCLIProcessHelper(t *testing.T) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(cli.ExitCodeApplicationError)
 		}
+		server, err := agent.Start(agent.NewCLI(), store)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(cli.ExitCodeApplicationError)
+		}
 		go func() {
-			if err := agent.Run(agent.NewCLI(), store); err != nil {
+			if err := server.Serve(); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}()
@@ -253,7 +258,6 @@ func TestCLIProcessHuhEscapeKeepsSuccessExitCode(t *testing.T) {
 	case <-formReady:
 		_, err = stdin.Write([]byte{0x1b})
 		require.NoError(t, err)
-		_ = stdin.Close()
 	case err = <-done:
 		<-readerDone
 		t.Fatalf("interactive form exited before it could be canceled: %v; output: %s; stderr: %s", err, output.String(), stderr.String())
@@ -265,9 +269,11 @@ func TestCLIProcessHuhEscapeKeepsSuccessExitCode(t *testing.T) {
 	}
 	select {
 	case err = <-done:
+		_ = stdin.Close()
 		<-readerDone
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
+		_ = stdin.Close()
 		_ = process.Process.Kill()
 		<-done
 		<-readerDone
