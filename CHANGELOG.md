@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - all: preserve SSH key credentials unless explicitly replaced.
 - cli: handle missing usernames when editing login items.
 - otp: improve TOTP secret normalization and validation.
+- all: use consistent password generator defaults and length limits across CLI and GUI.
+- all: align TOTP parameter limits across CLI and GUI.
+- all: unify item title validation and support titles containing slashes in the CLI.
+- ui: prevent duplicate item titles when renaming entries.
 
 ## 0.35.1 - 04 Dec 2026
 
