@@ -100,7 +100,7 @@ func (cmd *AddCmd) validateItem(c *urfave.Command) error {
 	return cmd.validateCommonFlags(c)
 }
 
-// validateCommonFlags reads the session and validates the supplied tags.
+// validateCommonFlags reads the session and normalizes the supplied tags.
 func (cmd *AddCmd) validateCommonFlags(c *urfave.Command) error {
 	cmd.sessionID = c.String("session")
 	cmd.tags = nil

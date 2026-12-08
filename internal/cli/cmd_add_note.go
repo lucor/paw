@@ -25,7 +25,7 @@ func newAddNoteCommand(base *command) *urfave.Command {
 		Flags: []urfave.Flag{
 			&urfave.StringFlag{
 				Name:  "input",
-				Usage: "Read note content from FILE, or use - for stdin",
+				Usage: "Read note content from stdin using -",
 				Validator: func(input string) error {
 					if input != "-" {
 						return fmt.Errorf("use --input - to read a note from stdin")
