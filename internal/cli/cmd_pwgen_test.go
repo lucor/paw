@@ -23,15 +23,16 @@ func TestPwgenNonInteractiveModes(t *testing.T) {
 		wantLength int
 	}{
 		{name: "random default", args: []string{"pwgen", "random"}, wantLength: paw.RandomPasswordDefaultLength},
-		{name: "random minimum", args: []string{"pwgen", "random", "--length", "6"}, wantLength: 6},
-		{name: "random maximum", args: []string{"pwgen", "random", "--length", "64"}, wantLength: 64},
+		{name: "random minimum", args: []string{"pwgen", "random", "--length", "8"}, wantLength: 8},
+		{name: "random maximum", args: []string{"pwgen", "random", "--length", "120"}, wantLength: 120},
+		{name: "random above previous maximum", args: []string{"pwgen", "random", "--length", "65"}, wantLength: 65},
 		{name: "random custom without symbols", args: []string{"pwgen", "random", "--length", "24", "--no-symbols"}, pattern: `^[A-Za-z0-9]+$`, wantLength: 24},
 		{name: "passphrase default", args: []string{"pwgen", "passphrase"}, wantLength: paw.PassphrasePasswordDefaultLength},
-		{name: "passphrase minimum", args: []string{"pwgen", "passphrase", "--words", "2"}, wantLength: 2},
+		{name: "passphrase minimum", args: []string{"pwgen", "passphrase", "--words", "3"}, wantLength: 3},
 		{name: "passphrase maximum", args: []string{"pwgen", "passphrase", "--words", "12"}, wantLength: 12},
 		{name: "passphrase custom", args: []string{"pwgen", "passphrase", "--words", "5"}, wantLength: 5},
 		{name: "pin default", args: []string{"pwgen", "pin"}, pattern: `^\d{4}$`, wantLength: paw.PinPasswordDefaultLength},
-		{name: "pin minimum", args: []string{"pwgen", "pin", "--length", "4"}, wantLength: 4},
+		{name: "pin minimum", args: []string{"pwgen", "pin", "--length", "3"}, wantLength: 3},
 		{name: "pin maximum", args: []string{"pwgen", "pin", "--length", "10"}, wantLength: 10},
 		{name: "pin custom", args: []string{"pwgen", "pin", "--length", "6"}, pattern: `^\d{6}$`, wantLength: 6},
 	}
@@ -59,18 +60,19 @@ func TestPwgenSubcommandValidation(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"pwgen", "random", "--length", "5"}, "--length must be between 6 and 64"},
-		{[]string{"pwgen", "random", "--length", "65"}, "--length must be between 6 and 64"},
+		{[]string{"pwgen", "random", "--length", "6"}, "--length must be between 8 and 120"},
+		{[]string{"pwgen", "random", "--length", "7"}, "--length must be between 8 and 120"},
+		{[]string{"pwgen", "random", "--length", "121"}, "--length must be between 8 and 120"},
 		{[]string{"pwgen", "random", "--length", "invalid"}, "invalid value"},
-		{[]string{"pwgen", "random", "--length", "5", "--length", "6"}, "--length must be between 6 and 64"},
+		{[]string{"pwgen", "random", "--length", "7", "--length", "8"}, "--length must be between 8 and 120"},
 		{[]string{"pwgen", "random", "--words", "5"}, "flag provided but not defined: -words"},
 		{[]string{"pwgen", "random", "extra"}, "unexpected arguments"},
-		{[]string{"pwgen", "passphrase", "--words", "1"}, "--words must be between 2 and 12"},
-		{[]string{"pwgen", "passphrase", "--words", "13"}, "--words must be between 2 and 12"},
+		{[]string{"pwgen", "passphrase", "--words", "2"}, "--words must be between 3 and 12"},
+		{[]string{"pwgen", "passphrase", "--words", "13"}, "--words must be between 3 and 12"},
 		{[]string{"pwgen", "passphrase", "--length", "5"}, "flag provided but not defined: -length"},
 		{[]string{"pwgen", "passphrase", "extra"}, "unexpected arguments"},
-		{[]string{"pwgen", "pin", "--length", "3"}, "--length must be between 4 and 10"},
-		{[]string{"pwgen", "pin", "--length", "11"}, "--length must be between 4 and 10"},
+		{[]string{"pwgen", "pin", "--length", "2"}, "--length must be between 3 and 10"},
+		{[]string{"pwgen", "pin", "--length", "11"}, "--length must be between 3 and 10"},
 		{[]string{"pwgen", "pin", "--words", "4"}, "flag provided but not defined: -words"},
 		{[]string{"pwgen", "pin", "extra"}, "unexpected arguments"},
 		{[]string{"pwgen", "custom"}, "unexpected arguments"},
@@ -84,6 +86,24 @@ func TestPwgenSubcommandValidation(t *testing.T) {
 			require.ErrorAs(t, err, &exit)
 			require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 			require.Empty(t, out)
+			require.Empty(t, stderr)
+		})
+	}
+}
+
+func TestPwgenHelpShowsPasswordLengthLimits(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"pwgen", "random", "--help"}, want: "Length must be between 8 and 120."},
+		{args: []string{"pwgen", "passphrase", "--help"}, want: "The word count must be between 3 and 12."},
+		{args: []string{"pwgen", "pin", "--help"}, want: "Length must be between 3 and 10."},
+	} {
+		t.Run(strings.Join(test.args, "_"), func(t *testing.T) {
+			out, stderr, err := executeWithInput(t, test.args, nil, "")
+			require.NoError(t, err)
+			require.Contains(t, out, test.want)
 			require.Empty(t, stderr)
 		})
 	}

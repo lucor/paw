@@ -570,24 +570,33 @@ func TestPasswordGeneratorModes(t *testing.T) {
 		name, input string
 		mode        paw.PasswordMode
 		length      int
+		invalidWant string
 	}{
-		{"random", "2\n8\ny\n", paw.RandomPassword, 8},
-		{"pin", "4\n4\n", paw.PinPassword, 4},
-		{"passphrase", "3\n3\n", paw.PassphrasePassword, 3},
-		{"custom", "1\n", paw.CustomPassword, 13},
+		{"random minimum after rejecting 7", "2\n7\n8\ny\n", paw.RandomPassword, paw.RandomPasswordMinLength, "enter a number between 8 and 120"},
+		{"random maximum after rejecting 121", "2\n121\n120\ny\n", paw.RandomPassword, paw.RandomPasswordMaxLength, "enter a number between 8 and 120"},
+		{"pin minimum after rejecting 2", "4\n2\n3\n", paw.PinPassword, paw.PinPasswordMinLength, "enter a number between 3 and 10"},
+		{"pin maximum after rejecting 11", "4\n11\n10\n", paw.PinPassword, paw.PinPasswordMaxLength, "enter a number between 3 and 10"},
+		{"passphrase minimum after rejecting 2", "3\n2\n3\n", paw.PassphrasePassword, paw.PassphrasePasswordMinLength, "enter a number between 3 and 12"},
+		{"passphrase maximum after rejecting 13", "3\n13\n12\n", paw.PassphrasePassword, paw.PassphrasePasswordMaxLength, "enter a number between 3 and 12"},
+		{"custom", "1\n", paw.CustomPassword, 13, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := testInteractivePrompter(t, tc.input)
+			var prompts bytes.Buffer
+			p.output = &prompts
 			p.readPassword = func() ([]byte, error) { return []byte("custom-secret"), nil }
 			password, err := (&PwGenCmd{command: &command{prompter: p}}).Pwgen(modes, paw.RandomPassword)
 			require.NoError(t, err)
+			if tc.invalidWant != "" {
+				require.Contains(t, prompts.String(), tc.invalidWant)
+			}
 			require.Equal(t, tc.mode, password.Mode)
 			switch tc.mode {
 			case paw.PassphrasePassword:
 				require.Len(t, strings.Split(password.Value, "-"), tc.length)
 			case paw.PinPassword:
 				require.Len(t, password.Value, tc.length)
-				require.Regexp(t, `^\d{4}$`, password.Value)
+				require.Regexp(t, `^\d+$`, password.Value)
 			case paw.CustomPassword:
 				require.Equal(t, "custom-secret", password.Value)
 			default:

@@ -109,7 +109,12 @@ func (cmd *PwGenCmd) Pwgen(modes []paw.PasswordMode, defaultMode paw.PasswordMod
 // makeRandomPassword prompts for the length and symbol options and generates a password.
 func (cmd *PwGenCmd) makeRandomPassword() (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewRandomPassword()
-	length, err := cmd.prompter.askIntWithDefaultAndRange("Password length", defaultPassword.Length, 6, 64)
+	length, err := cmd.prompter.askIntWithDefaultAndRange(
+		"Password length",
+		defaultPassword.Length,
+		paw.RandomPasswordMinLength,
+		paw.RandomPasswordMaxLength,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +139,12 @@ func (cmd *PwGenCmd) makeCustomPassword() (*paw.PasswordSpec, error) {
 // makePassphrasePassword prompts for the number of words and generates a passphrase.
 func (cmd *PwGenCmd) makePassphrasePassword() (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewPassphrasePassword()
-	length, err := cmd.prompter.askIntWithDefaultAndRange("Passphrase words", defaultPassword.Length, 2, 12)
+	length, err := cmd.prompter.askIntWithDefaultAndRange(
+		"Passphrase words",
+		defaultPassword.Length,
+		paw.PassphrasePasswordMinLength,
+		paw.PassphrasePasswordMaxLength,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +154,12 @@ func (cmd *PwGenCmd) makePassphrasePassword() (*paw.PasswordSpec, error) {
 // makePinPassword prompts for a PIN length and generates a numeric PIN.
 func (cmd *PwGenCmd) makePinPassword() (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewPinPassword()
-	length, err := cmd.prompter.askIntWithDefaultAndRange("Pin length", defaultPassword.Length, 4, 10)
+	length, err := cmd.prompter.askIntWithDefaultAndRange(
+		"Pin length",
+		defaultPassword.Length,
+		paw.PinPasswordMinLength,
+		paw.PinPasswordMaxLength,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -211,18 +226,26 @@ type pwGenPinCmd struct {
 func newPwGenRandomCommand(base *PwGenCmd) *urfave.Command {
 	cmd := &pwGenRandomCmd{PwGenCmd: base}
 	c := &urfave.Command{
-		Name:        "random",
-		Usage:       "Generate a random password",
-		ArgsUsage:   " ",
-		Description: "Length must be between 6 and 64.",
+		Name:      "random",
+		Usage:     "Generate a random password",
+		ArgsUsage: " ",
+		Description: fmt.Sprintf(
+			"Length must be between %d and %d.",
+			paw.RandomPasswordMinLength,
+			paw.RandomPasswordMaxLength,
+		),
 		Flags: []urfave.Flag{
 			&urfave.IntFlag{
 				Name:  "length",
 				Value: paw.NewRandomPassword().Length,
 				Usage: "Password length",
 				Validator: func(length int) error {
-					if length < 6 || length > 64 {
-						return fmt.Errorf("--length must be between 6 and 64")
+					if length < paw.RandomPasswordMinLength || length > paw.RandomPasswordMaxLength {
+						return fmt.Errorf(
+							"--length must be between %d and %d",
+							paw.RandomPasswordMinLength,
+							paw.RandomPasswordMaxLength,
+						)
 					}
 					return nil
 				},
@@ -259,17 +282,25 @@ func (cmd *pwGenRandomCmd) Run(ctx context.Context, _ *urfave.Command) error {
 func newPwGenPassphraseCommand(base *PwGenCmd) *urfave.Command {
 	cmd := &pwGenPassphraseCmd{PwGenCmd: base}
 	c := &urfave.Command{
-		Name:        "passphrase",
-		Usage:       "Generate a passphrase",
-		ArgsUsage:   " ",
-		Description: "The word count must be between 2 and 12.",
+		Name:      "passphrase",
+		Usage:     "Generate a passphrase",
+		ArgsUsage: " ",
+		Description: fmt.Sprintf(
+			"The word count must be between %d and %d.",
+			paw.PassphrasePasswordMinLength,
+			paw.PassphrasePasswordMaxLength,
+		),
 		Flags: []urfave.Flag{&urfave.IntFlag{
 			Name:  "words",
 			Value: paw.NewPassphrasePassword().Length,
 			Usage: "Number of words",
 			Validator: func(words int) error {
-				if words < 2 || words > 12 {
-					return fmt.Errorf("--words must be between 2 and 12")
+				if words < paw.PassphrasePasswordMinLength || words > paw.PassphrasePasswordMaxLength {
+					return fmt.Errorf(
+						"--words must be between %d and %d",
+						paw.PassphrasePasswordMinLength,
+						paw.PassphrasePasswordMaxLength,
+					)
 				}
 				return nil
 			},
@@ -303,17 +334,25 @@ func (cmd *pwGenPassphraseCmd) Run(ctx context.Context, _ *urfave.Command) error
 func newPwGenPinCommand(base *PwGenCmd) *urfave.Command {
 	cmd := &pwGenPinCmd{PwGenCmd: base}
 	c := &urfave.Command{
-		Name:        "pin",
-		Usage:       "Generate a numeric PIN",
-		ArgsUsage:   " ",
-		Description: "Length must be between 4 and 10.",
+		Name:      "pin",
+		Usage:     "Generate a numeric PIN",
+		ArgsUsage: " ",
+		Description: fmt.Sprintf(
+			"Length must be between %d and %d.",
+			paw.PinPasswordMinLength,
+			paw.PinPasswordMaxLength,
+		),
 		Flags: []urfave.Flag{&urfave.IntFlag{
 			Name:  "length",
 			Value: paw.NewPinPassword().Length,
 			Usage: "PIN length",
 			Validator: func(length int) error {
-				if length < 4 || length > 10 {
-					return fmt.Errorf("--length must be between 4 and 10")
+				if length < paw.PinPasswordMinLength || length > paw.PinPasswordMaxLength {
+					return fmt.Errorf(
+						"--length must be between %d and %d",
+						paw.PinPasswordMinLength,
+						paw.PinPasswordMaxLength,
+					)
 				}
 				return nil
 			},
