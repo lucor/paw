@@ -34,7 +34,16 @@ func newAddSSHKeyCommand(base *command) *urfave.Command {
 		Description: vaultReferenceHelp,
 		Action:      cmd.Run,
 		Flags: []urfave.Flag{
-			&urfave.StringFlag{Name: "input", Usage: "Import an SSH private key from FILE"},
+			&urfave.StringFlag{
+				Name:  "input",
+				Usage: "Import an SSH private key from FILE",
+				Validator: func(path string) error {
+					if strings.TrimSpace(path) == "" || path == "-" {
+						return fmt.Errorf("--input requires a private key file path")
+					}
+					return nil
+				},
+			},
 			&urfave.BoolFlag{Name: "add-to-agent", Usage: "Load the key into the SSH agent when the vault is unlocked"},
 		},
 		OnUsageError:  onUsageError,
@@ -49,9 +58,6 @@ func (cmd *AddCmd) validateSSHKey(ctx context.Context, c *urfave.Command) (conte
 		return ctx, err
 	}
 	cmd.sshKey.importPath = c.String("input")
-	if c.IsSet("input") && (strings.TrimSpace(cmd.sshKey.importPath) == "" || cmd.sshKey.importPath == "-") {
-		return ctx, invalidArgumentsError("--input requires a private key file path")
-	}
 	cmd.sshKey.addToAgent = c.Bool("add-to-agent")
 	cmd.sshKey.addToAgentSet = c.IsSet("add-to-agent")
 	return ctx, nil

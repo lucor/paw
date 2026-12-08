@@ -60,10 +60,22 @@ func newEditCommand(base *command) *urfave.Command {
 			&urfave.StringFlag{
 				Name:  "field",
 				Usage: "Set or remove a custom field using Field or Section/Field",
+				Validator: func(field string) error {
+					if field == "" {
+						return fmt.Errorf("--field requires a field name")
+					}
+					return nil
+				},
 			},
 			&urfave.StringFlag{
 				Name:  "type",
 				Usage: "Custom field UI type: text, hidden, multiline, hidden-multiline",
+				Validator: func(typeName string) error {
+					if typeName != "" && !validCustomFieldType(typeName) {
+						return fmt.Errorf("unsupported custom field type %q", typeName)
+					}
+					return nil
+				},
 			},
 			&urfave.BoolFlag{
 				Name:  "remove",
@@ -72,15 +84,33 @@ func newEditCommand(base *command) *urfave.Command {
 			&urfave.StringFlag{
 				Name:  "tag",
 				Usage: "Associate a vault tag with this item",
+				Validator: func(tag string) error {
+					if strings.TrimSpace(tag) == "" {
+						return fmt.Errorf("--tag requires a tag name")
+					}
+					return nil
+				},
 			},
 			&urfave.StringFlag{
 				Name:  "name",
 				Usage: "Set the item title",
+				Validator: func(name string) error {
+					if strings.TrimSpace(name) == "" {
+						return fmt.Errorf("--name cannot be empty")
+					}
+					return nil
+				},
 			},
 			&urfave.StringFlag{
 				Name:    "input",
 				Aliases: []string{"i"},
 				Usage:   "Import a replacement SSH key from FILE",
+				Validator: func(path string) error {
+					if path == "" {
+						return fmt.Errorf("--input requires a file path")
+					}
+					return nil
+				},
 			},
 			&urfave.BoolFlag{
 				Name:  "generate-key",
@@ -116,17 +146,8 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 		return ctx, err
 	}
 	field, typeName, tag, name, remove := c.String("field"), c.String("type"), strings.TrimSpace(c.String("tag")), c.String("name"), c.Bool("remove")
-	if c.IsSet("field") && field == "" {
-		return ctx, invalidArgumentsError("--field requires a field name")
-	}
-	if c.IsSet("tag") && tag == "" {
-		return ctx, invalidArgumentsError("--tag requires a tag name")
-	}
 	if typeName != "" && field == "" {
 		return ctx, invalidArgumentsError("--type requires --field")
-	}
-	if typeName != "" && !validCustomFieldType(typeName) {
-		return ctx, invalidArgumentsError("unsupported custom field type %q", typeName)
 	}
 	if remove && typeName != "" {
 		return ctx, invalidArgumentsError("--type cannot be combined with --remove")
@@ -137,16 +158,10 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	if field != "" && tag != "" && remove {
 		return ctx, invalidArgumentsError("--remove cannot remove a field and tag in the same operation")
 	}
-	if c.IsSet("name") && strings.TrimSpace(name) == "" {
-		return ctx, invalidArgumentsError("--name cannot be empty")
-	}
 	if name != "" && remove {
 		return ctx, invalidArgumentsError("--name cannot be combined with --remove")
 	}
 	importPath := c.String("input")
-	if c.IsSet("input") && importPath == "" {
-		return ctx, invalidArgumentsError("--input requires a file path")
-	}
 	if importPath != "" && path.itemType != model.SSHKeyItemType {
 		return ctx, invalidArgumentsError("--input is only supported for SSH key items")
 	}

@@ -90,6 +90,9 @@ func TestHelp(t *testing.T) {
 func TestUnlockRejectsNegativeLifetime(t *testing.T) {
 	_, _, err := executeSubcommand(t, []string{"unlock", "--lifetime", "-1s", "personal"}, newUnlockCommand, &command{}, "")
 	require.ErrorContains(t, err, "lifetime cannot be negative")
+	var exit interface{ ExitCode() int }
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 }
 
 func TestUnlockLifetime(t *testing.T) {
@@ -197,8 +200,12 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"version", "extra"}, "invalid arguments"},
 		{[]string{"unlock", "-t", "invalid", "vault"}, "invalid value"},
 		{[]string{"show", "--unknown"}, "flag provided but not defined"},
+		{[]string{"show", "--field=", "vault/login/item"}, "--field requires a field name"},
 		{[]string{"show", "vault/unknown/item"}, "invalid item type"},
 		{[]string{"edit", "--name=", "vault/login/item"}, "--name cannot be empty"},
+		{[]string{"edit", "--field=", "vault/login/item"}, "--field requires a field name"},
+		{[]string{"edit", "--tag=  ", "vault/login/item"}, "--tag requires a tag name"},
+		{[]string{"edit", "--type=unknown", "vault/login/item"}, "unsupported custom field type"},
 		{[]string{"edit", "--input=", "vault/ssh_key/key"}, "--input requires a file path"},
 		{[]string{"edit", "--input=key.pem", "vault/login/item"}, "only supported for SSH key items"},
 		{[]string{"edit", "--generate-key", "vault/login/item"}, "only supported for SSH key items"},
@@ -210,6 +217,8 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"edit", "--username=mario", "vault/password/item"}, "only supported for login and API key items"},
 		{[]string{"edit", "--password-stdin", "vault/note/item"}, "only supported for login and password items"},
 		{[]string{"add", "note", "--tag=", "vault", "item"}, "--tag cannot be empty"},
+		{[]string{"add", "note", "--input=", "vault", "item"}, "use --input - to read a note from stdin"},
+		{[]string{"add", "ssh-key", "--input=  ", "vault", "item"}, "--input requires a private key file path"},
 		{[]string{"add", "vault/note/item"}, "unknown add subcommand"},
 		{[]string{"add", "note", "vault"}, "invalid arguments"},
 		{[]string{"sync"}, "invalid arguments"},
@@ -231,6 +240,9 @@ func TestInvalidArguments(t *testing.T) {
 		t.Run(fmt.Sprint(tc.args), func(t *testing.T) {
 			_, err := execute(t, tc.args, nil)
 			require.ErrorContains(t, err, tc.want)
+			var exit interface{ ExitCode() int }
+			require.ErrorAs(t, err, &exit)
+			require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 		})
 	}
 }
@@ -244,6 +256,7 @@ func TestOptionAliases(t *testing.T) {
 		{"show", []string{"-c"}, func(t *testing.T, c *urfave.Command) { require.True(t, c.Bool("clip")) }},
 		{"show", []string{"--clip"}, func(t *testing.T, c *urfave.Command) { require.True(t, c.Bool("clip")) }},
 		{"unlock", []string{"-t", "15m"}, func(t *testing.T, c *urfave.Command) { require.Equal(t, 15*time.Minute, c.Duration("lifetime")) }},
+		{"unlock", []string{"-t", "0"}, func(t *testing.T, c *urfave.Command) { require.Zero(t, c.Duration("lifetime")) }},
 		{"unlock", []string{"--lifetime=15m"}, func(t *testing.T, c *urfave.Command) { require.Equal(t, 15*time.Minute, c.Duration("lifetime")) }},
 	}
 	for _, tc := range cases {
@@ -271,6 +284,52 @@ func TestOptionAliases(t *testing.T) {
 			})
 		}
 	}
+
+	t.Run("init flag after positional argument", func(t *testing.T) {
+		cmd := newCommand(nil, strings.NewReader(""), io.Discard, io.Discard)
+		checked := false
+		stop := errors.New("stop before command execution")
+		cmd.Command("init").Before = func(ctx context.Context, c *urfave.Command) (context.Context, error) {
+			checked = true
+			require.Equal(t, []string{"Personal"}, c.Args().Slice())
+			require.Equal(t, 19, c.Int("scrypt-work-factor"))
+			return ctx, stop
+		}
+		require.ErrorIs(t, cmd.Run(context.Background(), []string{"paw cli", "init", "Personal", "--scrypt-work-factor", "19"}), stop)
+		require.True(t, checked)
+	})
+
+	t.Run("interleaved flags for multiple positional arguments", func(t *testing.T) {
+		cmd := newCommand(nil, strings.NewReader(""), io.Discard, io.Discard)
+		checked := false
+		stop := errors.New("stop after parsing")
+		note := cmd.Command("add").Command("note")
+		note.ArgValidator = func(_ context.Context, c *urfave.Command) error {
+			checked = true
+			require.Equal(t, []string{"Personal", "Memo"}, c.Args().Slice())
+			require.Equal(t, []string{"work", "urgent"}, c.StringSlice("tag"))
+			require.Equal(t, "-", c.String("input"))
+			return stop
+		}
+		args := []string{"paw cli", "add", "note", "--tag", "work", "Personal", "--input", "-", "--tag", "urgent", "Memo"}
+		require.ErrorIs(t, cmd.Run(context.Background(), args), stop)
+		require.True(t, checked)
+	})
+
+	t.Run("double dash ends flag parsing", func(t *testing.T) {
+		cmd := newCommand(nil, strings.NewReader(""), io.Discard, io.Discard)
+		checked := false
+		stop := errors.New("stop after parsing")
+		show := cmd.Command("show")
+		show.ArgValidator = func(_ context.Context, c *urfave.Command) error {
+			checked = true
+			require.Equal(t, []string{"vault/login/item", "--clip"}, c.Args().Slice())
+			require.False(t, c.Bool("clip"))
+			return stop
+		}
+		require.ErrorIs(t, cmd.Run(context.Background(), []string{"paw cli", "show", "--", "vault/login/item", "--clip"}), stop)
+		require.True(t, checked)
+	})
 }
 
 func TestCommandHelpRunsWithoutTerminal(t *testing.T) {

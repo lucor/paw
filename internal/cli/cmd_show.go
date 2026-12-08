@@ -67,6 +67,12 @@ func newShowCommand(base *command) *urfave.Command {
 			&urfave.StringFlag{
 				Name:  "field",
 				Usage: "Display only the named field value",
+				Validator: func(field string) error {
+					if field == "" {
+						return fmt.Errorf("--field requires a field name")
+					}
+					return nil
+				},
 			},
 		},
 		OnUsageError: onUsageError,
@@ -85,9 +91,6 @@ func (cmd *ShowCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	path, err := parseItemPath(c.Args().First(), itemPathOptions{fullPath: true})
 	if err != nil {
 		return ctx, err
-	}
-	if c.IsSet("field") && c.String("field") == "" {
-		return ctx, invalidArgumentsError("--field requires a field name")
 	}
 	selectors := make([]string, 0, 4)
 	for _, name := range []string{"username", "password", "totp"} {

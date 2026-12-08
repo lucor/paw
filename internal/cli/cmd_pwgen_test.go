@@ -61,6 +61,8 @@ func TestPwgenSubcommandValidation(t *testing.T) {
 	}{
 		{[]string{"pwgen", "random", "--length", "5"}, "--length must be between 6 and 64"},
 		{[]string{"pwgen", "random", "--length", "65"}, "--length must be between 6 and 64"},
+		{[]string{"pwgen", "random", "--length", "invalid"}, "invalid value"},
+		{[]string{"pwgen", "random", "--length", "5", "--length", "6"}, "--length must be between 6 and 64"},
 		{[]string{"pwgen", "random", "--words", "5"}, "flag provided but not defined: -words"},
 		{[]string{"pwgen", "random", "extra"}, "unexpected arguments"},
 		{[]string{"pwgen", "passphrase", "--words", "1"}, "--words must be between 2 and 12"},
@@ -78,6 +80,9 @@ func TestPwgenSubcommandValidation(t *testing.T) {
 			out, stderr, err := executeWithInput(t, test.args, nil, "")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), test.want)
+			var exit interface{ ExitCode() int }
+			require.ErrorAs(t, err, &exit)
+			require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 			require.Empty(t, out)
 			require.Empty(t, stderr)
 		})

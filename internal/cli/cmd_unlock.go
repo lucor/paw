@@ -26,11 +26,21 @@ type UnlockCmd struct {
 func newUnlockCommand(base *command) *urfave.Command {
 	cmd := &UnlockCmd{command: base}
 	c := &urfave.Command{
-		Name:         "unlock",
-		Usage:        "Unlock a vault",
-		ArgsUsage:    "VAULT",
-		Description:  vaultReferenceHelp,
-		Flags:        []urfave.Flag{&urfave.DurationFlag{Name: "lifetime", Aliases: []string{"t"}, Usage: "Maximum session lifetime (defaults to the AutoLock setting; zero means no expiry)"}},
+		Name:        "unlock",
+		Usage:       "Unlock a vault",
+		ArgsUsage:   "VAULT",
+		Description: vaultReferenceHelp,
+		Flags: []urfave.Flag{&urfave.DurationFlag{
+			Name:    "lifetime",
+			Aliases: []string{"t"},
+			Usage:   "Maximum session lifetime (defaults to the AutoLock setting; zero means no expiry)",
+			Validator: func(lifetime time.Duration) error {
+				if lifetime < 0 {
+					return fmt.Errorf("lifetime cannot be negative")
+				}
+				return nil
+			},
+		}},
 		OnUsageError: onUsageError,
 	}
 	c.Action = cmd.Run
@@ -61,9 +71,6 @@ func (cmd *UnlockCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 			}
 			cmd.life = life
 		}
-	}
-	if cmd.life < 0 {
-		return ctx, invalidArgumentsError("lifetime cannot be negative")
 	}
 	return ctx, nil
 }

@@ -59,6 +59,14 @@ func newAddCommand(base *command) *urfave.Command {
 			&urfave.StringSliceFlag{
 				Name:  "tag",
 				Usage: "Associate a tag with the new item; may be repeated",
+				Validator: func(tags []string) error {
+					for _, tag := range tags {
+						if strings.TrimSpace(tag) == "" {
+							return fmt.Errorf("--tag cannot be empty")
+						}
+					}
+					return nil
+				},
 			},
 		},
 		OnUsageError: onUsageError,
@@ -98,9 +106,6 @@ func (cmd *AddCmd) validateCommonFlags(c *urfave.Command) error {
 	cmd.tags = nil
 	for _, tag := range c.StringSlice("tag") {
 		tag = strings.TrimSpace(tag)
-		if tag == "" {
-			return invalidArgumentsError("--tag cannot be empty")
-		}
 		cmd.tags = append(cmd.tags, tag)
 	}
 	return nil

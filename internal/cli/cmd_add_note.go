@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	urfave "github.com/urfave/cli/v3"
@@ -22,7 +23,16 @@ func newAddNoteCommand(base *command) *urfave.Command {
 		Description: vaultReferenceHelp,
 		Action:      cmd.Run,
 		Flags: []urfave.Flag{
-			&urfave.StringFlag{Name: "input", Usage: "Read note content from FILE, or use - for stdin"},
+			&urfave.StringFlag{
+				Name:  "input",
+				Usage: "Read note content from FILE, or use - for stdin",
+				Validator: func(input string) error {
+					if input != "-" {
+						return fmt.Errorf("use --input - to read a note from stdin")
+					}
+					return nil
+				},
+			},
 		},
 		OnUsageError:  onUsageError,
 		ArgValidator:  completionArgValidator(cmd.validateNote),
@@ -36,9 +46,6 @@ func (cmd *AddCmd) validateNote(ctx context.Context, c *urfave.Command) (context
 		return ctx, err
 	}
 	if c.IsSet("input") {
-		if c.String("input") != "-" {
-			return ctx, invalidArgumentsError("use --input - to read a note from stdin")
-		}
 		cmd.input = c.Reader
 	}
 	return ctx, nil
