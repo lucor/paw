@@ -701,15 +701,13 @@ func TestSyncReviewRequiresAValidDecisionForEveryDifference(t *testing.T) {
 	labels := make(map[string]bool)
 	fyne.DoAndWait(func() {
 		view = newSyncReviewView(syncReviewViewOptions{
-			DeviceName:  "fedora",
-			LocalVault:  pawsync.VaultReference{Name: "Personal"},
-			RemoteVault: pawsync.VaultReference{Name: "Personal"},
-			Diff:        diff,
-			Local:       local,
-			Remote:      remote,
-			Plan:        plan,
-			Cancel:      func() {},
-			Review:      func() { reviewed = true },
+			DeviceName: "fedora",
+			Diff:       diff,
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Cancel:     func() {},
+			Review:     func() { reviewed = true },
 		})
 		initialDisabled = view.review.Disabled()
 		initialProgress = view.progress.Text
@@ -847,8 +845,6 @@ func TestSyncConfirmViewSummarizesAndRequiresExplicitSyncAction(t *testing.T) {
 	require.NoError(t, plan.SetDecision("remote", pawsync.CopyRemoteToLocal))
 	require.NoError(t, plan.SetDecision("delete", pawsync.DeleteRemote))
 	require.NoError(t, plan.SetDecision("skip", pawsync.Skip))
-	localVault := pawsync.VaultReference{Name: "Personal"}
-	remoteVault := pawsync.VaultReference{Name: "Personal"}
 	var back, synced bool
 	var view *syncConfirmView
 	var disabled bool
@@ -856,25 +852,21 @@ func TestSyncConfirmViewSummarizesAndRequiresExplicitSyncAction(t *testing.T) {
 	buttons := make(map[string]*widget.Button)
 	fyne.DoAndWait(func() {
 		disabledView := newSyncConfirmView(syncConfirmOptions{
-			DeviceName:  "fedora",
-			LocalVault:  localVault,
-			RemoteVault: remoteVault,
-			Local:       local,
-			Remote:      remote,
-			Plan:        plan,
-			Back:        func() {},
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Back:       func() {},
 		})
 		disabled = disabledView.sync.Disabled()
 		view = newSyncConfirmView(syncConfirmOptions{
-			DeviceName:  "fedora",
-			LocalVault:  localVault,
-			RemoteVault: remoteVault,
-			Local:       local,
-			Remote:      remote,
-			Plan:        plan,
-			Back:        func() { back = true },
-			Sync:        func() { synced = true },
-			Done:        func() {},
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Back:       func() { back = true },
+			Sync:       func() { synced = true },
+			Done:       func() {},
 		})
 		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {

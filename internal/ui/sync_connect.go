@@ -1099,11 +1099,10 @@ func (a *app) createCloneVault(run *syncConnectRun, name, password string) {
 	local := &pawsync.Manifest{}
 	run.vault = vault
 	run.reviewView = &syncReviewView{
-		plan:        plan,
-		local:       local,
-		remote:      remote,
-		deviceName:  run.peer.Name,
-		remoteVault: run.cloneVault,
+		plan:       plan,
+		local:      local,
+		remote:     remote,
+		deviceName: run.peer.Name,
 	}
 	fyne.Do(func() {
 		if a.syncRun != run {
@@ -1321,8 +1320,7 @@ func (a *app) beginSyncReview(run *syncConnectRun, peer pawsync.Peer) {
 		a.failSyncReview(run, "Could not read the other vault: "+err.Error())
 		return
 	}
-	remoteVault, err := run.session.RemoteVaultInfo(run.ctx)
-	if err != nil {
+	if _, err := run.session.RemoteVaultInfo(run.ctx); err != nil {
 		a.failSyncReview(run, "Could not read the other vault information: "+err.Error())
 		return
 	}
@@ -1340,21 +1338,18 @@ func (a *app) beginSyncReview(run *syncConnectRun, peer pawsync.Peer) {
 		a.failSyncReview(run, "Could not prepare the Sync plan: "+err.Error())
 		return
 	}
-	localVault, _ := run.session.VaultReferences()
 	var reviewView *syncReviewView
 	fyne.DoAndWait(func() {
 		if a.syncRun != run {
 			return
 		}
 		reviewView = newSyncReviewView(syncReviewViewOptions{
-			DeviceName:  peer.Name,
-			LocalVault:  localVault,
-			RemoteVault: remoteVault,
-			Diff:        diff,
-			Local:       local,
-			Remote:      remote,
-			Plan:        plan,
-			Cancel:      func() { a.stopSyncConnectBefore(a.showCurrentVaultView) },
+			DeviceName: peer.Name,
+			Diff:       diff,
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Cancel:     func() { a.stopSyncConnectBefore(a.showCurrentVaultView) },
 			Review: func() {
 				if len(plan.Entries) == 0 {
 					reviewView.review.Disable()
@@ -1387,14 +1382,12 @@ func (a *app) openSyncConfirmPlan(run *syncConnectRun, reviewView *syncReviewVie
 	}
 	var confirmView *syncConfirmView
 	confirmView = newSyncConfirmView(syncConfirmOptions{
-		DeviceName:  reviewView.deviceName,
-		LocalVault:  reviewView.localVault,
-		RemoteVault: reviewView.remoteVault,
-		Local:       reviewView.local,
-		Remote:      reviewView.remote,
-		Plan:        reviewView.plan,
-		Back:        func() { a.win.SetContent(reviewView.view) },
-		Sync:        func() { a.startSyncTransfer(run, confirmView) },
+		DeviceName: reviewView.deviceName,
+		Local:      reviewView.local,
+		Remote:     reviewView.remote,
+		Plan:       reviewView.plan,
+		Back:       func() { a.win.SetContent(reviewView.view) },
+		Sync:       func() { a.startSyncTransfer(run, confirmView) },
 		Done: func() {
 			confirmView.sync.Disable()
 			go a.completeNoopSync(run)

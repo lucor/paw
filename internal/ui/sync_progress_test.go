@@ -201,15 +201,13 @@ func TestSyncConfirmStartsTransferProgressAndCancellation(t *testing.T) {
 	var transferCanceled bool
 	fyne.DoAndWait(func() {
 		confirmView = newSyncConfirmView(syncConfirmOptions{
-			DeviceName:  "fedora",
-			LocalVault:  pawsync.VaultReference{Name: "Personal"},
-			RemoteVault: pawsync.VaultReference{Name: "Personal"},
-			Local:       local,
-			Remote:      remote,
-			Plan:        plan,
-			Back:        func() {},
-			Sync:        func() { a.startSyncTransfer(run, confirmView) },
-			Done:        func() {},
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Back:       func() {},
+			Sync:       func() { a.startSyncTransfer(run, confirmView) },
+			Done:       func() {},
 		})
 		window.SetContent(confirmView.view)
 		test.Tap(confirmView.sync)

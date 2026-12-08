@@ -19,17 +19,15 @@ import (
 )
 
 type syncReviewView struct {
-	view        fyne.CanvasObject
-	status      *widget.Label
-	progress    *widget.Label
-	review      *widget.Button
-	plan        *pawsync.Plan
-	actions     map[string]*widget.Select
-	localVault  pawsync.VaultReference
-	remoteVault pawsync.VaultReference
-	local       *pawsync.Manifest
-	remote      *pawsync.Manifest
-	deviceName  string
+	view       fyne.CanvasObject
+	status     *widget.Label
+	progress   *widget.Label
+	review     *widget.Button
+	plan       *pawsync.Plan
+	actions    map[string]*widget.Select
+	local      *pawsync.Manifest
+	remote     *pawsync.Manifest
+	deviceName string
 }
 
 type syncReviewOption struct {
@@ -38,15 +36,13 @@ type syncReviewOption struct {
 }
 
 type syncReviewViewOptions struct {
-	DeviceName  string
-	LocalVault  pawsync.VaultReference
-	RemoteVault pawsync.VaultReference
-	Diff        []pawsync.Difference
-	Local       *pawsync.Manifest
-	Remote      *pawsync.Manifest
-	Plan        *pawsync.Plan
-	Cancel      func()
-	Review      func()
+	DeviceName string
+	Diff       []pawsync.Difference
+	Local      *pawsync.Manifest
+	Remote     *pawsync.Manifest
+	Plan       *pawsync.Plan
+	Cancel     func()
+	Review     func()
 }
 
 func newSyncReviewView(options syncReviewViewOptions) *syncReviewView {
@@ -84,15 +80,13 @@ func newSyncReviewView(options syncReviewViewOptions) *syncReviewView {
 	localItems := manifestItemsByID(options.Local)
 	remoteItems := manifestItemsByID(options.Remote)
 	view := &syncReviewView{
-		plan:        options.Plan,
-		actions:     make(map[string]*widget.Select),
-		status:      newText("", captionStyle),
-		progress:    newText("", captionStyle),
-		localVault:  options.LocalVault,
-		remoteVault: options.RemoteVault,
-		local:       options.Local,
-		remote:      options.Remote,
-		deviceName:  options.DeviceName,
+		plan:       options.Plan,
+		actions:    make(map[string]*widget.Select),
+		status:     newText("", captionStyle),
+		progress:   newText("", captionStyle),
+		local:      options.Local,
+		remote:     options.Remote,
+		deviceName: options.DeviceName,
 	}
 	view.status.Hide()
 	if itemsToReview == 0 {

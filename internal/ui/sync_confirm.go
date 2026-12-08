@@ -23,15 +23,13 @@ type syncConfirmView struct {
 }
 
 type syncConfirmOptions struct {
-	DeviceName  string
-	LocalVault  pawsync.VaultReference
-	RemoteVault pawsync.VaultReference
-	Local       *pawsync.Manifest
-	Remote      *pawsync.Manifest
-	Plan        *pawsync.Plan
-	Back        func()
-	Sync        func()
-	Done        func()
+	DeviceName string
+	Local      *pawsync.Manifest
+	Remote     *pawsync.Manifest
+	Plan       *pawsync.Plan
+	Back       func()
+	Sync       func()
+	Done       func()
 }
 
 func newSyncConfirmView(options syncConfirmOptions) *syncConfirmView {
