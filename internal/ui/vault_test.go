@@ -97,7 +97,12 @@ func TestAuditIsDiscardedOnLockAndVaultSwitch(t *testing.T) {
 			a := &app{win: window, main: container.NewVScroll(widget.NewLabel("Vault")), vault: vault, vaultID: "personal", unlockedVault: map[string]*model.Vault{"personal": vault}}
 			detailContext, cancelDetail := context.WithCancel(context.Background())
 			a.detailCancel = cancelDetail
-			a.audit = NewPasswordAudit("Personal", nil, window.SetContent, func(string) {}, func() {})
+			a.audit = NewPasswordAudit(nil, PasswordAuditOptions{
+				Name: "Personal",
+				Show: window.SetContent,
+				Open: func(string) {},
+				Back: func() {},
+			})
 			view := a.audit.View
 			window.SetContent(view)
 			if action == "lock" {

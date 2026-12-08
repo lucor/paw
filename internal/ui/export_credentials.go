@@ -64,19 +64,25 @@ func (e *exportConfirmEntry) FocusLost() {
 	}
 }
 
-// NewExportCredentialsView builds the dedicated export form for the active vault.
-func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, back func(), estimatorDisabled bool) fyne.CanvasObject {
-	return newExportCredentialsView(window, store, vault, vaultName(vault), back, estimatorDisabled).View
+// ExportCredentialsOptions configures the credentials export view.
+type ExportCredentialsOptions struct {
+	Back                      func()
+	PasswordEstimatorDisabled bool
 }
 
-func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, vaultName string, back func(), estimatorDisabled bool) *exportCredentialsView {
+// NewExportCredentialsView builds the dedicated export form for the active vault.
+func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, options ExportCredentialsOptions) fyne.CanvasObject {
+	return newExportCredentialsView(window, store, vault, options).View
+}
+
+func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, options ExportCredentialsOptions) *exportCredentialsView {
 	v := &exportCredentialsView{
 		window:   window,
 		store:    store,
 		vault:    vault,
-		back:     back,
+		back:     options.Back,
 		Mode:     widget.NewRadioGroup([]string{exportEncryptedLabel, exportPlaintextLabel, exportPawLabel}, nil),
-		Password: NewPasswordField(estimatorDisabled),
+		Password: NewPasswordField(options.PasswordEstimatorDisabled),
 		Confirm:  &exportConfirmEntry{Entry: widget.NewPasswordEntry()},
 	}
 	v.Confirm.SetPlaceHolder("")

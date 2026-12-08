@@ -47,9 +47,24 @@ type PasswordAudit struct {
 	returnToFindings                  func()
 }
 
+// PasswordAuditOptions configures the password audit view and its navigation.
+type PasswordAuditOptions struct {
+	Name string
+	Show func(fyne.CanvasObject)
+	Open func(itemID string)
+	Back func()
+}
+
 // NewPasswordAudit creates the overview without starting any remote checks.
-func NewPasswordAudit(name string, auditor *PasswordAuditor, show func(fyne.CanvasObject), open func(string), back func()) *PasswordAudit {
-	a := &PasswordAudit{View: container.NewStack(), name: name, auditor: auditor, show: show, open: open, back: back}
+func NewPasswordAudit(auditor *PasswordAuditor, options PasswordAuditOptions) *PasswordAudit {
+	a := &PasswordAudit{
+		View:    container.NewStack(),
+		name:    options.Name,
+		auditor: auditor,
+		show:    options.Show,
+		open:    options.Open,
+		back:    options.Back,
+	}
 	a.overview()
 	return a
 }

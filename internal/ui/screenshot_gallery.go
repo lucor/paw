@@ -519,7 +519,9 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	backupFlow.complete(vault)
 	captureCurrent("restore-complete", fyne.NewSize(440, 800))
 
-	exportView := newExportCredentialsView(window, nil, vault, "Personal", func() {}, false)
+	exportView := newExportCredentialsView(window, nil, vault, ExportCredentialsOptions{
+		Back: func() {},
+	})
 	window.SetContent(exportView.View)
 	captureCurrent("export-encrypted-default", fyne.NewSize(440, 800))
 	exportView.Mode.SetSelected(exportPlaintextLabel)
@@ -563,7 +565,12 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 }
 
 func newPilotAudit(state string) *PasswordAudit {
-	audit := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	audit := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	audit.result = screenshotAuditFixture()
 	audit.hasResult = state != "idle"
 	audit.running = state == "running"

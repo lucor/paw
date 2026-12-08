@@ -40,10 +40,22 @@ const (
 	restoreArchiveBackupSuffix   = ".paw"
 )
 
+// RestoreBackupOptions configures the backup restoration flow.
+type RestoreBackupOptions struct {
+	Restored                  func(*model.Vault)
+	PasswordEstimatorDisabled bool
+}
+
 // ShowRestoreBackup opens single-page navigation for selecting and restoring a backup.
-func ShowRestoreBackup(window fyne.Window, store *storage.FileStorage, restored func(*model.Vault), estimatorDisabled bool) {
+func ShowRestoreBackup(window fyne.Window, store *storage.FileStorage, options RestoreBackupOptions) {
 	previous := window.Content()
-	f := &restoreFlow{window: window, store: store, restored: restored, back: func() { window.SetContent(previous) }, estimatorDisabled: estimatorDisabled}
+	f := &restoreFlow{
+		window:            window,
+		store:             store,
+		restored:          options.Restored,
+		back:              func() { window.SetContent(previous) },
+		estimatorDisabled: options.PasswordEstimatorDisabled,
+	}
 	f.selectFile("")
 }
 

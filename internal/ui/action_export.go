@@ -10,5 +10,8 @@ func (a *app) exportToFile() {
 	}
 	a.closeItemDetail()
 	a.closePasswordAudit()
-	a.win.SetContent(NewExportCredentialsView(a.win, a.storage, a.vault, a.showCurrentVaultView, a.passwordEstimatorDisabled()))
+	a.win.SetContent(NewExportCredentialsView(a.win, a.storage, a.vault, ExportCredentialsOptions{
+		Back:                      a.showCurrentVaultView,
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	}))
 }

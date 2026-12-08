@@ -30,7 +30,12 @@ func TestPasswordAuditGolden(t *testing.T) {
 		for _, state := range []string{"idle", "running", "completed", "partial", "no-passwords", "findings", "exposed-findings", "reused-findings", "clear", "error"} {
 			t.Run(state+"/"+variantName(variant), func(t *testing.T) {
 				assertViewGolden(t, "audit-"+state+"-"+variantName(variant)+".png", variant, fyne.NewSize(440, 650), func() fyne.CanvasObject {
-					a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+					a := NewPasswordAudit(nil, PasswordAuditOptions{
+						Name: "Personal",
+						Show: func(fyne.CanvasObject) {},
+						Open: func(string) {},
+						Back: func() {},
+					})
 					a.result = auditFixture()
 					a.hasResult = state != "idle"
 					a.running = state == "running"
@@ -91,7 +96,12 @@ func auditTexts(view fyne.CanvasObject) []string {
 func TestPasswordAuditHidesWeakCategoryWhenEstimatorDisabled(t *testing.T) {
 	test.NewTempApp(t)
 	auditor := &PasswordAuditor{estimatorDisabled: true}
-	audit := NewPasswordAudit("Personal", auditor, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	audit := NewPasswordAudit(auditor, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	audit.hasResult = true
 	audit.result = AuditResult{
 		Passwords:      2,
@@ -126,7 +136,12 @@ func TestPasswordAuditHidesWeakCategoryWhenEstimatorDisabled(t *testing.T) {
 
 func TestPasswordAuditStates(t *testing.T) {
 	test.NewTempApp(t)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	require.Contains(t, auditTexts(a.View), "Check your passwords")
 	require.NotContains(t, auditTexts(a.View), "0 items need attention")
 	require.NotContains(t, auditTexts(a.View), "Last checked")
@@ -183,7 +198,12 @@ func TestPasswordAuditStates(t *testing.T) {
 func TestPasswordAuditProgressAndCancel(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.running = true
 	a.overview()
 	window.SetContent(a.View)
@@ -211,7 +231,12 @@ func TestPasswordAuditProgressAndCancel(t *testing.T) {
 
 func TestPasswordAuditIgnoresStaleProgress(t *testing.T) {
 	test.NewTempApp(t)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.running = true
 	a.overview()
 	a.runID = 2
@@ -235,7 +260,12 @@ func TestPasswordAuditFindingsBackAndClose(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	opened := ""
-	a := NewPasswordAudit("Personal", nil, window.SetContent, func(id string) { opened = id }, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: window.SetContent,
+		Open: func(id string) { opened = id },
+		Back: func() {},
+	})
 	a.result = auditFixture()
 	a.hasResult = true
 	for i := 0; i < 30; i++ {
@@ -268,7 +298,12 @@ func TestPasswordAuditFindingsBackAndClose(t *testing.T) {
 
 func TestAuditCategoryCountsAndActions(t *testing.T) {
 	test.NewTempApp(t)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.hasResult = true
 	a.result = AuditResult{Passwords: 1, ExposedChecked: 1, LocalComplete: true, Findings: []AuditFinding{
 		{AuditEntry: AuditEntry{ID: "exposed"}, Score: 4, ReuseCount: 1, Exposed: true},
@@ -339,7 +374,12 @@ func TestAuditCategoryCountsAndActions(t *testing.T) {
 
 func TestAuditOverviewUsesApprovedSummaryCopy(t *testing.T) {
 	test.NewTempApp(t)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.hasResult = true
 	a.result = AuditResult{Passwords: 4, ExposedChecked: 4, LocalComplete: true, Findings: []AuditFinding{
 		{AuditEntry: AuditEntry{ID: "shared", Title: "Shared"}, Score: 1, ReuseCount: 2, ReuseGroup: 1, Exposed: true},
@@ -368,7 +408,12 @@ func TestAuditOverviewUsesApprovedSummaryCopy(t *testing.T) {
 
 func TestAuditFindingsOrderingAndExposureCount(t *testing.T) {
 	test.NewTempApp(t)
-	a := NewPasswordAudit("Personal", nil, func(fyne.CanvasObject) {}, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: func(fyne.CanvasObject) {},
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.result = AuditResult{Findings: []AuditFinding{
 		{AuditEntry: AuditEntry{ID: "weak", Title: "Weak", Subtitle: "b"}, Score: 1, Exposed: true, ExposedCount: 12},
 		{AuditEntry: AuditEntry{ID: "exposed-high", Title: "Alpha"}, Score: 4, Exposed: true, ExposedCount: 12450},
@@ -387,7 +432,12 @@ func TestExposedFindingsUseNavigationRows(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	opened := ""
-	a := NewPasswordAudit("Personal", nil, window.SetContent, func(id string) { opened = id }, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: window.SetContent,
+		Open: func(id string) { opened = id },
+		Back: func() {},
+	})
 	a.result = auditFixture()
 	a.showFindings("exposed")
 	window.SetContent(a.View)
@@ -404,7 +454,12 @@ func TestWeakFindingsUseSharedStrengthIndicatorAndOpenItems(t *testing.T) {
 	window := driver.NewWindow("Audit")
 	t.Cleanup(window.Close)
 	opened := ""
-	a := NewPasswordAudit("Personal", nil, window.SetContent, func(id string) { opened = id }, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: window.SetContent,
+		Open: func(id string) { opened = id },
+		Back: func() {},
+	})
 	a.hasResult = true
 	a.result.Findings = []AuditFinding{
 		{AuditEntry: AuditEntry{ID: "weak", Title: "Weak", Subtitle: "very.long.username@example-company.test", Icon: icons.Login}, Score: 0},
@@ -440,7 +495,12 @@ func TestPartialAuditCategoryRowsFitNarrowWindow(t *testing.T) {
 			driver.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			window := driver.NewWindow("Audit")
 			t.Cleanup(window.Close)
-			a := NewPasswordAudit("Personal", nil, window.SetContent, func(string) {}, func() {})
+			a := NewPasswordAudit(nil, PasswordAuditOptions{
+				Name: "Personal",
+				Show: window.SetContent,
+				Open: func(string) {},
+				Back: func() {},
+			})
 			a.hasResult = true
 			a.checkedAt = time.Date(2026, time.October, 30, 14, 15, 0, 0, time.UTC)
 			a.result = auditFixture()
@@ -516,7 +576,12 @@ func TestReusedPasswordGroupsUseOpenAccordionWithExistingRows(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	var opened []string
-	a := NewPasswordAudit("Personal", nil, window.SetContent, func(id string) { opened = append(opened, id) }, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: window.SetContent,
+		Open: func(id string) { opened = append(opened, id) },
+		Back: func() {},
+	})
 	a.result = auditFixture()
 	a.result.Findings = append(a.result.Findings,
 		AuditFinding{AuditEntry: AuditEntry{ID: "third", Title: "Third", Icon: icons.Login}, Score: 4, ReuseCount: 2, ReuseGroup: 2},
@@ -556,7 +621,12 @@ func TestReusedPasswordAccordionFitsNarrowViewWithoutHorizontalScroll(t *testing
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Audit")
 	t.Cleanup(window.Close)
-	a := NewPasswordAudit("Personal", nil, window.SetContent, func(string) {}, func() {})
+	a := NewPasswordAudit(nil, PasswordAuditOptions{
+		Name: "Personal",
+		Show: window.SetContent,
+		Open: func(string) {},
+		Back: func() {},
+	})
 	a.result.Findings = []AuditFinding{
 		{AuditEntry: AuditEntry{ID: "first", Title: strings.Repeat("Long service title ", 5), Subtitle: strings.Repeat("long.username@example.test ", 4), Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},
 		{AuditEntry: AuditEntry{ID: "second", Title: "Second", Subtitle: "user@example.test", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},

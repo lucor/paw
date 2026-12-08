@@ -58,12 +58,15 @@ func (a *app) showRestoreVaultView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
-	ShowRestoreBackup(a.win, a.storage, func(vault *model.Vault) {
-		a.setVaultView(vault, vault.Accounts[0].ID)
-		a.showCurrentVaultView()
-		a.updateMainMenu()
-		a.makeSysTray()
-	}, a.passwordEstimatorDisabled())
+	ShowRestoreBackup(a.win, a.storage, RestoreBackupOptions{
+		Restored: func(vault *model.Vault) {
+			a.setVaultView(vault, vault.Accounts[0].ID)
+			a.showCurrentVaultView()
+			a.updateMainMenu()
+			a.makeSysTray()
+		},
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	})
 }
 
 // createVault stores a vault and makes it the active vault.
