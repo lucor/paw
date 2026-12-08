@@ -18,6 +18,90 @@ import (
 	"go.lucor.dev/paw/internal/test"
 )
 
+func TestAPIKeyApplicationSavesSlashTitle(t *testing.T) {
+	application, window, store, vault := newFunctionalVaultApp(t)
+	openAPIKeyAddForm(t, application, window)
+	form := test.FindForm(t, test.WindowContent(t, window))
+	test.SetFormEntry(t, form, "Title", " /service//../key/ ")
+	test.SetFormEntry(t, form, "API key", "secret")
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	id := findAPIKeyID(t, vault, " /service//../key/ ")
+	created := loadFunctionalItem(t, store, vault, id)
+	require.Equal(t, " /service//../key/ ", created.Title)
+	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Back"))
+	selectAPIKeyCategoryAndOpen(t, application, window)
+	openAPIKeyEditFromDetail(t, window, " /service//../key/ ")
+	form = test.FindForm(t, test.WindowContent(t, window))
+	test.SetFormEntry(t, form, "Title", "/renamed/key/")
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	updated := loadFunctionalItem(t, store, vault, id)
+	require.Equal(t, "/renamed/key/", updated.Title)
+}
+
+func TestApplicationSavesSlashTitlesForItemTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind model.ItemType
+	}{
+		{name: "Login", kind: model.LoginItemType},
+		{name: "Password", kind: model.PasswordItemType},
+		{name: "Note", kind: model.NoteItemType},
+		{name: "SSH key", kind: model.SSHKeyItemType},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			application, window, store, vault := newFunctionalVaultApp(t)
+			var view fyne.CanvasObject
+			fyne.DoAndWait(func() { view = application.main.Content })
+			test.TapUI(t, uiIconButton(t, view, "Add entry"))
+			test.TapMenuItem(t, window, tc.name)
+			findTitle := func() *widget.Entry {
+				content := test.WindowContent(t, window)
+				if tc.kind != model.NoteItemType {
+					return test.FindFormEntry(t, test.FindForm(t, content), "Title")
+				}
+				var entry *widget.Entry
+				fyne.DoAndWait(func() {
+					for _, object := range fynetest.LaidOutObjects(content) {
+						if candidate, ok := object.(*widget.Entry); ok && !candidate.MultiLine {
+							entry = candidate
+							break
+						}
+					}
+				})
+				require.NotNil(t, entry)
+				return entry
+			}
+			titleEntry := findTitle()
+			save := test.FindButton(t, test.WindowContent(t, window), "Save")
+			var disabled bool
+			fyne.DoAndWait(func() { disabled = save.Disabled() })
+			require.True(t, disabled)
+			fyne.DoAndWait(func() { titleEntry.SetText(" \t ") })
+			fyne.DoAndWait(func() { disabled = save.Disabled() })
+			require.True(t, disabled)
+			title := " /new//../item/ "
+			fyne.DoAndWait(func() { titleEntry.SetText(title) })
+			fyne.DoAndWait(func() { disabled = save.Disabled() })
+			require.False(t, disabled)
+			test.TapUI(t, save)
+			loadedVault, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loadedVault.FindItem(title, tc.kind)
+			require.NoError(t, err)
+			created := loadFunctionalItem(t, store, vault, summary.ID)
+			require.Equal(t, title, created.Title)
+			detail := test.WindowContent(t, window)
+			test.TapUI(t, uiIconButton(t, detail, "Entry actions"))
+			test.TapMenuItem(t, window, "Edit entry")
+			titleEntry = findTitle()
+			fyne.DoAndWait(func() { titleEntry.SetText("/renamed//title/") })
+			test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+			updated := loadFunctionalItem(t, store, vault, summary.ID)
+			require.Equal(t, "/renamed//title/", updated.Title)
+		})
+	}
+}
+
 func TestAPIKeyApplicationCreateEditHistoryAndRestore(t *testing.T) {
 	application, window, store, vault := newFunctionalVaultApp(t)
 

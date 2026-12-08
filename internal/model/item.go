@@ -4,11 +4,24 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
 )
 
 const itemExtensionName = "paw.pm/item"
+
+// ValidateItemTitle checks a title supplied when creating or renaming an item.
+func ValidateItemTitle(title string) error {
+	if strings.TrimSpace(title) == "" {
+		return fmt.Errorf("title is required")
+	}
+	if !utf8.ValidString(title) {
+		return fmt.Errorf("title must be valid UTF-8")
+	}
+	return nil
+}
 
 // ItemTypeOf reads Paw's item category from a CXF summary extension.
 func ItemTypeOf(item *cxf.Item) (ItemType, error) {

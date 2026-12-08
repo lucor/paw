@@ -122,7 +122,7 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 	editor.titleError.Hide()
 	editor.Title.OnChanged = func(value string) {
 		updateTitleSaveButton(editor.SaveButton, value)
-		if editor.titleError.Visible() && strings.TrimSpace(value) != "" {
+		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
 		}
 	}
@@ -306,8 +306,7 @@ func (e *SSHKeyEditor) HasValidationErrors() bool { return e.titleError.Visible(
 // UpdatedItem validates the fields and returns an updated item copy. It preserves
 // the original SSH credential JSON unless a replacement has been staged.
 func (e *SSHKeyEditor) UpdatedItem() (*model.Item, error) {
-	if strings.TrimSpace(e.Title.Text) == "" {
-		err := errors.New("title is required")
+	if err := model.ValidateItemTitle(e.Title.Text); err != nil {
 		setFieldError(e.titleError, err)
 		return nil, err
 	}

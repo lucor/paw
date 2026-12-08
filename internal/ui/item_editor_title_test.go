@@ -7,15 +7,16 @@ import (
 	"context"
 	"testing"
 
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 )
 
 func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	settings := model.NewDefaultSettings()
 	settings.FaviconDownloader.Disabled = true
 	passwordSettings := model.PasswordSettings{Mode: paw.CustomPassword}
@@ -26,6 +27,8 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 	note, err := model.NewNote("Existing note", "note")
 	require.NoError(t, err)
 	ssh, err := model.NewSSHKey("Existing SSH key", sshDetailFixtureKey(t), "", passwordSettings)
+	require.NoError(t, err)
+	apiKey, err := model.NewAPIKey("Existing API key", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 	require.NoError(t, err)
 
 	editors := []struct {
@@ -39,28 +42,35 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem}, nil
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
 		}},
 		{name: "password", typeID: model.PasswordItemType, item: password, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
 			e, err := NewPasswordEditor(item, isNew, false)
 			if err != nil {
 				return nil, err
 			}
-			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem}, nil
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
 		}},
 		{name: "note", typeID: model.NoteItemType, item: note, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
 			e, err := NewNoteEditor(item, isNew)
 			if err != nil {
 				return nil, err
 			}
-			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem}, nil
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
 		}},
 		{name: "ssh", typeID: model.SSHKeyItemType, item: ssh, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
 			e, err := NewSSHKeyEditor(item, isNew)
 			if err != nil {
 				return nil, err
 			}
-			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem}, nil
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
+		}},
+		{name: "api key", typeID: model.APIKeyItemType, item: apiKey, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
+			e, err := NewAPIKeyEditor(item, isNew)
+			if err != nil {
+				return nil, err
+			}
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
 		}},
 	}
 	for _, tc := range editors {
@@ -74,10 +84,16 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 			require.True(t, created.save.Disabled())
 			_, err = created.saveItem()
 			require.EqualError(t, err, "title is required")
+			require.True(t, created.hasErrors())
 			created.title.SetText(" \t ")
 			require.True(t, created.save.Disabled())
-			created.title.SetText("New item")
+			require.True(t, created.hasErrors())
+			created.title.SetText(" /New//item/ ")
 			require.False(t, created.save.Disabled())
+			require.False(t, created.hasErrors())
+			updated, err := created.saveItem()
+			require.NoError(t, err)
+			require.Equal(t, " /New//item/ ", updated.Title)
 
 			edited, err := tc.new(tc.item, false)
 			require.NoError(t, err)
@@ -88,7 +104,7 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 }
 
 func TestNewItemEditorStartsWithTitleFocused(t *testing.T) {
-	driver := test.NewApp()
+	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
@@ -97,7 +113,7 @@ func TestNewItemEditorStartsWithTitleFocused(t *testing.T) {
 	a := &app{win: window}
 	a.showEditItemView(item, true)
 	var title *widget.Entry
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		if entry, ok := object.(*widget.Entry); ok && !entry.MultiLine {
 			title = entry
 			break
@@ -108,7 +124,8 @@ func TestNewItemEditorStartsWithTitleFocused(t *testing.T) {
 }
 
 type EditorTitleState struct {
-	title    *widget.Entry
-	save     *widget.Button
-	saveItem func() (*model.Item, error)
+	title     *widget.Entry
+	save      *widget.Button
+	saveItem  func() (*model.Item, error)
+	hasErrors func() bool
 }

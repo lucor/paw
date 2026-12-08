@@ -5,7 +5,6 @@ package ui
 
 import (
 	"errors"
-	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -93,7 +92,7 @@ func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*P
 	editor.titleError.Hide()
 	editor.Title.OnChanged = func(value string) {
 		updateTitleSaveButton(editor.SaveButton, value)
-		if editor.titleError.Visible() && strings.TrimSpace(value) != "" {
+		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
 		}
 	}
@@ -124,8 +123,7 @@ func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*P
 
 // UpdatedItem validates the form and returns an updated copy of its Password item.
 func (e *PasswordEditor) UpdatedItem() (*model.Item, error) {
-	if strings.TrimSpace(e.Title.Text) == "" {
-		err := errors.New("title is required")
+	if err := model.ValidateItemTitle(e.Title.Text); err != nil {
 		setFieldError(e.titleError, err)
 		return nil, err
 	}

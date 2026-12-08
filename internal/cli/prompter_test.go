@@ -62,6 +62,19 @@ func TestPrompterHuhInputAndDefault(t *testing.T) {
 	require.Equal(t, "old note", value)
 }
 
+func TestPrompterPreservesTitleWhitespace(t *testing.T) {
+	p := testInteractivePrompter(t, "")
+	p.runForm = func(form *huh.Form) error {
+		form.Init()
+		form.Update(tea.PasteMsg{Content: " /title/ "})
+		form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+		return nil
+	}
+	value, err := p.ask("Item name")
+	require.NoError(t, err)
+	require.Equal(t, " /title/ ", value)
+}
+
 func TestPrompterHonorsNoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	p := testInteractivePrompter(t, "value\n")

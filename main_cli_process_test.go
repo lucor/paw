@@ -135,6 +135,12 @@ func TestCLIProcessExitCodes(t *testing.T) {
 			wantError: "Error: no vaults found.",
 		},
 		{
+			name:      "slash title reaches vault lookup",
+			args:      []string{"show", "vault/note/a/b"},
+			wantCode:  cli.ExitCodeApplicationError,
+			wantError: "vault \"vault\" does not exist",
+		},
+		{
 			name:      "terminal unavailable",
 			args:      []string{"init", "vault"},
 			wantCode:  cli.ExitCodeApplicationError,

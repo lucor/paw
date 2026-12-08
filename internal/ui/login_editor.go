@@ -159,7 +159,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 	}
 	editor.Title.OnChanged = func(value string) {
 		updateTitleSaveButton(editor.SaveButton, value)
-		if editor.titleError.Visible() && strings.TrimSpace(value) != "" {
+		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
 		}
 	}
@@ -295,10 +295,7 @@ func (e *LoginEditor) HasValidationErrors() bool {
 }
 
 func (e *LoginEditor) validateFields() (*paw.LoginURL, error) {
-	var titleErr error
-	if strings.TrimSpace(e.Title.Text) == "" {
-		titleErr = errors.New("title is required")
-	}
+	titleErr := model.ValidateItemTitle(e.Title.Text)
 	website, websiteErr := model.ParseLoginWebsite(e.Website.Text)
 	totpErr := e.validateTOTPSecret(e.TOTPSecret.Text)
 	setFieldError(e.titleError, titleErr)
@@ -375,7 +372,7 @@ func updateTitleSaveButton(button *widget.Button, title string) {
 	if button == nil {
 		return
 	}
-	if strings.TrimSpace(title) == "" {
+	if model.ValidateItemTitle(title) != nil {
 		button.Disable()
 		return
 	}

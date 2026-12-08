@@ -382,6 +382,17 @@ func TestAddInteractiveSelection(t *testing.T) {
 	require.Equal(t, "  note body  \nsecond line\n", note.Content.Value)
 }
 
+func TestAddInteractiveSlashTitle(t *testing.T) {
+	base, vault := addTestCommand(t)
+	base.prompter = testInteractivePrompter(t, "1\ntest vault password\n3\nMemo/one\nn\n", "body\n")
+	_, _, err := executeSubcommand(t, []string{"add", "--session", "active"}, newAddCommand, base, "")
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	_, err = loaded.FindItem("Memo/one", model.NoteItemType)
+	require.NoError(t, err)
+}
+
 func TestAddLoginExplicitlyEmptyFieldsSuppressPrompts(t *testing.T) {
 	for _, testCase := range []struct {
 		name     string

@@ -5,7 +5,6 @@ package ui
 
 import (
 	"errors"
-	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -80,7 +79,7 @@ func NewNoteEditor(item *model.Item, isNew bool) (*NoteEditor, error) {
 	editor.titleError.Hide()
 	editor.Title.OnChanged = func(value string) {
 		updateTitleSaveButton(editor.SaveButton, value)
-		if editor.titleError.Visible() && strings.TrimSpace(value) != "" {
+		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
 		}
 	}
@@ -106,8 +105,7 @@ func NewNoteEditor(item *model.Item, isNew bool) (*NoteEditor, error) {
 
 // UpdatedItem validates the form and returns an updated copy of its Note item.
 func (e *NoteEditor) UpdatedItem() (*model.Item, error) {
-	if strings.TrimSpace(e.Title.Text) == "" {
-		err := errors.New("title is required")
+	if err := model.ValidateItemTitle(e.Title.Text); err != nil {
 		setFieldError(e.titleError, err)
 		return nil, err
 	}

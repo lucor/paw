@@ -95,8 +95,8 @@ func newEditCommand(base *command) *urfave.Command {
 				Name:  "name",
 				Usage: "Set the item title",
 				Validator: func(name string) error {
-					if strings.TrimSpace(name) == "" {
-						return fmt.Errorf("--name cannot be empty")
+					if err := model.ValidateItemTitle(name); err != nil {
+						return fmt.Errorf("--name: %w", err)
 					}
 					return nil
 				},
@@ -409,8 +409,8 @@ func (options editSSHKeyOptions) isZero() bool {
 
 // renameItem updates the item title and records the change in its vault.
 func (cmd *EditCmd) renameItem(item *model.Item, vault *model.Vault, name string) error {
-	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("item name cannot be empty")
+	if err := model.ValidateItemTitle(name); err != nil {
+		return err
 	}
 	if name == item.Title {
 		return nil

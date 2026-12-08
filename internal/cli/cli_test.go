@@ -202,7 +202,8 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"show", "--unknown"}, "flag provided but not defined"},
 		{[]string{"show", "--field=", "vault/login/item"}, "--field requires a field name"},
 		{[]string{"show", "vault/unknown/item"}, "invalid item type"},
-		{[]string{"edit", "--name=", "vault/login/item"}, "--name cannot be empty"},
+		{[]string{"edit", "--name=", "vault/login/item"}, "--name: title is required"},
+		{[]string{"edit", "--name=  ", "vault/login/item"}, "--name: title is required"},
 		{[]string{"edit", "--field=", "vault/login/item"}, "--field requires a field name"},
 		{[]string{"edit", "--tag=  ", "vault/login/item"}, "--tag requires a tag name"},
 		{[]string{"edit", "--type=unknown", "vault/login/item"}, "unsupported custom field type"},
@@ -221,9 +222,11 @@ func TestInvalidArguments(t *testing.T) {
 		{[]string{"add", "ssh-key", "--input=  ", "vault", "item"}, "--input requires a private key file path"},
 		{[]string{"add", "vault/note/item"}, "unknown add subcommand"},
 		{[]string{"add", "note", "vault"}, "invalid arguments"},
+		{[]string{"add", "note", "vault", " \t "}, "title is required"},
+		{[]string{"add", "note", "vault", string([]byte{0xff})}, "title must be valid UTF-8"},
+		{[]string{"edit", "--name=" + string([]byte{0xff}), "vault/login/item"}, "--name: title must be valid UTF-8"},
 		{[]string{"sync"}, "invalid arguments"},
 		{[]string{"sync", "vault", "extra"}, "invalid arguments"},
-		{[]string{"ls", "vault/login/item/extra"}, "invalid vault item path"},
 	}
 	for _, name := range []string{"edit", "init", "lock", "rm", "show", "unlock"} {
 		cases = append(cases,
@@ -245,6 +248,14 @@ func TestInvalidArguments(t *testing.T) {
 			require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 		})
 	}
+}
+
+func TestAddInvalidUTF8TitleIsInvalidArguments(t *testing.T) {
+	_, err := execute(t, []string{"add", "note", "Personal", string([]byte{0xff})}, nil)
+	require.ErrorContains(t, err, "title must be valid UTF-8")
+	var exit interface{ ExitCode() int }
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 }
 
 func TestOptionAliases(t *testing.T) {

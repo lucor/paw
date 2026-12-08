@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -165,7 +164,7 @@ type itemPath struct {
 
 // String returns the item path in its user-facing form.
 func (i itemPath) String() string {
-	return filepath.Join(i.vaultName, i.itemType.String(), i.itemName)
+	return i.vaultName + "/" + i.itemType.String() + "/" + i.itemName
 }
 
 type itemPathOptions struct {
@@ -175,10 +174,10 @@ type itemPathOptions struct {
 
 // parseItemPath parses and validates a vault and item path.
 func parseItemPath(path string, opts itemPathOptions) (itemPath, error) {
-	parts := strings.Split(path, "/")
+	parts := strings.SplitN(path, "/", 3)
 	ip := itemPath{}
 
-	if len(parts) > 3 || (opts.fullPath && len(parts) != 3) {
+	if opts.fullPath && len(parts) != 3 {
 		return ip, invalidArgumentsError("invalid vault item path. Got %q, expected VAULT/ITEM_TYPE/ITEM_NAME", path)
 	}
 

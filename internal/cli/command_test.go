@@ -522,6 +522,25 @@ func TestInteractiveEditRenamesNote(t *testing.T) {
 	require.Equal(t, "updated note\n", note.Content.Value)
 }
 
+func TestInteractiveEditRenamesNoteWithSlash(t *testing.T) {
+	item, err := model.NewNote("Old title", "old note")
+	require.NoError(t, err)
+	key, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	vault, err := model.NewVault(key, "Personal")
+	require.NoError(t, err)
+	summary, err := item.Summary()
+	require.NoError(t, err)
+	vault.Accounts[0].Items = append(vault.Accounts[0].Items, *summary)
+	p := testInteractivePrompter(t, "1\nNew/title\ny\n4\n", "updated note\n")
+	cmd := &EditCmd{
+		command:  &command{prompter: p, errOut: io.Discard},
+		itemPath: itemPath{itemType: model.NoteItemType},
+	}
+	require.NoError(t, cmd.editInteractive(item, vault))
+	require.Equal(t, "New/title", item.Title)
+}
+
 func TestInteractiveEditReturnsStandardFieldErrors(t *testing.T) {
 	item, err := model.NewNote("Title", "note")
 	require.NoError(t, err)

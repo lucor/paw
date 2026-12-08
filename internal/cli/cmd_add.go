@@ -91,11 +91,11 @@ func (cmd *AddCmd) validateItem(c *urfave.Command) error {
 	}
 	cmd.vaultName = c.Args().Get(0)
 	cmd.itemName = c.Args().Get(1)
-	if strings.TrimSpace(cmd.vaultName) == "" || strings.TrimSpace(cmd.itemName) == "" {
-		return invalidArgumentsError("vault and item name cannot be empty")
+	if strings.TrimSpace(cmd.vaultName) == "" {
+		return invalidArgumentsError("vault name cannot be empty")
 	}
-	if strings.Contains(cmd.itemName, "/") {
-		return invalidArgumentsError("item name cannot contain /")
+	if err := model.ValidateItemTitle(cmd.itemName); err != nil {
+		return invalidArgumentsError("%w", err)
 	}
 	return cmd.validateCommonFlags(c)
 }
@@ -225,8 +225,8 @@ func (cmd *AddCmd) selectItem() error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" || strings.Contains(name, "/") {
-		return fmt.Errorf("item name must be nonempty and cannot contain /")
+	if err := model.ValidateItemTitle(name); err != nil {
+		return err
 	}
 	cmd.itemName = name
 	return nil
