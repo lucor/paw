@@ -37,26 +37,31 @@ type syncReviewOption struct {
 	decision pawsync.Decision
 }
 
-func newSyncReviewView(
-	deviceName string,
-	localVault, remoteVault pawsync.VaultReference,
-	diff []pawsync.Difference,
-	local, remote *pawsync.Manifest,
-	plan *pawsync.Plan,
-	cancel, review func(),
-) *syncReviewView {
-	back := widget.NewButtonWithIcon("", icons.Back, cancel)
+type syncReviewViewOptions struct {
+	DeviceName  string
+	LocalVault  pawsync.VaultReference
+	RemoteVault pawsync.VaultReference
+	Diff        []pawsync.Difference
+	Local       *pawsync.Manifest
+	Remote      *pawsync.Manifest
+	Plan        *pawsync.Plan
+	Cancel      func()
+	Review      func()
+}
+
+func newSyncReviewView(options syncReviewViewOptions) *syncReviewView {
+	back := widget.NewButtonWithIcon("", icons.Back, options.Cancel)
 	back.Importance = widget.LowImportance
 	header := newPageHeader(back, newText("Sync", titleStyle), nil)
 	identical := 0
-	for _, difference := range diff {
+	for _, difference := range options.Diff {
 		if difference.Kind == pawsync.Identical {
 			identical++
 		}
 	}
 	itemsToReview := 0
-	if plan != nil {
-		itemsToReview = len(plan.Entries)
+	if options.Plan != nil {
+		itemsToReview = len(options.Plan.Entries)
 	}
 	identicalLabel, reviewLabel := "items", "items"
 	if identical == 1 {
@@ -67,7 +72,7 @@ func newSyncReviewView(
 	}
 	syncLabel := newText("Sync with", bodyStyle)
 	syncLabel.Wrapping = fyne.TextWrapOff
-	deviceLabel := newText(deviceName, itemTitleStyle)
+	deviceLabel := newText(options.DeviceName, itemTitleStyle)
 	deviceLabel.Wrapping = fyne.TextWrapOff
 	intro := container.NewVBox(
 		container.NewBorder(nil, nil, navigationRowIcon(icons.Laptop), nil, container.NewVBox(
@@ -76,22 +81,22 @@ func newSyncReviewView(
 		)),
 		widget.NewSeparator(),
 	)
-	localItems := manifestItemsByID(local)
-	remoteItems := manifestItemsByID(remote)
+	localItems := manifestItemsByID(options.Local)
+	remoteItems := manifestItemsByID(options.Remote)
 	view := &syncReviewView{
-		plan:        plan,
+		plan:        options.Plan,
 		actions:     make(map[string]*widget.Select),
 		status:      newText("", captionStyle),
 		progress:    newText("", captionStyle),
-		localVault:  localVault,
-		remoteVault: remoteVault,
-		local:       local,
-		remote:      remote,
-		deviceName:  deviceName,
+		localVault:  options.LocalVault,
+		remoteVault: options.RemoteVault,
+		local:       options.Local,
+		remote:      options.Remote,
+		deviceName:  options.DeviceName,
 	}
 	view.status.Hide()
 	if itemsToReview == 0 {
-		done := widget.NewButton("Done", review)
+		done := widget.NewButton("Done", options.Review)
 		done.Importance = widget.HighImportance
 		view.review = done
 		footer := container.NewBorder(widget.NewSeparator(), nil, nil, done, nil)
@@ -105,20 +110,20 @@ func newSyncReviewView(
 		return view
 	}
 	rows := []fyne.CanvasObject{intro}
-	if plan != nil {
-		for index, entry := range plan.Entries {
+	if options.Plan != nil {
+		for index, entry := range options.Plan.Entries {
 			if index > 0 {
 				rows = append(rows, widget.NewSeparator())
 			}
 			localItem := localItems[entry.ItemID]
 			remoteItem := remoteItems[entry.ItemID]
-			rows = append(rows, view.newItemRow(deviceName, entry, localItem, remoteItem))
+			rows = append(rows, view.newItemRow(options.DeviceName, entry, localItem, remoteItem))
 		}
 	}
-	view.review = widget.NewButton("Review plan", review)
+	view.review = widget.NewButton("Review plan", options.Review)
 	view.review.Importance = widget.HighImportance
 	view.updateReadiness()
-	cancelButton := widget.NewButton("Cancel", cancel)
+	cancelButton := widget.NewButton("Cancel", options.Cancel)
 	footer := container.NewVBox(widget.NewSeparator(), view.progress, view.status, container.NewBorder(nil, nil, cancelButton, view.review, nil))
 	view.view = newSecondaryPage(header, footer, container.NewVScroll(container.NewVBox(rows...)))
 	return view

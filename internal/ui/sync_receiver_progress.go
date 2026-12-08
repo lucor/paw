@@ -34,16 +34,22 @@ type syncReceiverProgressRow struct {
 	status   *widget.Label
 }
 
-func newSyncReceiverProgressView(deviceName string, cancel func(), clone bool) *syncReceiverProgressView {
-	back := widget.NewButtonWithIcon("", icons.Back, cancel)
+type syncReceiverProgressOptions struct {
+	DeviceName string
+	Cancel     func()
+	Clone      bool
+}
+
+func newSyncReceiverProgressView(options syncReceiverProgressOptions) *syncReceiverProgressView {
+	back := widget.NewButtonWithIcon("", icons.Back, options.Cancel)
 	back.Importance = widget.LowImportance
 	title := "Sync"
 	activityText := "Receiving changes…"
-	statusText := "Syncing with " + deviceName + "."
-	if clone {
+	statusText := "Syncing with " + options.DeviceName + "."
+	if options.Clone {
 		title = "Clone"
 		activityText = "Transferring vault data…"
-		statusText = "Sending to " + deviceName
+		statusText = "Sending to " + options.DeviceName
 	}
 	header := newPageHeader(back, newText(title, titleStyle), nil)
 	view := &syncReceiverProgressView{
@@ -55,8 +61,8 @@ func newSyncReceiverProgressView(deviceName string, cancel func(), clone bool) *
 		status:     newText("", captionStyle),
 		items:      container.NewVBox(),
 		rows:       make(map[string]*syncReceiverProgressRow),
-		deviceName: deviceName,
-		clone:      clone,
+		deviceName: options.DeviceName,
+		clone:      options.Clone,
 	}
 	view.activity.Start()
 	view.progress.Start()
@@ -69,7 +75,7 @@ func newSyncReceiverProgressView(deviceName string, cancel func(), clone bool) *
 		view.status,
 		view.items,
 	)
-	view.cancel = widget.NewButton("Cancel", cancel)
+	view.cancel = widget.NewButton("Cancel", options.Cancel)
 	footer := container.NewBorder(widget.NewSeparator(), nil, view.cancel, nil, nil)
 	view.view = newSecondaryPage(header, footer, container.NewVScroll(content))
 	return view

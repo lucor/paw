@@ -84,7 +84,15 @@ func TestSyncReviewLatestOptions(t *testing.T) {
 			for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 				app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 				fyne.DoAndWait(func() {
-					view := newSyncReviewView("fedora", pawsync.VaultReference{}, pawsync.VaultReference{}, diff, local, remote, plan, func() {}, func() {})
+					view := newSyncReviewView(syncReviewViewOptions{
+						DeviceName: "fedora",
+						Diff:       diff,
+						Local:      local,
+						Remote:     remote,
+						Plan:       plan,
+						Cancel:     func() {},
+						Review:     func() {},
+					})
 					window := app.NewWindow("Sync")
 					window.SetContent(view.view)
 					window.Resize(fyne.NewSize(320, 540))

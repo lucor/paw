@@ -35,36 +35,38 @@ type syncProgressRow struct {
 	started  bool
 }
 
-func newSyncProgressView(
-	deviceName string,
-	local, remote *pawsync.Manifest,
-	plan *pawsync.Plan,
-	cancel func(),
-	clone ...bool,
-) *syncProgressView {
-	isClone := len(clone) > 0 && clone[0]
-	back := widget.NewButtonWithIcon("", icons.Back, cancel)
+type syncProgressOptions struct {
+	DeviceName string
+	Local      *pawsync.Manifest
+	Remote     *pawsync.Manifest
+	Plan       *pawsync.Plan
+	Cancel     func()
+	Clone      bool
+}
+
+func newSyncProgressView(options syncProgressOptions) *syncProgressView {
+	back := widget.NewButtonWithIcon("", icons.Back, options.Cancel)
 	back.Importance = widget.LowImportance
 	title := "Sync"
-	if isClone {
+	if options.Clone {
 		title = "Clone"
 	}
 	header := newPageHeader(back, newText(title, titleStyle), nil)
 	view := &syncProgressView{
 		rows:       make(map[string]*syncProgressRow),
-		deviceName: deviceName,
-		total:      syncOperationCount(plan.Summary()),
+		deviceName: options.DeviceName,
+		total:      syncOperationCount(options.Plan.Summary()),
 		count:      newText("0 of 0 operations completed", sectionTitleStyle),
 		status:     newText("", captionStyle),
-		clone:      isClone,
+		clone:      options.Clone,
 	}
-	if isClone {
+	if options.Clone {
 		view.progress = widget.NewProgressBarInfinite()
 		view.progress.Start()
-		view.cancel = widget.NewButton("Cancel", cancel)
+		view.cancel = widget.NewButton("Cancel", options.Cancel)
 		footer := container.NewBorder(widget.NewSeparator(), nil, nil, view.cancel, nil)
 		content := container.NewVBox(
-			newText("Receiving from "+deviceName, headingStyle),
+			newText("Receiving from "+options.DeviceName, headingStyle),
 			newText("Receiving vault data…", bodyStyle),
 			view.progress,
 		)
@@ -72,13 +74,13 @@ func newSyncProgressView(
 		return view
 	}
 	content := []fyne.CanvasObject{
-		container.NewHBox(navigationRowIcon(icons.Laptop), newText("Syncing with "+deviceName, bodyStyle)),
+		container.NewHBox(navigationRowIcon(icons.Laptop), newText("Syncing with "+options.DeviceName, bodyStyle)),
 		view.count,
 		view.status,
 	}
-	localItems := manifestItemsByID(local)
-	remoteItems := manifestItemsByID(remote)
-	for index, entry := range plan.Entries {
+	localItems := manifestItemsByID(options.Local)
+	remoteItems := manifestItemsByID(options.Remote)
+	for index, entry := range options.Plan.Entries {
 		if index > 0 {
 			content = append(content, widget.NewSeparator())
 		}
@@ -89,7 +91,7 @@ func newSyncProgressView(
 		content = append(content, view.newItemRow(entry, item))
 	}
 	view.updateCount()
-	view.cancel = widget.NewButton("Cancel", cancel)
+	view.cancel = widget.NewButton("Cancel", options.Cancel)
 	footer := container.NewBorder(widget.NewSeparator(), nil, view.cancel, nil, nil)
 	view.view = newSecondaryPage(header, footer, container.NewVScroll(container.NewVBox(content...)))
 	return view

@@ -15,6 +15,37 @@ import (
 	pawsync "go.lucor.dev/paw/internal/sync"
 )
 
+func TestSyncProgressClonePresentation(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	var labels []string
+	var canceled bool
+	var hasProgress bool
+	fyne.DoAndWait(func() {
+		view := newSyncProgressView(syncProgressOptions{
+			DeviceName: "fedora",
+			Plan:       &pawsync.Plan{},
+			Cancel:     func() { canceled = true },
+			Clone:      true,
+		})
+		for _, object := range test.LaidOutObjects(view.view) {
+			if label, ok := object.(*widget.Label); ok {
+				labels = append(labels, label.Text)
+			}
+			if _, ok := object.(*widget.ProgressBarInfinite); ok {
+				hasProgress = true
+			}
+		}
+		test.Tap(view.cancel)
+		view.Finish(pawsync.ExecutionResult{}, nil)
+	})
+	require.Contains(t, labels, "Clone")
+	require.Contains(t, labels, "Receiving from fedora")
+	require.Contains(t, labels, "Receiving vault data…")
+	require.True(t, hasProgress)
+	require.True(t, canceled)
+}
+
 func TestSyncProgressViewTracksSequentialOperationsAndSkips(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
@@ -48,7 +79,13 @@ func TestSyncProgressViewTracksSequentialOperationsAndSkips(t *testing.T) {
 	var initialCount, activeStatus, completedCount, skippedStatus, finalStatus string
 	var cancelDisabled bool
 	fyne.DoAndWait(func() {
-		view = newSyncProgressView("fedora", local, remote, plan, func() { cancelRequested = true })
+		view = newSyncProgressView(syncProgressOptions{
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Cancel:     func() { cancelRequested = true },
+		})
 		initialCount = view.count.Text
 		view.Apply(entries[0], true, nil)
 		activeStatus = view.rows[entries[0].ItemID].status.Text
@@ -70,7 +107,13 @@ func TestSyncProgressViewTracksSequentialOperationsAndSkips(t *testing.T) {
 
 	var cancelButton *widget.Button
 	fyne.DoAndWait(func() {
-		view = newSyncProgressView("fedora", local, remote, plan, func() { cancelRequested = true })
+		view = newSyncProgressView(syncProgressOptions{
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Cancel:     func() { cancelRequested = true },
+		})
 		cancelButton = view.cancel
 		test.Tap(cancelButton)
 	})
@@ -97,7 +140,13 @@ func TestSyncProgressViewReportsCancellationAndUncertainRemoteOutcome(t *testing
 	entry := plan.Entries[0]
 	var state, status string
 	fyne.DoAndWait(func() {
-		view := newSyncProgressView("fedora", local, remote, plan, func() {})
+		view := newSyncProgressView(syncProgressOptions{
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Cancel:     func() {},
+		})
 		view.Apply(entry, true, nil)
 		view.Apply(entry, false, context.Canceled)
 		view.Finish(pawsync.ExecutionResult{Failed: &entry}, context.Canceled)
@@ -151,17 +200,17 @@ func TestSyncConfirmStartsTransferProgressAndCancellation(t *testing.T) {
 	var transferQueued bool
 	var transferCanceled bool
 	fyne.DoAndWait(func() {
-		confirmView = newSyncConfirmView(
-			"fedora",
-			pawsync.VaultReference{Name: "Personal"},
-			pawsync.VaultReference{Name: "Personal"},
-			local,
-			remote,
-			plan,
-			func() {},
-			func() { a.startSyncTransfer(run, confirmView) },
-			func() {},
-		)
+		confirmView = newSyncConfirmView(syncConfirmOptions{
+			DeviceName:  "fedora",
+			LocalVault:  pawsync.VaultReference{Name: "Personal"},
+			RemoteVault: pawsync.VaultReference{Name: "Personal"},
+			Local:       local,
+			Remote:      remote,
+			Plan:        plan,
+			Back:        func() {},
+			Sync:        func() { a.startSyncTransfer(run, confirmView) },
+			Done:        func() {},
+		})
 		window.SetContent(confirmView.view)
 		test.Tap(confirmView.sync)
 		progressVisible = window.Content() == run.progressView.view

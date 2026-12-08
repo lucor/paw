@@ -22,21 +22,27 @@ type syncConfirmView struct {
 	status *widget.Label
 }
 
-func newSyncConfirmView(
-	deviceName string,
-	localVault, remoteVault pawsync.VaultReference,
-	local, remote *pawsync.Manifest,
-	plan *pawsync.Plan,
-	back, syncPlan, done func(),
-) *syncConfirmView {
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
+type syncConfirmOptions struct {
+	DeviceName  string
+	LocalVault  pawsync.VaultReference
+	RemoteVault pawsync.VaultReference
+	Local       *pawsync.Manifest
+	Remote      *pawsync.Manifest
+	Plan        *pawsync.Plan
+	Back        func()
+	Sync        func()
+	Done        func()
+}
+
+func newSyncConfirmView(options syncConfirmOptions) *syncConfirmView {
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	backButton.Importance = widget.LowImportance
 	header := newPageHeader(backButton, newText("Sync", titleStyle), nil)
 	view := &syncConfirmView{
-		plan:   plan,
+		plan:   options.Plan,
 		status: newText("", captionStyle),
 	}
-	summary := plan.Summary()
+	summary := options.Plan.Summary()
 	operationCount := syncExecutableCount(summary)
 	content := []fyne.CanvasObject{}
 	var pageContent fyne.CanvasObject
@@ -53,31 +59,31 @@ func newSyncConfirmView(
 			layout.NewSpacer(),
 		)
 	} else {
-		content = append(content, container.NewHBox(navigationRowIcon(icons.Laptop), newText("Ready to sync with "+deviceName, bodyStyle)))
-		content = append(content, syncConfirmSummary(summary, deviceName)...)
+		content = append(content, container.NewHBox(navigationRowIcon(icons.Laptop), newText("Ready to sync with "+options.DeviceName, bodyStyle)))
+		content = append(content, syncConfirmSummary(summary, options.DeviceName)...)
 		if summary.Skipped > 0 {
 			content = append(content, newText(syncSkippedSummary(summary.Skipped), captionStyle))
 		}
 		content = append(content, widget.NewSeparator(), newText(fmt.Sprintf("Items (%d)", operationCount), sectionTitleStyle))
-		localItems := manifestItemsByID(local)
-		remoteItems := manifestItemsByID(remote)
+		localItems := manifestItemsByID(options.Local)
+		remoteItems := manifestItemsByID(options.Remote)
 		visibleEntries := 0
-		for _, entry := range plan.Entries {
+		for _, entry := range options.Plan.Entries {
 			if entry.Decision == pawsync.Skip {
 				continue
 			}
 			if visibleEntries > 0 {
 				content = append(content, widget.NewSeparator())
 			}
-			content = append(content, syncConfirmItemRow(entry, localItems[entry.ItemID], remoteItems[entry.ItemID], deviceName))
+			content = append(content, syncConfirmItemRow(entry, localItems[entry.ItemID], remoteItems[entry.ItemID], options.DeviceName))
 			visibleEntries++
 		}
 		pageContent = container.NewVScroll(container.NewVBox(content...))
 	}
-	backAction := widget.NewButton("Back", back)
-	buttonText, action := "Sync", syncPlan
+	backAction := widget.NewButton("Back", options.Back)
+	buttonText, action := "Sync", options.Sync
 	if operationCount == 0 {
-		buttonText, action = "Done", done
+		buttonText, action = "Done", options.Done
 	}
 	view.sync = widget.NewButton(buttonText, action)
 	view.sync.Importance = widget.HighImportance

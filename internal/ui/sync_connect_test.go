@@ -166,7 +166,13 @@ func TestExecuteSyncTransferRefreshesAgentAfterFailureBeforeDone(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
 	plan := &pawsync.Plan{}
-	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	progress := newSyncProgressView(syncProgressOptions{
+		DeviceName: "Unreachable",
+		Local:      &pawsync.Manifest{},
+		Remote:     &pawsync.Manifest{},
+		Plan:       plan,
+		Cancel:     func() {},
+	})
 	run := &syncConnectRun{
 		transferCtx:  ctx,
 		session:      session,
@@ -225,7 +231,13 @@ func TestExecuteSyncTransferLogsRefreshFailureWithoutChangingSyncResult(t *testi
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
 	plan := &pawsync.Plan{}
-	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	progress := newSyncProgressView(syncProgressOptions{
+		DeviceName: "Unreachable",
+		Local:      &pawsync.Manifest{},
+		Remote:     &pawsync.Manifest{},
+		Plan:       plan,
+		Cancel:     func() {},
+	})
 	run := &syncConnectRun{
 		transferCtx:  ctx,
 		session:      session,
@@ -289,7 +301,13 @@ func TestExecuteSyncTransferAbortsWhenInitialAgentSnapshotFails(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Stop()) })
 	plan := &pawsync.Plan{}
-	progress := newSyncProgressView("Unreachable", &pawsync.Manifest{}, &pawsync.Manifest{}, plan, func() {})
+	progress := newSyncProgressView(syncProgressOptions{
+		DeviceName: "Unreachable",
+		Local:      &pawsync.Manifest{},
+		Remote:     &pawsync.Manifest{},
+		Plan:       plan,
+		Cancel:     func() {},
+	})
 	run := &syncConnectRun{
 		transferCtx:  ctx,
 		session:      session,
@@ -682,17 +700,17 @@ func TestSyncReviewRequiresAValidDecisionForEveryDifference(t *testing.T) {
 	var itemSpacing []float32
 	labels := make(map[string]bool)
 	fyne.DoAndWait(func() {
-		view = newSyncReviewView(
-			"fedora",
-			pawsync.VaultReference{Name: "Personal"},
-			pawsync.VaultReference{Name: "Personal"},
-			diff,
-			local,
-			remote,
-			plan,
-			func() {},
-			func() { reviewed = true },
-		)
+		view = newSyncReviewView(syncReviewViewOptions{
+			DeviceName:  "fedora",
+			LocalVault:  pawsync.VaultReference{Name: "Personal"},
+			RemoteVault: pawsync.VaultReference{Name: "Personal"},
+			Diff:        diff,
+			Local:       local,
+			Remote:      remote,
+			Plan:        plan,
+			Cancel:      func() {},
+			Review:      func() { reviewed = true },
+		})
 		initialDisabled = view.review.Disabled()
 		initialProgress = view.progress.Text
 		window.SetContent(view.view)
@@ -837,9 +855,27 @@ func TestSyncConfirmViewSummarizesAndRequiresExplicitSyncAction(t *testing.T) {
 	labels := make(map[string]bool)
 	buttons := make(map[string]*widget.Button)
 	fyne.DoAndWait(func() {
-		disabledView := newSyncConfirmView("fedora", localVault, remoteVault, local, remote, plan, func() {}, nil, nil)
+		disabledView := newSyncConfirmView(syncConfirmOptions{
+			DeviceName:  "fedora",
+			LocalVault:  localVault,
+			RemoteVault: remoteVault,
+			Local:       local,
+			Remote:      remote,
+			Plan:        plan,
+			Back:        func() {},
+		})
 		disabled = disabledView.sync.Disabled()
-		view = newSyncConfirmView("fedora", localVault, remoteVault, local, remote, plan, func() { back = true }, func() { synced = true }, func() {})
+		view = newSyncConfirmView(syncConfirmOptions{
+			DeviceName:  "fedora",
+			LocalVault:  localVault,
+			RemoteVault: remoteVault,
+			Local:       local,
+			Remote:      remote,
+			Plan:        plan,
+			Back:        func() { back = true },
+			Sync:        func() { synced = true },
+			Done:        func() {},
+		})
 		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
 				labels[label.Text] = true
@@ -888,7 +924,15 @@ func TestSyncConfirmViewUsesDoneWhenNoOperationsRemain(t *testing.T) {
 	plan, err := pawsync.BuildPlan(diff, local, remote)
 	require.NoError(t, err)
 	fyne.DoAndWait(func() {
-		view := newSyncConfirmView("fedora", pawsync.VaultReference{}, pawsync.VaultReference{}, local, remote, plan, func() {}, func() { t.Error("must not start an empty sync") }, func() { called = true })
+		view := newSyncConfirmView(syncConfirmOptions{
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Back:       func() {},
+			Sync:       func() { t.Error("must not start an empty sync") },
+			Done:       func() { called = true },
+		})
 		window.SetContent(view.view)
 		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
@@ -913,7 +957,14 @@ func TestSyncReviewIdenticalVaultsDoneCompletes(t *testing.T) {
 	var buttonText string
 	var labels = make(map[string]bool)
 	fyne.DoAndWait(func() {
-		view := newSyncReviewView("fedora", pawsync.VaultReference{}, pawsync.VaultReference{}, nil, &pawsync.Manifest{}, &pawsync.Manifest{}, &pawsync.Plan{}, func() { canceled = true }, func() { completed = true })
+		view := newSyncReviewView(syncReviewViewOptions{
+			DeviceName: "fedora",
+			Local:      &pawsync.Manifest{},
+			Remote:     &pawsync.Manifest{},
+			Plan:       &pawsync.Plan{},
+			Cancel:     func() { canceled = true },
+			Review:     func() { completed = true },
+		})
 		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
 				labels[label.Text] = true
@@ -945,11 +996,15 @@ func TestSyncConfirmViewAllSkippedPlanDoesNotStartTransfer(t *testing.T) {
 	var buttonText string
 	var messageCentered bool
 	fyne.DoAndWait(func() {
-		view := newSyncConfirmView("fedora", pawsync.VaultReference{}, pawsync.VaultReference{}, local, remote, plan,
-			func() {},
-			func() { t.Error("all-skipped plan must not start Sync") },
-			func() { done = true },
-		)
+		view := newSyncConfirmView(syncConfirmOptions{
+			DeviceName: "fedora",
+			Local:      local,
+			Remote:     remote,
+			Plan:       plan,
+			Back:       func() {},
+			Sync:       func() { t.Error("all-skipped plan must not start Sync") },
+			Done:       func() { done = true },
+		})
 		window.SetContent(view.view)
 		window.Resize(fyne.NewSize(320, 540))
 		for _, object := range fynetest.LaidOutObjects(view.view) {

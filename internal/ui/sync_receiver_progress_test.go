@@ -16,13 +16,41 @@ import (
 	pawsync "go.lucor.dev/paw/internal/sync"
 )
 
+func TestSyncReceiverClonePresentation(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	var labels []string
+	var canceled bool
+	fyne.DoAndWait(func() {
+		view := newSyncReceiverProgressView(syncReceiverProgressOptions{
+			DeviceName: "fedora",
+			Cancel:     func() { canceled = true },
+			Clone:      true,
+		})
+		for _, object := range test.LaidOutObjects(view.view) {
+			if label, ok := object.(*widget.Label); ok {
+				labels = append(labels, label.Text)
+			}
+		}
+		test.Tap(view.cancel)
+		view.Finish(false)
+	})
+	require.Contains(t, labels, "Clone")
+	require.Contains(t, labels, "Transferring vault data…")
+	require.Contains(t, labels, "Sending to fedora")
+	require.True(t, canceled)
+}
+
 func TestSyncReceiverProgressViewTracksIncomingItems(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
 	var labels []string
 	var canceled bool
 	fyne.DoAndWait(func() {
-		view := newSyncReceiverProgressView("fedora", func() { canceled = true }, false)
+		view := newSyncReceiverProgressView(syncReceiverProgressOptions{
+			DeviceName: "fedora",
+			Cancel:     func() { canceled = true },
+		})
 		view.Apply(pawsync.SyncProgressEvent{
 			ItemID:  "first",
 			Title:   "GitHub",
@@ -60,7 +88,10 @@ func TestSyncReceiverProgressViewTracksIncomingItems(t *testing.T) {
 	require.True(t, canceled)
 
 	fyne.DoAndWait(func() {
-		view := newSyncReceiverProgressView("fedora", func() {}, false)
+		view := newSyncReceiverProgressView(syncReceiverProgressOptions{
+			DeviceName: "fedora",
+			Cancel:     func() {},
+		})
 		view.Apply(pawsync.SyncProgressEvent{
 			ItemID:  "first",
 			Title:   "GitHub",
@@ -160,7 +191,10 @@ func TestSyncReceiverSuccessUsesPluralCountForConfirmedEvents(t *testing.T) {
 	t.Cleanup(app.Quit)
 	var labels []string
 	fyne.DoAndWait(func() {
-		view := newSyncReceiverProgressView("fedora", func() {}, false)
+		view := newSyncReceiverProgressView(syncReceiverProgressOptions{
+			DeviceName: "fedora",
+			Cancel:     func() {},
+		})
 		for _, id := range []string{"first", "second"} {
 			view.Apply(pawsync.SyncProgressEvent{ItemID: id, Completed: true})
 		}

@@ -1346,16 +1346,16 @@ func (a *app) beginSyncReview(run *syncConnectRun, peer pawsync.Peer) {
 		if a.syncRun != run {
 			return
 		}
-		reviewView = newSyncReviewView(
-			peer.Name,
-			localVault,
-			remoteVault,
-			diff,
-			local,
-			remote,
-			plan,
-			func() { a.stopSyncConnectBefore(a.showCurrentVaultView) },
-			func() {
+		reviewView = newSyncReviewView(syncReviewViewOptions{
+			DeviceName:  peer.Name,
+			LocalVault:  localVault,
+			RemoteVault: remoteVault,
+			Diff:        diff,
+			Local:       local,
+			Remote:      remote,
+			Plan:        plan,
+			Cancel:      func() { a.stopSyncConnectBefore(a.showCurrentVaultView) },
+			Review: func() {
 				if len(plan.Entries) == 0 {
 					reviewView.review.Disable()
 					go a.completeNoopSync(run)
@@ -1363,7 +1363,7 @@ func (a *app) beginSyncReview(run *syncConnectRun, peer pawsync.Peer) {
 				}
 				a.openSyncConfirmPlan(run, reviewView)
 			},
-		)
+		})
 		if run.pairingView != nil {
 			run.pairingView.Stop()
 			run.pairingView = nil
@@ -1386,20 +1386,20 @@ func (a *app) openSyncConfirmPlan(run *syncConnectRun, reviewView *syncReviewVie
 		return
 	}
 	var confirmView *syncConfirmView
-	confirmView = newSyncConfirmView(
-		reviewView.deviceName,
-		reviewView.localVault,
-		reviewView.remoteVault,
-		reviewView.local,
-		reviewView.remote,
-		reviewView.plan,
-		func() { a.win.SetContent(reviewView.view) },
-		func() { a.startSyncTransfer(run, confirmView) },
-		func() {
+	confirmView = newSyncConfirmView(syncConfirmOptions{
+		DeviceName:  reviewView.deviceName,
+		LocalVault:  reviewView.localVault,
+		RemoteVault: reviewView.remoteVault,
+		Local:       reviewView.local,
+		Remote:      reviewView.remote,
+		Plan:        reviewView.plan,
+		Back:        func() { a.win.SetContent(reviewView.view) },
+		Sync:        func() { a.startSyncTransfer(run, confirmView) },
+		Done: func() {
 			confirmView.sync.Disable()
 			go a.completeNoopSync(run)
 		},
-	)
+	})
 	run.confirmView = confirmView
 	a.win.SetContent(confirmView.view)
 }
@@ -1433,14 +1433,14 @@ func (a *app) startSyncTransfer(run *syncConnectRun, confirmView *syncConfirmVie
 		return
 	}
 	transferCtx, cancel := context.WithCancel(run.ctx)
-	progressView := newSyncProgressView(
-		run.peer.Name,
-		run.reviewView.local,
-		run.reviewView.remote,
-		run.reviewView.plan,
-		func() { a.cancelSyncTransfer(run) },
-		run.clone,
-	)
+	progressView := newSyncProgressView(syncProgressOptions{
+		DeviceName: run.peer.Name,
+		Local:      run.reviewView.local,
+		Remote:     run.reviewView.remote,
+		Plan:       run.reviewView.plan,
+		Cancel:     func() { a.cancelSyncTransfer(run) },
+		Clone:      run.clone,
+	})
 	run.transferCtx = transferCtx
 	run.transferCancel = cancel
 	run.progressView = progressView
@@ -1467,9 +1467,13 @@ func (a *app) showSyncReceiverProgress(run *syncConnectRun, event pawsync.SyncPr
 			if deviceName == "" {
 				deviceName = run.incomingSyncPeerName
 			}
-			run.receiverProgressView = newSyncReceiverProgressView(deviceName, func() {
-				a.stopSyncConnectBefore(a.showCurrentVaultView)
-			}, run.cloneWaiting)
+			run.receiverProgressView = newSyncReceiverProgressView(syncReceiverProgressOptions{
+				DeviceName: deviceName,
+				Cancel: func() {
+					a.stopSyncConnectBefore(a.showCurrentVaultView)
+				},
+				Clone: run.cloneWaiting,
+			})
 			a.win.SetContent(run.receiverProgressView.view)
 		}
 		run.receiverProgressView.Apply(event)
@@ -1523,9 +1527,13 @@ func (a *app) finishSyncReceiverProgress(
 			if deviceName == "" {
 				deviceName = "another device"
 			}
-			run.receiverProgressView = newSyncReceiverProgressView(deviceName, func() {
-				a.stopSyncConnectBefore(a.showCurrentVaultView)
-			}, run.cloneWaiting)
+			run.receiverProgressView = newSyncReceiverProgressView(syncReceiverProgressOptions{
+				DeviceName: deviceName,
+				Cancel: func() {
+					a.stopSyncConnectBefore(a.showCurrentVaultView)
+				},
+				Clone: run.cloneWaiting,
+			})
 		}
 		for _, event := range pending {
 			run.receiverProgressView.Apply(event)
@@ -1688,7 +1696,14 @@ func (a *app) showSyncFailed(run *syncConnectRun, result pawsync.ExecutionResult
 	newFailed := newSyncFailedView
 	if run.clone {
 		newFailed = func(deviceName string, plan *pawsync.Plan, result pawsync.ExecutionResult, done func()) *syncFailedView {
-			return newCloneFailedView(deviceName, plan, result, run.cloneCleanupFailed, run.clonePairingRemoved, done)
+			return newCloneFailedView(cloneFailedOptions{
+				DeviceName:     deviceName,
+				Plan:           plan,
+				Result:         result,
+				CleanupFailed:  run.cloneCleanupFailed,
+				PairingRemoved: run.clonePairingRemoved,
+				Done:           done,
+			})
 		}
 	}
 	failedView := newFailed(

@@ -118,11 +118,17 @@ func TestCloneFailedViewIdentifiesPartialClone(t *testing.T) {
 	}}
 	var labels []string
 	fyne.DoAndWait(func() {
-		view := newCloneFailedView("fedora", plan, pawsync.ExecutionResult{
-			Completed:   plan.Entries[:1],
-			Failed:      &plan.Entries[1],
-			Unattempted: nil,
-		}, false, true, func() {})
+		view := newCloneFailedView(cloneFailedOptions{
+			DeviceName: "fedora",
+			Plan:       plan,
+			Result: pawsync.ExecutionResult{
+				Completed:   plan.Entries[:1],
+				Failed:      &plan.Entries[1],
+				Unattempted: nil,
+			},
+			PairingRemoved: true,
+			Done:           func() {},
+		})
 		for _, object := range test.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
 				labels = append(labels, label.Text)
@@ -133,4 +139,59 @@ func TestCloneFailedViewIdentifiesPartialClone(t *testing.T) {
 	require.Contains(t, labels, "Clone")
 	require.Contains(t, labels, "The clone from fedora did not complete.")
 	require.Contains(t, labels, "The incomplete vault was removed. The temporary pairing was removed.")
+}
+
+func TestCloneFailedViewRecoveryMessages(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	cases := []struct {
+		name           string
+		cleanupFailed  bool
+		pairingRemoved bool
+		message        string
+	}{
+		{
+			name:           "removed",
+			pairingRemoved: true,
+			message:        "The incomplete vault was removed. The temporary pairing was removed.",
+		},
+		{
+			name:    "pairing remains",
+			message: "The incomplete vault was removed. The Source may still have the temporary pairing.",
+		},
+		{
+			name:           "cleanup failed",
+			cleanupFailed:  true,
+			pairingRemoved: true,
+			message:        "Paw could not remove the incomplete vault. The temporary pairing was removed.",
+		},
+		{
+			name:          "both remain",
+			cleanupFailed: true,
+			message:       "Paw could not remove the incomplete vault. The Source may still have the temporary pairing.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var labels []string
+			var done bool
+			fyne.DoAndWait(func() {
+				view := newCloneFailedView(cloneFailedOptions{
+					DeviceName:     "fedora",
+					Plan:           &pawsync.Plan{},
+					CleanupFailed:  tc.cleanupFailed,
+					PairingRemoved: tc.pairingRemoved,
+					Done:           func() { done = true },
+				})
+				for _, object := range test.LaidOutObjects(view.view) {
+					if label, ok := object.(*widget.Label); ok {
+						labels = append(labels, label.Text)
+					}
+				}
+				test.Tap(view.done)
+			})
+			require.Contains(t, labels, tc.message)
+			require.True(t, done)
+		})
+	}
 }
