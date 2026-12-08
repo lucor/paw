@@ -38,7 +38,13 @@ func (a *app) showAddVaultView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
-	ShowAddVault(a.win, a.showCurrentVaultView, a.createVault, a.showRestoreVaultView, a.showCloneView, a.passwordEstimatorDisabled())
+	ShowAddVault(a.win, ShowAddVaultOptions{
+		Back:                      a.showCurrentVaultView,
+		Create:                    a.createVault,
+		Restore:                   a.showRestoreVaultView,
+		Clone:                     a.showCloneView,
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	})
 }
 
 // showRestoreVaultView restores a Paw backup as a new unlocked vault.

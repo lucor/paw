@@ -225,7 +225,11 @@ func (a *app) makeApp() *container.Scroll {
 
 	switch len(vaults) {
 	case 0:
-		o = NewAddVault(nil, a.showCreateVaultView, a.showRestoreVaultView, a.showCloneView)
+		o = NewAddVault(AddVaultOptions{
+			Create:  a.showCreateVaultView,
+			Restore: a.showRestoreVaultView,
+			Clone:   a.showCloneView,
+		})
 	case 1:
 		o = a.makeUnlockVaultView(vaults[0], nil, nil)
 	default:

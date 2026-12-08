@@ -19,7 +19,12 @@ func TestAddVaultKeepsRestoreAction(t *testing.T) {
 	window := app.NewWindow("Add vault")
 	t.Cleanup(window.Close)
 	called := false
-	view := NewAddVault(func() {}, func() {}, func() { called = true }, func() {})
+	view := NewAddVault(AddVaultOptions{
+		Back:    func() {},
+		Create:  func() {},
+		Restore: func() { called = true },
+		Clone:   func() {},
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 300))
 	window.Show()
@@ -47,7 +52,11 @@ func TestAddVaultKeepsRestoreAction(t *testing.T) {
 
 func TestFirstRunAddVaultHidesBackButton(t *testing.T) {
 	test.NewTempApp(t)
-	view := NewAddVault(nil, func() {}, func() {}, func() {})
+	view := NewAddVault(AddVaultOptions{
+		Create:  func() {},
+		Restore: func() {},
+		Clone:   func() {},
+	})
 	var titleFound bool
 	for _, object := range test.LaidOutObjects(view) {
 		if label, ok := object.(*widget.Label); ok && label.Text == "Add vault" {
@@ -66,7 +75,12 @@ func TestAddVaultDescriptionsWrapAtNarrowWidth(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Add vault")
 	t.Cleanup(window.Close)
-	view := NewAddVault(func() {}, func() {}, func() {}, func() {})
+	view := NewAddVault(AddVaultOptions{
+		Back:    func() {},
+		Create:  func() {},
+		Restore: func() {},
+		Clone:   func() {},
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	window.Show()
@@ -85,7 +99,11 @@ func TestAddVaultCloneFromDeviceAction(t *testing.T) {
 	window := app.NewWindow("Add vault")
 	t.Cleanup(window.Close)
 	called := false
-	view := NewAddVault(nil, func() {}, func() {}, func() { called = true })
+	view := NewAddVault(AddVaultOptions{
+		Create:  func() {},
+		Restore: func() {},
+		Clone:   func() { called = true },
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 340))
 	window.Show()

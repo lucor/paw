@@ -189,13 +189,21 @@ func (a *app) confirmDeleteVault(vaultID, name string) {
 		delete(a.unlockedVault, vaultID)
 		vaults, err := a.storage.Vaults()
 		if err != nil {
-			a.main.Content = NewAddVault(nil, a.showCreateVaultView, a.showRestoreVaultView, a.showCloneView)
+			a.main.Content = NewAddVault(AddVaultOptions{
+				Create:  a.showCreateVaultView,
+				Restore: a.showRestoreVaultView,
+				Clone:   a.showCloneView,
+			})
 			a.lockVault()
 			dialog.ShowError(err, a.win)
 			return
 		}
 		if len(vaults) == 0 {
-			a.main.Content = NewAddVault(nil, a.showCreateVaultView, a.showRestoreVaultView, a.showCloneView)
+			a.main.Content = NewAddVault(AddVaultOptions{
+				Create:  a.showCreateVaultView,
+				Restore: a.showRestoreVaultView,
+				Clone:   a.showCloneView,
+			})
 		} else {
 			a.main.Content = a.makeSelectVaultView(vaults)
 		}
