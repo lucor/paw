@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	urfave "github.com/urfave/cli/v3"
 
@@ -28,7 +29,7 @@ func newInitCommand(base *command) *urfave.Command {
 			&urfave.IntFlag{
 				Name:      "scrypt-work-factor",
 				Value:     paw.ScryptWorkFactorDefault,
-				Usage:     "Scrypt work factor (18-22); higher values require more memory and processing",
+				Usage:     fmt.Sprintf("Scrypt work factor (%d-%d); higher values require more memory and processing", paw.ScryptWorkFactorMin, paw.ScryptWorkFactorMax),
 				Validator: paw.ValidateScryptWorkFactor,
 			},
 		},

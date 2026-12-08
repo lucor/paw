@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -39,6 +40,12 @@ func TestInitScryptWorkFactorFlag(t *testing.T) {
 			require.Equal(t, tt.want, factor)
 		})
 	}
+}
+
+func TestInitScryptWorkFactorHelpUsesSupportedRange(t *testing.T) {
+	out, _, err := executeSubcommand(t, []string{"init", "--help"}, newInitCommand, &command{}, "")
+	require.NoError(t, err)
+	require.Contains(t, out, fmt.Sprintf("Scrypt work factor (%d-%d)", paw.ScryptWorkFactorMin, paw.ScryptWorkFactorMax))
 }
 
 func TestInitRejectsInvalidScryptWorkFactorBeforePasswordPrompt(t *testing.T) {

@@ -74,6 +74,19 @@ func TestScryptAdvancedMapsWorkFactorsAndUpdatesWarning(t *testing.T) {
 	}
 }
 
+func TestScryptAdvancedOptionsUseSupportedRangeAndMemory(t *testing.T) {
+	fynetest.NewTempApp(t)
+	_, selectBox := newScryptAdvanced(paw.ScryptWorkFactorDefault)
+	require.Len(t, selectBox.Options, paw.ScryptWorkFactorMax-paw.ScryptWorkFactorMin+1)
+	require.Equal(t, []string{
+		"18 (Recommended) — ~256 MiB",
+		"19 — ~512 MiB",
+		"20 — ~1 GiB",
+		"21 — ~2 GiB",
+		"22 — ~4 GiB",
+	}, selectBox.Options)
+}
+
 func TestScryptAdvancedPreservesSelectionWhenAccordionToggles(t *testing.T) {
 	fynetest.NewTempApp(t)
 	accordion, selectBox := newScryptAdvanced(paw.ScryptWorkFactorDefault)
