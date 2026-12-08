@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 
 	"go.lucor.dev/paw/internal/agent"
@@ -195,16 +196,46 @@ func TestCommandsWithAgentSession(t *testing.T) {
 	require.NoError(t, store.StoreItem(loaded, passwordItem))
 	auth, _, err := passwordItem.BasicAuth()
 	require.NoError(t, err)
-	generated, err := sshkey.GenerateKey()
-	require.NoError(t, err)
-	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "deploy key")
-	require.NoError(t, err)
-	sshKey, err := model.NewSSHKey("deploy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
-	require.NoError(t, err)
-	sshKey.Metadata.AddToAgent = true
-	for _, item := range []*model.Item{login, note, sshKey} {
+	for _, item := range []*model.Item{login, note} {
 		require.NoError(t, store.StoreItem(loaded, item))
 	}
+	t.Run("generated SSH key", func(t *testing.T) {
+		out, diagnostics, err := executeWithInput(t, []string{"add", "--session", session, "ssh-key", "--add-to-agent", vaultPath, "deploy"}, s, "")
+		require.NoError(t, err)
+		reloadedVault, err := store.LoadVault(vaultID, key)
+		require.NoError(t, err)
+		summary, err := reloadedVault.FindItem("deploy", model.SSHKeyItemType)
+		require.NoError(t, err)
+		require.Equal(t, summary.ID+"\n", out)
+		item, err := store.LoadItem(reloadedVault, summary.ID)
+		require.NoError(t, err)
+		require.True(t, item.Metadata.AddToAgent)
+		credential, err := item.SSHKey()
+		require.NoError(t, err)
+		require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, credential.KeyType)
+		_, public, err := model.ParseSSHKey(credential)
+		require.NoError(t, err)
+		require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, public.Type())
+		require.Equal(t, "The key fingerprint is:\n"+ssh.FingerprintSHA256(public)+"\n", diagnostics)
+		keys, err := server.List()
+		require.NoError(t, err)
+		require.Len(t, keys, 1)
+		require.Equal(t, public.Marshal(), keys[0].Blob)
+		message := []byte("CLI-generated SSH key")
+		signature, err := server.Sign(keys[0], message)
+		require.NoError(t, err)
+		require.NoError(t, public.Verify(message, signature))
+
+		path := vaultPath + "/ssh_key/deploy"
+		out, err = execute(t, []string{"show", "--session", session, "--field", "public key", path}, s)
+		require.NoError(t, err)
+		require.Equal(t, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), strings.TrimSpace(out))
+		out, err = execute(t, []string{"show", "--session", session, "--field", "private key", path}, s)
+		require.NoError(t, err)
+		exported, err := sshkey.ParseKey([]byte(out))
+		require.NoError(t, err)
+		require.Equal(t, public.Marshal(), exported.PublicKey().Marshal())
+	})
 	output, _, err := executeWithInput(t, []string{"ls", "--session", session, vaultPath + "/*"}, s, "")
 	require.NoError(t, err)
 	for _, want := range []string{"login", "web", "note", "memo", "password", "secret", "ssh_key", "deploy"} {
@@ -364,7 +395,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		keys, err := server.List()
 		require.NoError(t, err)
 		require.Len(t, keys, 1)
-		require.Equal(t, "deploy key", keys[0].Comment)
+		require.Equal(t, "deploy", keys[0].Comment)
 		t.Setenv(paw.ENV_SESSION, "invalid-session")
 		pipedInput := strings.NewReader("piped-password\n")
 		originalPrompter := base.prompter

@@ -126,7 +126,7 @@ func TestRemoveSSHKeyRemovesManagedIdentity(t *testing.T) {
 			base, vault := addTestCommand(t)
 			generated, err := sshkey.GenerateKey()
 			require.NoError(t, err)
-			credential, err := model.EncodeSSHKey(generated.PrivateKey(), "ssh-ed25519", "managed")
+			credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "managed")
 			require.NoError(t, err)
 			item, err := model.NewSSHKey("Deploy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)

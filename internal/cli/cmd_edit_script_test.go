@@ -5,6 +5,9 @@ package cli
 
 import (
 	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/pem"
 	"errors"
 	"strings"
 	"testing"
@@ -170,6 +173,12 @@ func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 }
 
 func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
+	legacyKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	legacyPublic, err := ssh.NewPublicKey(legacyKey.Public())
+	require.NoError(t, err)
+	legacyPEM, err := ssh.MarshalPrivateKey(legacyKey, "previous-comment")
+	require.NoError(t, err)
 	for _, testCase := range []struct {
 		name        string
 		addToAgent  bool
@@ -186,6 +195,7 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 		{name: "replace key", action: "replace", wantRemove: true, wantTitle: "Deploy"},
 		{name: "replace key with agent enabled", addToAgent: true, action: "replace", wantRemove: true, wantEnabled: true, wantTitle: "Deploy"},
 		{name: "replace key with CLI session", addToAgent: true, action: "replace", wantRemove: true, wantEnabled: true, wantTitle: "Deploy", sessionID: "active", wantAdd: true},
+		{name: "generate replacement for RSA key", addToAgent: true, action: "generate", wantRemove: true, wantEnabled: true, wantTitle: "Deploy", sessionID: "active", wantAdd: true},
 		{name: "disable agent", addToAgent: true, action: "disable", wantRemove: true, wantTitle: "Deploy"},
 		{name: "enable agent with CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy", sessionID: "active", wantAdd: true},
 		{name: "enable agent without CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy"},
@@ -196,9 +206,7 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			base, vault := addTestCommand(t)
-			previousKey, err := sshkey.GenerateKey()
-			require.NoError(t, err)
-			previousCredential, err := model.EncodeSSHKey(previousKey.PrivateKey(), previousKey.PublicKey().Type(), "previous-comment")
+			previousCredential, err := model.EncodeSSHKey(legacyKey, legacyPublic.Type(), "previous-comment")
 			require.NoError(t, err)
 			item, err := model.NewSSHKey("Deploy", previousCredential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)
@@ -225,6 +233,8 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			case "replace":
 				base.readFile = func(string) ([]byte, error) { return replacementKey.MarshalPrivateKey(), nil }
 				args = append(args, "--input", "replacement.key")
+			case "generate":
+				args = append(args, "--generate-key")
 			case "disable":
 				base.prompter = testInteractivePrompter(t, "1\n\nn\nn\n4\n")
 				base.prompter.readPassword = func() ([]byte, error) {
@@ -236,7 +246,7 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 					return []byte("test vault password"), nil
 				}
 			case "reimport":
-				base.readFile = func(string) ([]byte, error) { return previousKey.MarshalPrivateKey(), nil }
+				base.readFile = func(string) ([]byte, error) { return pem.EncodeToMemory(legacyPEM), nil }
 				args = append(args, "--input", "same.key")
 			case "rename":
 				args = append(args, "--name", "Renamed")
@@ -248,7 +258,7 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			if testCase.wantWarning != "" {
 				require.Contains(t, stderr, testCase.wantWarning)
 			}
-			if testCase.action == "replace" || testCase.action == "reimport" {
+			if testCase.action == "replace" || testCase.action == "reimport" || testCase.action == "generate" {
 				require.Contains(t, stderr, "Replacement key fingerprint")
 			} else if testCase.wantWarning == "" {
 				require.Empty(t, stderr)
@@ -262,18 +272,40 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			} else {
 				require.Empty(t, stub.publicKeys)
 			}
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem(testCase.wantTitle, model.SSHKeyItemType)
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantEnabled, updated.Metadata.AddToAgent)
+
+			expectedPublic := legacyPublic
+			expectedComment := "previous-comment"
+			switch testCase.action {
+			case "replace":
+				expectedPublic = replacementKey.PublicKey()
+				expectedComment = "Deploy"
+			case "generate":
+				credential, err := updated.SSHKey()
+				require.NoError(t, err)
+				require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, credential.KeyType)
+				_, expectedPublic, err = model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, expectedPublic.Type())
+				require.Contains(t, stderr, "Replacement key fingerprint: "+ssh.FingerprintSHA256(expectedPublic))
+				expectedComment = "Deploy"
+				history, err := updated.History()
+				require.NoError(t, err)
+				require.Len(t, history.Entries, 1)
+				require.Equal(t, item.Credentials, history.Entries[0].Item.Credentials)
+			}
 			if testCase.wantAdd {
 				require.Len(t, stub.privateKeys, 1)
 				signer, err := ssh.NewSignerFromKey(stub.privateKeys[0])
 				require.NoError(t, err)
-				expectedKey := previousKey
-				if testCase.action == "replace" {
-					expectedKey = replacementKey
-					require.Equal(t, "Deploy", stub.comments[0])
-				} else {
-					require.Equal(t, "previous-comment", stub.comments[0])
-				}
-				require.Equal(t, expectedKey.PublicKey().Marshal(), signer.PublicKey().Marshal())
+				require.Equal(t, expectedComment, stub.comments[0])
+				require.Equal(t, expectedPublic.Marshal(), signer.PublicKey().Marshal())
 				require.Equal(t, vault.Accounts[0].ID, stub.vaultIDs[len(stub.vaultIDs)-1])
 				require.Equal(t, testCase.sessionID, stub.sessionIDs[0])
 			} else {
@@ -290,14 +322,6 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 				wantAgentClientCalls++
 			}
 			require.Equal(t, wantAgentClientCalls, agentClientCalls)
-
-			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
-			require.NoError(t, err)
-			summary, err := loaded.FindItem(testCase.wantTitle, model.SSHKeyItemType)
-			require.NoError(t, err)
-			updated, err := base.storage.LoadItem(loaded, summary.ID)
-			require.NoError(t, err)
-			require.Equal(t, testCase.wantEnabled, updated.Metadata.AddToAgent)
 		})
 	}
 }

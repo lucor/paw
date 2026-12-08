@@ -291,7 +291,7 @@ func storeSyncSSHKey(t *testing.T, store *storage.FileStorage, vault *model.Vaul
 	t.Helper()
 	key, err := sshkey.GenerateKey()
 	require.NoError(t, err)
-	credential, err := model.EncodeSSHKey(key.PrivateKey(), "ssh-ed25519", title)
+	credential, err := model.EncodeSSHKey(key.PrivateKey(), key.PublicKey().Type(), title)
 	require.NoError(t, err)
 	item, err := model.NewSSHKey(title, credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)

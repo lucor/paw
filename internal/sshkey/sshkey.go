@@ -7,7 +7,6 @@ package sshkey
 import (
 	"crypto"
 	"crypto/ed25519"
-	cryptorand "crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
@@ -16,13 +15,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// GenerateKey generates an ed25519 sshkey
+// GenerateKey generates an ML-DSA-44/Ed25519 SSH key.
 func GenerateKey() (sshkey, error) {
-	pubKey, privKey, err := ed25519.GenerateKey(cryptorand.Reader)
+	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
-		return sshkey{}, fmt.Errorf("could not generate ed25519 key: %w", err)
+		return sshkey{}, fmt.Errorf("could not generate ML-DSA-44/Ed25519 key: %w", err)
 	}
-	return sshkey{privateKey: &privKey, publicKey: pubKey}, nil
+	return newSSHKeyFromPrivateKey(privateKey)
 }
 
 // ParseKey parses an unencrypted RSA, Ed25519, or ML-DSA-44/Ed25519 SSH key.

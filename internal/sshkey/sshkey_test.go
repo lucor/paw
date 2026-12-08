@@ -8,10 +8,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/fips140"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,6 +22,37 @@ import (
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/test"
 )
+
+func TestGenerateKey(t *testing.T) {
+	key, err := sshkey.GenerateKey()
+	if fips140.Version() == "v1.0.0" {
+		require.ErrorIs(t, err, errors.ErrUnsupported)
+		require.Nil(t, key.PrivateKey())
+		return
+	}
+	require.NoError(t, err)
+	private, ok := key.PrivateKey().(*ssh.CompositePrivateKey)
+	require.True(t, ok)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, private.Algorithm())
+	public := key.PublicKey()
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, public.Type())
+	derivedPublic, err := ssh.NewPublicKey(private.Public())
+	require.NoError(t, err)
+	require.Equal(t, derivedPublic.Marshal(), public.Marshal())
+	require.Equal(t, ssh.FingerprintSHA256(derivedPublic), key.Fingerprint())
+
+	reloaded, err := sshkey.ParseKey(key.MarshalPrivateKey())
+	require.NoError(t, err)
+	require.True(t, private.Equal(reloaded.PrivateKey()))
+	require.Equal(t, key.MarshalPublicKey(), reloaded.MarshalPublicKey())
+	signer, err := ssh.NewSignerFromKey(reloaded.PrivateKey())
+	require.NoError(t, err)
+	message := []byte("generated SSH key round trip")
+	signature, err := signer.Sign(rand.Reader, message)
+	require.NoError(t, err)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, signature.Format)
+	require.NoError(t, public.Verify(message, signature))
+}
 
 func TestOpenSSHPrivateKeyImport(t *testing.T) {
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)

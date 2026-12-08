@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/test"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestSSHKeyPassphraseEditSavePreservesCredentialAndAgent(t *testing.T) {
@@ -43,6 +44,7 @@ func TestSSHKeyPassphraseEditSavePreservesCredentialAndAgent(t *testing.T) {
 
 func TestSSHKeyGenerateSaveConfirmsAndReconcilesAgent(t *testing.T) {
 	item, key := sshDetailFixture(t)
+	require.Equal(t, ssh.KeyAlgoED25519, key.KeyType)
 	item.Metadata.AddToAgent = true
 	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
 	originalFingerprint := fingerprintSSHItem(t, item)
@@ -56,7 +58,8 @@ func TestSSHKeyGenerateSaveConfirmsAndReconcilesAgent(t *testing.T) {
 	form := test.FindForm(t, test.WindowContent(t, window))
 	test.SetFormEntry(t, form, "Key passphrase", "configured passphrase")
 	test.TapUI(t, a.sshEditor.GenerateButton)
-	expected, err := a.sshEditor.UpdatedItem()
+	var expected *model.Item
+	fyne.DoAndWait(func() { expected, err = a.sshEditor.UpdatedItem() })
 	require.NoError(t, err)
 	generatedFingerprint := fingerprintSSHItem(t, expected)
 	expectedCredential := expected.Credentials[0]
@@ -92,6 +95,14 @@ func TestSSHKeyGenerateSaveConfirmsAndReconcilesAgent(t *testing.T) {
 	require.True(t, persisted.Metadata.AddToAgent)
 	replacement, err := persisted.SSHKey()
 	require.NoError(t, err)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, replacement.KeyType)
+	_, public, err := model.ParseSSHKey(replacement)
+	require.NoError(t, err)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, public.Type())
+	history, err := persisted.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 1)
+	require.Equal(t, originalPersisted.Credentials, history.Entries[0].Item.Credentials)
 	require.Equal(t, []string{vault.Accounts[0].ID + ":gui-session:" + replacement.KeyComment + ":" + generatedFingerprint}, client.added)
 	require.Equal(t, []string{vault.Accounts[0].ID + ":" + originalFingerprint}, client.removed)
 	require.Contains(t, test.WindowText(t, window), persisted.Title, "the saved item detail should be shown")

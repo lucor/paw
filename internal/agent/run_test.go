@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
-	"go.lucor.dev/paw/internal/test"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -93,7 +93,9 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 
 func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	store := newAgentTestStorage(t)
-	private, public := test.NewCompositeSSHKey(t)
+	generated, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	private, public := generated.PrivateKey(), generated.PublicKey()
 	const vaultID = "composite-key-vault"
 	const comment = "managed composite key"
 	unlocked := make(chan string, 1)

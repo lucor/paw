@@ -6,6 +6,10 @@ package cli
 import (
 	"bytes"
 	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/pem"
 	"errors"
 	"io"
 	"os"
@@ -16,6 +20,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
@@ -53,15 +58,16 @@ func TestAddSubcommandValidation(t *testing.T) {
 
 func TestAddScriptedItems(t *testing.T) {
 	base, vault := addTestCommand(t)
-	key, err := sshkey.GenerateKey()
+	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	keyFile := filepath.Join(t.TempDir(), "key")
-	require.NoError(t, os.WriteFile(keyFile, key.MarshalPrivateKey(), 0o600))
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
 	for _, tc := range []struct {
-		name  string
-		args  []string
-		input string
-		kind  model.ItemType
+		name     string
+		args     []string
+		input    string
+		kind     model.ItemType
+		imported crypto.Signer
 	}{
 		{
 			name:  "website",
@@ -88,9 +94,16 @@ func TestAddScriptedItems(t *testing.T) {
 			kind:  model.NoteItemType,
 		},
 		{
-			name: "imported",
-			args: []string{"ssh-key", "--input", keyFile, "--add-to-agent"},
-			kind: model.SSHKeyItemType,
+			name:     "imported-ed25519",
+			args:     []string{"ssh-key", "--add-to-agent"},
+			kind:     model.SSHKeyItemType,
+			imported: ed25519Key,
+		},
+		{
+			name:     "imported-rsa",
+			args:     []string{"ssh-key", "--add-to-agent"},
+			kind:     model.SSHKeyItemType,
+			imported: rsaKey,
 		},
 		{
 			name: "generated",
@@ -100,6 +113,13 @@ func TestAddScriptedItems(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"add", "--session", "active"}, tc.args...)
+			if tc.imported != nil {
+				block, err := ssh.MarshalPrivateKey(tc.imported, "imported key")
+				require.NoError(t, err)
+				keyFile := filepath.Join(test.TempDir(t), "key")
+				require.NoError(t, os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600))
+				args = append(args, "--input", keyFile)
+			}
 			args = append(args, "Personal", tc.name, "--tag", "example", "--tag", "second", "--tag", "example")
 			out, stderr, err := executeSubcommand(t, args, newAddCommand, base, tc.input)
 			require.NoError(t, err)
@@ -140,10 +160,27 @@ func TestAddScriptedItems(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, tc.input, note.Content.Value)
 			case model.SSHKeyItemType:
-				require.Equal(t, tc.name == "imported", item.Metadata.AddToAgent)
-				if tc.name == "imported" {
-					require.Equal(t, "The key fingerprint is:\n"+key.Fingerprint()+"\n", stderr)
+				require.Equal(t, tc.imported != nil, item.Metadata.AddToAgent)
+				credential, err := item.SSHKey()
+				require.NoError(t, err)
+				private, public, err := model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				if tc.imported != nil {
+					original, err := ssh.NewPublicKey(tc.imported.Public())
+					require.NoError(t, err)
+					require.Equal(t, original.Type(), credential.KeyType)
+					require.Equal(t, original.Marshal(), public.Marshal())
+					signer, err := ssh.NewSignerFromKey(private)
+					require.NoError(t, err)
+					message := []byte("imported key reloaded from vault")
+					signature, err := signer.Sign(rand.Reader, message)
+					require.NoError(t, err)
+					require.NoError(t, original.Verify(message, signature))
+				} else {
+					require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, credential.KeyType)
+					require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, public.Type())
 				}
+				require.Equal(t, "The key fingerprint is:\n"+ssh.FingerprintSHA256(public)+"\n", stderr)
 			}
 		})
 	}
