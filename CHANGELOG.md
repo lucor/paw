@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - all: add support for API key items ([#18](https://github.com/lucor/paw/issues/18)).
 - feat(cli,ui): add configurable scrypt work factor #30
+- feat(cli,ui): support hybrid post-quantum SSH keys #32
 
 ### Changed
 
