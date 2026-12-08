@@ -1085,18 +1085,14 @@ func (cmd *EditCmd) editTOTPFromStdin(item *model.Item) error {
 	return item.SetTOTP(current.TOTPIndex, credential)
 }
 
-const (
-	totpIntervalMinimum = 5
-	totpIntervalMaximum = 60
-)
-
 // configureTOTP prompts for optional authenticator settings.
 func configureTOTP(prompter *prompter, credential *cxf.TOTP) error {
 	change, err := prompter.askYesNo("Change authenticator settings?", false)
 	if err != nil || !change {
 		return err
 	}
-	algorithm, err := prompter.askWithDefault("Algorithm (SHA1, SHA256, SHA512)", strings.ToUpper(credential.Algorithm))
+	algorithmPrompt := fmt.Sprintf("Algorithm (%s, %s, %s)", paw.SHA1, paw.SHA256, paw.SHA512)
+	algorithm, err := prompter.askWithDefault(algorithmPrompt, strings.ToUpper(credential.Algorithm))
 	if err != nil {
 		return err
 	}
@@ -1107,7 +1103,8 @@ func configureTOTP(prompter *prompter, credential *cxf.TOTP) error {
 	default:
 		return fmt.Errorf("unsupported authenticator algorithm %q", algorithm)
 	}
-	digits, err := prompter.askWithDefault("Digits (5-10)", strconv.Itoa(int(credential.Digits)))
+	digitPrompt := fmt.Sprintf("Digits (%d-%d)", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum)
+	digits, err := prompter.askWithDefault(digitPrompt, strconv.Itoa(int(credential.Digits)))
 	if err != nil {
 		return err
 	}
@@ -1116,13 +1113,14 @@ func configureTOTP(prompter *prompter, credential *cxf.TOTP) error {
 		return fmt.Errorf("authenticator digits must be between %d and %d", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum)
 	}
 	credential.Digits = uint16(digitCount)
-	period, err := prompter.askWithDefault("Interval in seconds (5-60)", strconv.Itoa(int(credential.Period)))
+	intervalPrompt := fmt.Sprintf("Interval in seconds (%d-%d)", paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum)
+	period, err := prompter.askWithDefault(intervalPrompt, strconv.Itoa(int(credential.Period)))
 	if err != nil {
 		return err
 	}
 	interval, err := strconv.Atoi(period)
-	if err != nil || interval < totpIntervalMinimum || interval > totpIntervalMaximum {
-		return fmt.Errorf("authenticator interval must be between %d and %d seconds", totpIntervalMinimum, totpIntervalMaximum)
+	if err != nil || interval < paw.TOTPIntervalMinimum || interval > paw.TOTPIntervalMaximum {
+		return fmt.Errorf("authenticator interval must be between %d and %d seconds", paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum)
 	}
 	credential.Period = uint16(interval)
 	return nil

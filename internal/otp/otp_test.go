@@ -457,6 +457,7 @@ func TestHOTPRejectsUnsupportedDigits(t *testing.T) {
 		t.Run(strconv.Itoa(digits), func(t *testing.T) {
 			_, err := HOTP(sha1.New, []byte("secret"), 0, digits)
 			require.Error(t, err)
+			require.EqualError(t, err, fmt.Sprintf("digits must be between %d and %d", MinDigits, MaxDigits))
 		})
 	}
 }

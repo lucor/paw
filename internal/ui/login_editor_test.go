@@ -437,6 +437,29 @@ func TestTOTPSettingsDialogRejectsUnsupportedParameters(t *testing.T) {
 	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
 }
 
+func TestTOTPSettingsUseSharedParameterRanges(t *testing.T) {
+	require.Equal(t, []string{"5", "6", "7", "8", "9", "10"}, totpDigitOptions)
+	current := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Algorithm: "sha1", Digits: 6, Period: 30}
+	for _, digits := range []int{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
+		for _, interval := range []int{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum} {
+			updated, err := validatedTOTPSettings(current, string(paw.SHA1), strconv.Itoa(digits), interval)
+			require.NoError(t, err)
+			require.Equal(t, uint16(digits), updated.Digits)
+			require.Equal(t, uint16(interval), updated.Period)
+		}
+	}
+	for _, digits := range []int{paw.TOTPDigitsMinimum - 1, paw.TOTPDigitsMaximum + 1} {
+		_, err := validatedTOTPSettings(current, string(paw.SHA1), strconv.Itoa(digits), paw.TOTPIntervalMinimum)
+		require.Error(t, err)
+	}
+	for _, interval := range []int{paw.TOTPIntervalMinimum - 1, paw.TOTPIntervalMaximum + 1} {
+		_, err := validatedTOTPSettings(current, string(paw.SHA1), "6", interval)
+		require.Error(t, err)
+	}
+	_, err := validatedTOTPSettings(current, "sha1", "6", 30)
+	require.Error(t, err, "algorithm validation remains case-sensitive")
+}
+
 func totpDialogSelects(t *testing.T, dialogObject fyne.CanvasObject) (*widget.Select, *widget.Select) {
 	t.Helper()
 	var algorithm, digits *widget.Select

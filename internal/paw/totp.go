@@ -28,6 +28,13 @@ const (
 	TOTPDigitsMaximum   = otp.MaxDigits
 )
 
+// TOTPIntervalMinimum and TOTPIntervalMaximum define the configurable editor
+// range, not limits of the TOTP algorithm.
+const (
+	TOTPIntervalMinimum = 5
+	TOTPIntervalMaximum = 60
+)
+
 // Hasher returns the hash function for an authenticator algorithm.
 func (algorithm TOTPHash) Hasher() func() hash.Hash {
 	switch algorithm {

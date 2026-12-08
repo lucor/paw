@@ -11,6 +11,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash"
 	"math"
 	"strconv"
@@ -66,7 +67,7 @@ func numTimeSteps(t time.Time, interval int, t0 int64) uint64 {
 // Reference: https://datatracker.ietf.org/doc/html/rfc4226
 func HOTP(h func() hash.Hash, key []byte, count uint64, digits int) (string, error) {
 	if digits < MinDigits || digits > MaxDigits {
-		return "", errors.New("digits must be between 5 and 10")
+		return "", fmt.Errorf("digits must be between %d and %d", MinDigits, MaxDigits)
 	}
 
 	// Generate the hash

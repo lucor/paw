@@ -20,14 +20,18 @@ import (
 
 const totpSettingsDialogTitle = "Authenticator settings"
 
-const (
-	totpIntervalMinimum = 5
-	totpIntervalMaximum = 60
-	totpIntervalStep    = 5
-)
+const totpIntervalStep = 5
 
 var totpHashOptions = []string{string(paw.SHA1), string(paw.SHA256), string(paw.SHA512)}
-var totpDigitOptions = []string{"5", "6", "7", "8", "9", "10"}
+var totpDigitOptions = makeTOTPDigitOptions()
+
+func makeTOTPDigitOptions() []string {
+	options := make([]string, 0, paw.TOTPDigitsMaximum-paw.TOTPDigitsMinimum+1)
+	for digits := paw.TOTPDigitsMinimum; digits <= paw.TOTPDigitsMaximum; digits++ {
+		options = append(options, strconv.Itoa(digits))
+	}
+	return options
+}
 
 // showTOTPSettingsDialog edits TOTP parameters before they are saved with the item.
 func showTOTPSettingsDialog(editor *LoginEditor, window fyne.Window) {
@@ -37,7 +41,7 @@ func showTOTPSettingsDialog(editor *LoginEditor, window fyne.Window) {
 	digits := widget.NewSelect(totpDigitOptions, nil)
 	digits.SetSelected(strconv.Itoa(int(working.Digits)))
 	interval := int(working.Period)
-	intervalStepper := newNumericStepper(&interval, totpIntervalMinimum, totpIntervalMaximum, totpIntervalStep, nil)
+	intervalStepper := newNumericStepper(&interval, paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum, totpIntervalStep, nil)
 	errorText := newErrorText("")
 
 	intervalLabel := newText("Interval", captionStyle)
@@ -80,8 +84,8 @@ func validatedTOTPSettings(current cxf.TOTP, algorithm, digits string, interval 
 	if err != nil || !containsOption(totpDigitOptions, digits) {
 		return current, fmt.Errorf("select a supported number of TOTP digits")
 	}
-	if interval < totpIntervalMinimum || interval > totpIntervalMaximum {
-		return current, fmt.Errorf("interval must be between %d and %d seconds", totpIntervalMinimum, totpIntervalMaximum)
+	if interval < paw.TOTPIntervalMinimum || interval > paw.TOTPIntervalMaximum {
+		return current, fmt.Errorf("interval must be between %d and %d seconds", paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum)
 	}
 	current.Type = cxf.CredentialTypeTOTP
 	current.Algorithm = strings.ToLower(algorithm)

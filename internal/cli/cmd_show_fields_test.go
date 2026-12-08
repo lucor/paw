@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +203,31 @@ func TestShowTOTPSecretIsMaskedAndExplicitlySelectable(t *testing.T) {
 	output.Reset()
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Contains(t, output.String(), "\nTOTP:\n  Secret: JBSWY3DPEHPK3PXP\n  Algorithm: SHA1\n  Digits: 6\n  Period: 30 seconds\n")
+}
+
+func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for _, digits := range []uint16{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
+		for _, period := range []uint16{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum, 47, 61} {
+			code, err := generateTOTPCode(cxf.TOTP{
+				Secret:    "JBSWY3DPEHPK3PXP",
+				Algorithm: string(paw.SHA1),
+				Digits:    digits,
+				Period:    period,
+			}, now)
+			require.NoError(t, err)
+			require.Len(t, code, int(digits))
+		}
+	}
+	for _, digits := range []uint16{0, paw.TOTPDigitsMinimum - 1, paw.TOTPDigitsMaximum + 1} {
+		_, err := generateTOTPCode(cxf.TOTP{
+			Secret:    "JBSWY3DPEHPK3PXP",
+			Algorithm: string(paw.SHA1),
+			Digits:    digits,
+			Period:    30,
+		}, now)
+		require.EqualError(t, err, fmt.Sprintf("digit count must be between %d and %d", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum))
+	}
 }
 
 func TestShowJSONIncludesSecretsAndSelectedTOTP(t *testing.T) {

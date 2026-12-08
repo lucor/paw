@@ -673,12 +673,12 @@ func generateTOTPCode(credential cxf.TOTP, now time.Time) (string, error) {
 	if credential.Period == 0 {
 		return "", fmt.Errorf("period must be greater than zero")
 	}
-	if credential.Digits == 0 || credential.Digits > 10 {
-		return "", fmt.Errorf("digit count must be between 1 and 10")
+	if credential.Digits < paw.TOTPDigitsMinimum || credential.Digits > paw.TOTPDigitsMaximum {
+		return "", fmt.Errorf("digit count must be between %d and %d", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum)
 	}
 	algorithm := strings.ToUpper(credential.Algorithm)
 	switch algorithm {
-	case "SHA1", "SHA256", "SHA512":
+	case string(paw.SHA1), string(paw.SHA256), string(paw.SHA512):
 	default:
 		return "", fmt.Errorf("unsupported algorithm %q", credential.Algorithm)
 	}

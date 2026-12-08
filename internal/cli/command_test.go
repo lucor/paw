@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -293,6 +294,28 @@ func TestEditTOTPChangesSettingsWithoutReplacingSecret(t *testing.T) {
 	var saved map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(item.Credentials[1], &saved))
 	require.Contains(t, string(saved["future"]), `"keep":true`)
+}
+
+func TestConfigureTOTPUsesSharedLimits(t *testing.T) {
+	for _, digits := range []int{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
+		for _, interval := range []int{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum} {
+			prompter := testInteractivePrompter(t, fmt.Sprintf("y\n%s\n%d\n%d\n", paw.SHA1, digits, interval))
+			credential := cxf.TOTP{Algorithm: "sha1", Digits: uint16(paw.TOTPDigitsDefault), Period: uint16(paw.TOTPIntervalDefault)}
+			require.NoError(t, configureTOTP(prompter, &credential))
+			require.Equal(t, uint16(digits), credential.Digits)
+			require.Equal(t, uint16(interval), credential.Period)
+		}
+	}
+	for _, input := range []string{
+		fmt.Sprintf("y\nSHA1\n%d\n30\n", paw.TOTPDigitsMinimum-1),
+		fmt.Sprintf("y\nSHA1\n%d\n30\n", paw.TOTPDigitsMaximum+1),
+		fmt.Sprintf("y\nSHA1\n6\n%d\n", paw.TOTPIntervalMinimum-1),
+		fmt.Sprintf("y\nSHA1\n6\n%d\n", paw.TOTPIntervalMaximum+1),
+	} {
+		prompter := testInteractivePrompter(t, input)
+		credential := cxf.TOTP{Algorithm: "sha1", Digits: uint16(paw.TOTPDigitsDefault), Period: uint16(paw.TOTPIntervalDefault)}
+		require.Error(t, configureTOTP(prompter, &credential))
+	}
 }
 
 func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
