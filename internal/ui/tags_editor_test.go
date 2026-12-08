@@ -94,7 +94,7 @@ func TestItemEditorsSaveTagsForEveryCategory(t *testing.T) {
 	login := newTestLoginEditor(t, loginEditorFixture(t), false)
 	passwordItem, err := model.NewPassword("Password", "secret", model.PasswordSettings{})
 	require.NoError(t, err)
-	password, err := NewPasswordEditor(passwordItem, false, false)
+	password, err := NewPasswordEditor(passwordItem, PasswordEditorOptions{})
 	require.NoError(t, err)
 	note, err := NewNoteEditor(noteEditorFixture(t), false)
 	require.NoError(t, err)

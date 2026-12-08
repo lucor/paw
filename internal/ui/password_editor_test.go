@@ -30,7 +30,7 @@ func passwordEditorFixture(t *testing.T) *model.Item {
 func TestPasswordEditorControlsAndInteractions(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	editor, err := NewPasswordEditor(passwordEditorFixture(t), false, false)
+	editor, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{})
 	require.NoError(t, err)
 	window.SetContent(editor.View)
 	window.Resize(fyne.NewSize(430, 926))
@@ -59,7 +59,7 @@ func TestPasswordEditorUpdatesPasswordAndPreservesOtherCredentials(t *testing.T)
 	item := passwordEditorFixture(t)
 	before, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
-	editor, err := NewPasswordEditor(item, false, false)
+	editor, err := NewPasswordEditor(item, PasswordEditorOptions{})
 	require.NoError(t, err)
 	editor.Title.SetText("Office Wi-Fi")
 	editor.Password.Entry.SetText("another-synthetic-secret")
@@ -78,7 +78,7 @@ func TestPasswordEditorUpdatesPasswordAndPreservesOtherCredentials(t *testing.T)
 
 func TestPasswordEditorKeepsManuallyModifiedGeneratedPassword(t *testing.T) {
 	test.NewTempApp(t)
-	editor, err := NewPasswordEditor(passwordEditorFixture(t), false, false)
+	editor, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{})
 	require.NoError(t, err)
 
 	editor.Password.Entry.SetText("GeneratedPassword-123!")
@@ -98,7 +98,7 @@ func TestPasswordEditorKeepsManuallyModifiedGeneratedPassword(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "manually changed", decoded.BasicAuth.Password.Value)
 	require.Equal(t, paw.CustomPassword, model.PasswordSettingsFromField(decoded.BasicAuth.Password).Mode)
-	reopened, err := NewPasswordEditor(updated, false, false)
+	reopened, err := NewPasswordEditor(updated, PasswordEditorOptions{})
 	require.NoError(t, err)
 	require.Equal(t, paw.CustomPassword, reopened.PasswordSpec.Mode)
 	require.Equal(t, "manually changed", reopened.Password.Entry.Text)
@@ -106,7 +106,9 @@ func TestPasswordEditorKeepsManuallyModifiedGeneratedPassword(t *testing.T) {
 
 func TestPasswordEditorValidatesTitleAndTracksDirtyState(t *testing.T) {
 	test.NewTempApp(t)
-	editor, err := NewPasswordEditor(passwordEditorFixture(t), true, false)
+	editor, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{
+		IsNew: true,
+	})
 	require.NoError(t, err)
 	require.Equal(t, "New password", editor.headerTitle.Text)
 	require.Empty(t, editor.Title.Text)
@@ -130,7 +132,7 @@ func TestPasswordEditorGolden(t *testing.T) {
 			app := test.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			window := test.NewTempWindow(t, nil)
-			editor, err := NewPasswordEditor(passwordEditorFixture(t), false, false)
+			editor, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{})
 			require.NoError(t, err)
 			window.SetContent(editor.View)
 			window.Resize(fyne.NewSize(430, 926))

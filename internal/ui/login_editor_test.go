@@ -35,7 +35,10 @@ func newTestLoginEditor(t *testing.T, item *model.Item, isNew bool) *LoginEditor
 	t.Helper()
 	settings := model.NewDefaultSettings()
 	settings.FaviconDownloader.Disabled = true
-	editor, err := NewLoginEditor(context.Background(), item, settings.FaviconDownloader, isNew, false)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		IsNew:             isNew,
+		FaviconDownloader: settings.FaviconDownloader,
+	})
 	require.NoError(t, err)
 	return editor
 }
@@ -257,7 +260,10 @@ func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
 	require.NoError(t, err)
 	settings := model.NewDefaultSettings()
 	settings.FaviconDownloader.Disabled = true
-	editor, err := NewLoginEditor(context.Background(), item, settings.FaviconDownloader, true, false)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		IsNew:             true,
+		FaviconDownloader: settings.FaviconDownloader,
+	})
 	require.NoError(t, err)
 	const enteredSecret = "jbsw \ty3dp-\nehpk3pxp"
 	editor.TOTPSecret.SetText(enteredSecret)
@@ -290,7 +296,10 @@ func TestLegacyTOTPPreferencesDoNotAffectNewAuthenticatorDefaults(t *testing.T) 
 	require.NotNil(t, state.Settings)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
-	editor, err := NewLoginEditor(context.Background(), item, state.Settings.FaviconDownloader, true, false)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		IsNew:             true,
+		FaviconDownloader: state.Settings.FaviconDownloader,
+	})
 	require.NoError(t, err)
 	editor.Title.SetText("GitHub")
 	editor.TOTPSecret.SetText("JBSWY3DPEHPK3PXP")
@@ -331,7 +340,10 @@ func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.
 	window := fynetest.NewTempWindow(t, nil)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
-	editor, err := NewLoginEditor(context.Background(), item, model.NewDefaultSettings().FaviconDownloader, true, false)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		IsNew:             true,
+		FaviconDownloader: model.NewDefaultSettings().FaviconDownloader,
+	})
 	require.NoError(t, err)
 	require.Equal(t, strings.ToLower(string(paw.TOTPHashDefault)), editor.totpSettings.Algorithm)
 	require.Equal(t, uint16(paw.TOTPDigitsDefault), editor.totpSettings.Digits)
@@ -388,7 +400,9 @@ func TestTOTPSettingsDialogLoadsStoredParametersAndPreservesNonFiveInterval(t *t
 	require.NoError(t, json.Unmarshal(item.Credentials[2], &stored))
 	stored.Algorithm, stored.Digits, stored.Period = "sha512", 9, 47
 	item.Credentials[2], _ = json.Marshal(stored, json.Deterministic(true))
-	editor, err := NewLoginEditor(context.Background(), item, model.NewDefaultSettings().FaviconDownloader, false, false)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		FaviconDownloader: model.NewDefaultSettings().FaviconDownloader,
+	})
 	require.NoError(t, err)
 	require.Equal(t, stored, editor.totpSettings, "editing uses the stored parameters, not current defaults")
 	updatedItem, err := editor.UpdatedItem()

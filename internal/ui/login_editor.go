@@ -56,8 +56,15 @@ type LoginEditor struct {
 	tags             *tagsEditor
 }
 
+// LoginEditorOptions configures the Login editor.
+type LoginEditorOptions struct {
+	IsNew                     bool
+	FaviconDownloader         model.FaviconDownloaderSettings
+	PasswordEstimatorDisabled bool
+}
+
 // NewLoginEditor builds the create or edit screen for a Login item.
-func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model.FaviconDownloaderSettings, isNew bool, estimatorDisabled bool) (*LoginEditor, error) {
+func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOptions) (*LoginEditor, error) {
 	if err := item.Validate(); err != nil {
 		return nil, err
 	}
@@ -92,8 +99,8 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 		},
 		Title:            widget.NewEntry(),
 		Username:         widget.NewEntry(),
-		Password:         NewPasswordField(estimatorDisabled),
-		Website:          NewLoginURLEntry(ctx, "", faviconSettings),
+		Password:         NewPasswordField(options.PasswordEstimatorDisabled),
+		Website:          NewLoginURLEntry(ctx, "", options.FaviconDownloader),
 		TOTPSecret:       widget.NewPasswordEntry(),
 		Notes:            widget.NewMultiLineEntry(),
 		favicon:          newIconPreview(icons.Globe),
@@ -120,14 +127,14 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 	if decoded.Note != nil {
 		notes = decoded.Note.Content.Value
 	}
-	if !isNew {
+	if !options.IsNew {
 		editor.Title.SetText(item.Title)
 	}
 	editor.Username.SetText(username)
 	editor.Password.Entry.SetText(password)
 	if decoded.TOTP != nil {
 		editor.TOTPSecret.SetText(decoded.TOTP.Secret)
-		if !isNew {
+		if !options.IsNew {
 			editor.totpSettings = *decoded.TOTP
 		}
 	}
@@ -198,7 +205,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 	editor.Username.PlaceHolder = "name@example.com"
 	updateTitleSaveButton(editor.SaveButton, editor.Title.Text)
 	title := "Edit login"
-	if isNew {
+	if options.IsNew {
 		title = "New login"
 	}
 	editor.headerTitle = newText(title, titleStyle)

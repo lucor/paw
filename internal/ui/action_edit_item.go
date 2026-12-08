@@ -125,7 +125,11 @@ func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObj
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.detailCancel = cancel
-	editor, err := NewLoginEditor(ctx, original, settings.FaviconDownloader, isNew, settings.PasswordEstimatorDisabled)
+	editor, err := NewLoginEditor(ctx, original, LoginEditorOptions{
+		IsNew:                     isNew,
+		FaviconDownloader:         settings.FaviconDownloader,
+		PasswordEstimatorDisabled: settings.PasswordEstimatorDisabled,
+	})
 	if err != nil {
 		cancel()
 		a.detailCancel = nil
@@ -166,7 +170,10 @@ func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObj
 }
 
 func (a *app) makePasswordEditView(original *model.Item, isNew bool) fyne.CanvasObject {
-	editor, err := NewPasswordEditor(original, isNew, a.passwordEstimatorDisabled())
+	editor, err := NewPasswordEditor(original, PasswordEditorOptions{
+		IsNew:                     isNew,
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	})
 	if err != nil {
 		dialog.ShowError(err, a.win)
 		return a.main

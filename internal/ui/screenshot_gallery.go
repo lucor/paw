@@ -413,7 +413,9 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		clear()
 	}
 
-	loginEditor, err := NewLoginEditor(context.Background(), login, model.NewDefaultSettings().FaviconDownloader, false, false)
+	loginEditor, err := NewLoginEditor(context.Background(), login, LoginEditorOptions{
+		FaviconDownloader: model.NewDefaultSettings().FaviconDownloader,
+	})
 	if err != nil {
 		return err
 	}
@@ -430,7 +432,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 			}
 		}
 	})
-	passwordEditor, err := NewPasswordEditor(password, false, false)
+	passwordEditor, err := NewPasswordEditor(password, PasswordEditorOptions{})
 	if err != nil {
 		return err
 	}
@@ -523,7 +525,9 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	if err != nil {
 		return err
 	}
-	passwordEditor, err = NewPasswordEditor(passwordItem, true, false)
+	passwordEditor, err = NewPasswordEditor(passwordItem, PasswordEditorOptions{
+		IsNew: true,
+	})
 	if err != nil {
 		return err
 	}

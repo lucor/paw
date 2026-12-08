@@ -42,8 +42,14 @@ type PasswordEditor struct {
 	tags             *tagsEditor
 }
 
+// PasswordEditorOptions configures the Password editor.
+type PasswordEditorOptions struct {
+	IsNew                     bool
+	PasswordEstimatorDisabled bool
+}
+
 // NewPasswordEditor builds the create or edit screen for a Password item.
-func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*PasswordEditor, error) {
+func NewPasswordEditor(item *model.Item, options PasswordEditorOptions) (*PasswordEditor, error) {
 	if err := item.Validate(); err != nil {
 		return nil, err
 	}
@@ -73,13 +79,13 @@ func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*P
 		basicAuth:        decoded.BasicAuth,
 		basicAuthIndex:   decoded.BasicAuthIndex,
 		Title:            widget.NewEntry(),
-		Password:         NewPasswordField(estimatorDisabled),
+		Password:         NewPasswordField(options.PasswordEstimatorDisabled),
 		titleError:       newErrorText(""),
 		customFields:     customFields,
 		customDisclosure: customDisclosure,
 		tags:             tags,
 	}
-	if !isNew {
+	if !options.IsNew {
 		editor.Title.SetText(item.Title)
 	}
 	editor.Password.Entry.SetText(secret)
@@ -111,7 +117,7 @@ func NewPasswordEditor(item *model.Item, isNew bool, estimatorDisabled bool) (*P
 	editor.SaveButton.Importance = widget.HighImportance
 	updateTitleSaveButton(editor.SaveButton, editor.Title.Text)
 	title := "Edit password"
-	if isNew {
+	if options.IsNew {
 		title = "New password"
 	}
 	editor.headerTitle = newText(title, titleStyle)

@@ -38,14 +38,19 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 		new    func(*model.Item, bool) (*EditorTitleState, error)
 	}{
 		{name: "login", typeID: model.LoginItemType, item: login, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
-			e, err := NewLoginEditor(context.Background(), item, settings.FaviconDownloader, isNew, false)
+			e, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+				IsNew:             isNew,
+				FaviconDownloader: settings.FaviconDownloader,
+			})
 			if err != nil {
 				return nil, err
 			}
 			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
 		}},
 		{name: "password", typeID: model.PasswordItemType, item: password, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
-			e, err := NewPasswordEditor(item, isNew, false)
+			e, err := NewPasswordEditor(item, PasswordEditorOptions{
+				IsNew: isNew,
+			})
 			if err != nil {
 				return nil, err
 			}

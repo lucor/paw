@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -11,6 +12,27 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 )
+
+func TestPasswordEditorsRespectDisabledEstimator(t *testing.T) {
+	fynetest.NewTempApp(t)
+	settings := model.NewDefaultSettings().FaviconDownloader
+	settings.Disabled = true
+	login, err := NewLoginEditor(context.Background(), loginEditorFixture(t), LoginEditorOptions{
+		FaviconDownloader:         settings,
+		PasswordEstimatorDisabled: true,
+	})
+	require.NoError(t, err)
+	password, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{
+		PasswordEstimatorDisabled: true,
+	})
+	require.NoError(t, err)
+
+	for _, field := range []*PasswordField{login.Password, password.Password} {
+		fynetest.NewTempWindow(t, field)
+		field.Entry.SetText("this password can be estimated")
+		require.False(t, field.strength.Visible())
+	}
+}
 
 func TestPasswordFieldClearsStrengthBeyondEstimatorLimit(t *testing.T) {
 	fynetest.NewTempApp(t)
@@ -29,7 +51,7 @@ func TestPasswordFieldClearsStrengthBeyondEstimatorLimit(t *testing.T) {
 
 func TestPasswordEditorSavesPasswordBeyondEstimatorLimit(t *testing.T) {
 	fynetest.NewTempApp(t)
-	editor, err := NewPasswordEditor(passwordEditorFixture(t), false, false)
+	editor, err := NewPasswordEditor(passwordEditorFixture(t), PasswordEditorOptions{})
 	require.NoError(t, err)
 	password := strings.Repeat("x", 257)
 	editor.Password.Entry.SetText(password)
