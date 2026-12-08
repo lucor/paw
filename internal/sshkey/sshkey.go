@@ -25,7 +25,7 @@ func GenerateKey() (sshkey, error) {
 	return sshkey{privateKey: &privKey, publicKey: pubKey}, nil
 }
 
-// ParseKey parses a raw RSA or Ed22519 ssh key
+// ParseKey parses an unencrypted RSA, Ed25519, or ML-DSA-44/Ed25519 SSH key.
 func ParseKey(b []byte) (sshkey, error) {
 	k, err := ssh.ParseRawPrivateKey(b)
 	if err != nil {
@@ -34,7 +34,7 @@ func ParseKey(b []byte) (sshkey, error) {
 	return newSSHKeyFromPrivateKey(k)
 }
 
-// ParseKey parses a raw RSA or Ed22519 ssh key encrypted with a passphrase
+// ParseKeyWithPassphrase parses a supported SSH key encrypted with a passphrase.
 func ParseKeyWithPassphrase(b, passphrase []byte) (sshkey, error) {
 	k, err := ssh.ParseRawPrivateKeyWithPassphrase(b, passphrase)
 	if err != nil {
@@ -49,9 +49,12 @@ func newSSHKeyFromPrivateKey(key interface{}) (sshkey, error) {
 		return sshkey{privateKey: v, publicKey: v.Public()}, nil
 	case *rsa.PrivateKey:
 		return sshkey{privateKey: v, publicKey: v.Public()}, nil
-	default:
-		return sshkey{}, fmt.Errorf("unsupported type %T", v)
+	case *ssh.CompositePrivateKey:
+		if v != nil && v.Algorithm() == ssh.KeyAlgoMLDSA44Ed25519 {
+			return sshkey{privateKey: v, publicKey: v.Public()}, nil
+		}
 	}
+	return sshkey{}, fmt.Errorf("unsupported type %T", key)
 }
 
 type sshkey struct {
@@ -63,20 +66,17 @@ func (sk sshkey) PrivateKey() crypto.PrivateKey {
 	return sk.privateKey
 }
 
+// MarshalPrivateKey returns the private key in PEM format.
 func (sk sshkey) MarshalPrivateKey() []byte {
-	var pemBlock *pem.Block
-	switch v := sk.privateKey.(type) {
-	case *ed25519.PrivateKey:
-		var err error
-		pemBlock, err = ssh.MarshalPrivateKey(*v, "")
-		if err != nil {
-			panic("could not marshal SSH private key:" + err.Error())
-		}
-	case *rsa.PrivateKey:
-		pemBlock = &pem.Block{
+	if key, ok := sk.privateKey.(*rsa.PrivateKey); ok {
+		return pem.EncodeToMemory(&pem.Block{
 			Type:  "RSA PRIVATE KEY",
-			Bytes: x509.MarshalPKCS1PrivateKey(v),
-		}
+			Bytes: x509.MarshalPKCS1PrivateKey(key),
+		})
+	}
+	pemBlock, err := ssh.MarshalPrivateKey(sk.privateKey, "")
+	if err != nil {
+		panic("could not marshal SSH private key: " + err.Error())
 	}
 	return pem.EncodeToMemory(pemBlock)
 }

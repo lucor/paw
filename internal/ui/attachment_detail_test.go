@@ -134,15 +134,15 @@ func TestApplicationItemDetailAddsAttachmentThroughPicker(t *testing.T) {
 	item, err := store.LoadItem(vault, item.ID)
 	require.NoError(t, err)
 	view := showAttachmentItem(t, application, window, item)
-	setAttachmentPickerStartDirectory(t, sourceDirectory)
+	setFilePickerStartDirectory(t, sourceDirectory)
 	addButton := test.FindButton(t, view, "Add")
 	require.NotNil(t, addButton)
 	test.TapUI(t, addButton)
 	picker := test.TopOverlay(t, window)
 	require.NotNil(t, picker)
 	require.Contains(t, test.ObjectText(t, picker), attachmentName)
-	selectAttachmentPickerItem(t, window, attachmentName)
-	tapAttachmentPickerButton(t, window, "Open")
+	selectFilePickerItem(t, window, attachmentName)
+	tapFilePickerButton(t, window, "Open")
 
 	waitForAttachmentDetail(t, window, "Attachments · 1", "Adding attachment…")
 	detailText := test.WindowText(t, window)
@@ -180,15 +180,15 @@ func TestApplicationItemDetailSavesAttachmentThroughPicker(t *testing.T) {
 	destinationParent := test.TempDir(t)
 	destinationDirectory := filepath.Join(destinationParent, "chosen folder")
 	require.NoError(t, os.Mkdir(destinationDirectory, 0o700))
-	setAttachmentPickerStartDirectory(t, destinationParent)
+	setFilePickerStartDirectory(t, destinationParent)
 	saveButton := uiIconButton(t, view, "Save "+attachmentName)
 	require.NotNil(t, saveButton)
 	test.TapUI(t, saveButton)
 	picker := test.TopOverlay(t, window)
 	require.NotNil(t, picker)
 	require.Contains(t, test.ObjectText(t, picker), filepath.Base(destinationDirectory))
-	selectAttachmentPickerItem(t, window, filepath.Base(destinationDirectory))
-	tapAttachmentPickerButton(t, window, "Open")
+	selectFilePickerItem(t, window, filepath.Base(destinationDirectory))
+	tapFilePickerButton(t, window, "Open")
 	filenameDialog := test.TopOverlay(t, window)
 	require.NotNil(t, filenameDialog)
 	var filename string
@@ -308,14 +308,16 @@ func showAttachmentItem(t *testing.T, application *app, window fyne.Window, item
 	return view
 }
 
-// setAttachmentPickerStartDirectory makes the Fyne picker open in a test-owned folder.
-func setAttachmentPickerStartDirectory(t *testing.T, directory string) {
+// setFilePickerStartDirectory makes the Fyne picker open in a test-owned folder.
+func setFilePickerStartDirectory(t *testing.T, directory string) {
 	t.Helper()
-	fyne.CurrentApp().Preferences().SetString("fyne:fileDialogLastFolder", fynestorage.NewFileURI(directory).String())
+	fyne.DoAndWait(func() {
+		fyne.CurrentApp().Preferences().SetString("fyne:fileDialogLastFolder", fynestorage.NewFileURI(directory).String())
+	})
 }
 
-// selectAttachmentPickerItem selects a row in the production Fyne file picker.
-func selectAttachmentPickerItem(t *testing.T, window fyne.Window, name string) {
+// selectFilePickerItem selects a row in the production Fyne file picker.
+func selectFilePickerItem(t *testing.T, window fyne.Window, name string) {
 	t.Helper()
 	var matches int
 	fyne.DoAndWait(func() {
@@ -340,8 +342,8 @@ func selectAttachmentPickerItem(t *testing.T, window fyne.Window, name string) {
 	require.Equal(t, 1, matches, "the picker has one matching item")
 }
 
-// tapAttachmentPickerButton taps a button in the current file picker or confirmation dialog.
-func tapAttachmentPickerButton(t *testing.T, window fyne.Window, label string) {
+// tapFilePickerButton taps a button in the current file picker or confirmation dialog.
+func tapFilePickerButton(t *testing.T, window fyne.Window, label string) {
 	t.Helper()
 	picker := test.TopOverlay(t, window)
 	test.TapUI(t, test.FindButton(t, picker, label))

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -88,6 +89,80 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 	_ = server.sshListener.Close()
 	_ = server.pawListener.Close()
 	require.Error(t, <-serveResult)
+}
+
+func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
+	store := newAgentTestStorage(t)
+	private, public := test.NewCompositeSSHKey(t)
+	const vaultID = "composite-key-vault"
+	const comment = "managed composite key"
+	unlocked := make(chan string, 1)
+	var serverAgent *Agent
+	serverAgent = NewGUI(func(requestedVaultID string) error {
+		sessionID, err := serverAgent.createSession(&Session{Vault: requestedVaultID})
+		if err != nil {
+			return err
+		}
+		if err := serverAgent.addManagedKey(private, comment, requestedVaultID, string(sessionID)); err != nil {
+			return err
+		}
+		unlocked <- requestedVaultID
+		return nil
+	})
+	t.Cleanup(func() { require.NoError(t, serverAgent.Close()) })
+	server, err := Start(serverAgent, store)
+	require.NoError(t, err)
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- server.Serve() }()
+	t.Cleanup(func() {
+		_ = server.sshListener.Close()
+		require.Error(t, <-serveResult)
+	})
+
+	control, err := NewClient(store.SocketPawPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, control.Close()) })
+	sshConn, err := dialWithTimeout(store.SocketAgentPath(), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sshConn.Close()) })
+	require.NoError(t, sshConn.SetDeadline(time.Now().Add(5*time.Second)))
+	sshClient := sshagent.NewClient(sshConn)
+
+	sessionID, err := control.Unlock(vaultID, nil, 0)
+	require.NoError(t, err)
+	require.NoError(t, control.AddSSHKey(private, comment, vaultID, sessionID))
+	keys, err := sshClient.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, keys[0].Type())
+	require.Equal(t, public.Marshal(), keys[0].Blob)
+	require.Equal(t, comment, keys[0].Comment)
+	message := []byte("managed composite SSH signing")
+	signature, err := sshClient.Sign(keys[0], message)
+	require.NoError(t, err)
+	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, signature.Format)
+	require.NoError(t, public.Verify(message, signature))
+	require.Empty(t, unlocked)
+
+	require.NoError(t, control.Revoke(vaultID, sessionID))
+	keys, err = sshClient.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, public.Marshal(), keys[0].Blob)
+	message = []byte("composite SSH signing after on-demand unlock")
+	signature, err = sshClient.Sign(keys[0], message)
+	require.NoError(t, err)
+	require.NoError(t, public.Verify(message, signature))
+	require.Len(t, unlocked, 1)
+	require.Equal(t, vaultID, <-unlocked)
+
+	require.NoError(t, control.RemoveSSHKey(public, vaultID))
+	keys, err = sshClient.List()
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	_, err = sshClient.Sign(public, message)
+	require.Error(t, err)
+	require.Empty(t, unlocked)
 }
 
 func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T) {

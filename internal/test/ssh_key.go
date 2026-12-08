@@ -11,7 +11,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
+	"golang.org/x/crypto/ssh"
 )
+
+// NewCompositeSSHKey generates an ML-DSA-44/Ed25519 test key through the SSH package.
+func NewCompositeSSHKey(t testing.TB) (*ssh.CompositePrivateKey, ssh.PublicKey) {
+	t.Helper()
+	private, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	require.NoError(t, err)
+	public, err := ssh.NewPublicKey(private.Public())
+	require.NoError(t, err)
+	return private, public
+}
 
 // SSHKeyCredentialFixture returns a valid SSH credential with CXF metadata and unknown members.
 func SSHKeyCredentialFixture(t testing.TB, credential cxf.SSHKey) jsontext.Value {
