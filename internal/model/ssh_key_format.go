@@ -2,13 +2,14 @@ package model
 
 import (
 	"crypto"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 
 	"go.lucor.dev/cxf"
 	"golang.org/x/crypto/ssh"
+
+	"go.lucor.dev/paw/internal/sshkey"
 )
 
 // ParseSSHKey decodes an SSH private key for the agent operations.
@@ -17,7 +18,7 @@ func ParseSSHKey(credential cxf.SSHKey) (crypto.PrivateKey, ssh.PublicKey, error
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid SSH private key")
 	}
-	key, err := x509.ParsePKCS8PrivateKey(der)
+	key, err := sshkey.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid SSH private key")
 	}

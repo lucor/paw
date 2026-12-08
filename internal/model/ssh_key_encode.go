@@ -3,11 +3,11 @@ package model
 import (
 	"crypto"
 	"crypto/ed25519"
-	"crypto/x509"
 	"encoding/base64"
 	"fmt"
 
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/sshkey"
 )
 
 // EncodeSSHKey stores a private key in CXF's PKCS #8 representation.
@@ -15,7 +15,7 @@ func EncodeSSHKey(private crypto.PrivateKey, keyType, comment string) (cxf.SSHKe
 	if key, ok := private.(*ed25519.PrivateKey); ok {
 		private = *key
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(private)
+	der, err := sshkey.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		return cxf.SSHKey{}, fmt.Errorf("cannot encode SSH private key")
 	}
