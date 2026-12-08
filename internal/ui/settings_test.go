@@ -112,6 +112,29 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	require.NotContains(t, texts, "Interval")
 }
 
+func TestSettingsPasswordLengthSteppersUseSharedMaximums(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	state := &model.AppState{Settings: model.NewDefaultSettings()}
+	state.Settings.Password.Passphrase.DefaultLength = paw.PassphrasePasswordMaxLength
+	state.Settings.Password.Pin.DefaultLength = paw.PinPasswordMaxLength
+	state.Settings.Password.Random.DefaultLength = paw.RandomPasswordMaxLength
+	window := app.NewWindow("Settings")
+	t.Cleanup(window.Close)
+	view := NewSettingsView(state, nil, window)
+	window.SetContent(view.View)
+	var plusButtons []*widget.Button
+	for _, object := range test.LaidOutObjects(view.View) {
+		if button, ok := object.(*widget.Button); ok && button.Icon == icons.Plus {
+			plusButtons = append(plusButtons, button)
+		}
+	}
+	require.Len(t, plusButtons, 3)
+	for _, button := range plusButtons {
+		require.True(t, button.Disabled())
+	}
+}
+
 func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)

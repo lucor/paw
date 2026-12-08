@@ -71,19 +71,13 @@ func NewDefaultSettings() *Settings {
 		Password: PasswordGeneratorSettings{
 			Passphrase: PassphrasePasswordSettings{
 				DefaultLength: paw.PassphrasePasswordDefaultLength,
-				MaxLength:     paw.PassphrasePasswordMaxLength,
-				MinLength:     paw.PassphrasePasswordMinLength,
 			},
 			Pin: PinPasswordSettings{
 				DefaultLength: paw.PinPasswordDefaultLength,
-				MaxLength:     paw.PinPasswordMaxLength,
-				MinLength:     paw.PinPasswordMinLength,
 			},
 			Random: RandomPasswordSettings{
 				DefaultLength: paw.RandomPasswordDefaultLength,
 				DefaultFormat: paw.RandomPasswordDefaultFormat,
-				MaxLength:     paw.RandomPasswordMaxLength,
-				MinLength:     paw.RandomPasswordMinLength,
 			},
 		},
 	}
@@ -114,18 +108,25 @@ type PasswordGeneratorSettings struct {
 
 type PassphrasePasswordSettings struct {
 	DefaultLength int `json:"default_length,omitempty"`
-	MaxLength     int `json:"max_length,omitempty"`
-	MinLength     int `json:"min_length,omitempty"`
 }
 
 type PinPasswordSettings struct {
 	DefaultLength int `json:"default_length,omitempty"`
-	MaxLength     int `json:"max_length,omitempty"`
-	MinLength     int `json:"min_length,omitempty"`
 }
 type RandomPasswordSettings struct {
 	DefaultLength int        `json:"default_length,omitempty"`
 	DefaultFormat paw.Format `json:"default_format,omitempty"`
-	MaxLength     int        `json:"max_length,omitempty"`
-	MinLength     int        `json:"min_length,omitempty"`
+}
+
+// NormalizePasswordGeneratorDefaults fills invalid application defaults from the factory settings.
+func NormalizePasswordGeneratorDefaults(settings *Settings) {
+	if settings.Password.Random.DefaultLength < paw.RandomPasswordMinLength || settings.Password.Random.DefaultLength > paw.RandomPasswordMaxLength {
+		settings.Password.Random.DefaultLength = paw.RandomPasswordDefaultLength
+	}
+	if settings.Password.Pin.DefaultLength < paw.PinPasswordMinLength || settings.Password.Pin.DefaultLength > paw.PinPasswordMaxLength {
+		settings.Password.Pin.DefaultLength = paw.PinPasswordDefaultLength
+	}
+	if settings.Password.Passphrase.DefaultLength < paw.PassphrasePasswordMinLength || settings.Password.Passphrase.DefaultLength > paw.PassphrasePasswordMaxLength {
+		settings.Password.Passphrase.DefaultLength = paw.PassphrasePasswordDefaultLength
+	}
 }

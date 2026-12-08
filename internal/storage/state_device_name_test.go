@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 )
 
 func TestDeviceNamePersists(t *testing.T) {
@@ -28,6 +29,58 @@ func TestDeviceNamePersists(t *testing.T) {
 	state, err = store.LoadAppState()
 	require.NoError(t, err)
 	require.Equal(t, "My device", state.Settings.DeviceName)
+}
+
+func TestLoadAppStateIgnoresLegacyBoundsAndNormalizesDefaults(t *testing.T) {
+	store := newTestFileStorage(t)
+	legacy := `{"settings":{"deviceName":"Existing","password":{"random":{"default_length":25,"default_format":5,"min_length":1,"max_length":2},"pin":{"default_length":99},"passphrase":{"default_length":0}}}}`
+	require.NoError(t, store.root.WriteFile(appStateFileName, []byte(legacy), 0600))
+	original, err := store.root.ReadFile(appStateFileName)
+	require.NoError(t, err)
+	state, err := store.LoadAppState()
+	require.NoError(t, err)
+	require.Equal(t, 25, state.Settings.Password.Random.DefaultLength)
+	require.Equal(t, paw.LowercaseFormat|paw.DigitsFormat, state.Settings.Password.Random.DefaultFormat)
+	require.Equal(t, paw.PinPasswordDefaultLength, state.Settings.Password.Pin.DefaultLength)
+	require.Equal(t, paw.PassphrasePasswordDefaultLength, state.Settings.Password.Passphrase.DefaultLength)
+	data, err := store.root.ReadFile(appStateFileName)
+	require.NoError(t, err)
+	require.Equal(t, original, data, "loading initialized legacy state must not rewrite the file")
+
+	state.Settings.Password.Random.DefaultLength = paw.RandomPasswordMinLength + 1
+	state.Settings.Password.Pin.DefaultLength = paw.PinPasswordMaxLength - 1
+	state.Settings.Password.Passphrase.DefaultLength = paw.PassphrasePasswordMinLength + 1
+	require.NoError(t, store.StoreAppState(state))
+	data, err = store.root.ReadFile(appStateFileName)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "min_length")
+	require.NotContains(t, string(data), "max_length")
+	reloaded, err := store.LoadAppState()
+	require.NoError(t, err)
+	require.Equal(t, paw.RandomPasswordMinLength+1, reloaded.Settings.Password.Random.DefaultLength)
+	require.Equal(t, paw.PinPasswordMaxLength-1, reloaded.Settings.Password.Pin.DefaultLength)
+	require.Equal(t, paw.PassphrasePasswordMinLength+1, reloaded.Settings.Password.Passphrase.DefaultLength)
+	require.Equal(t, paw.LowercaseFormat|paw.DigitsFormat, reloaded.Settings.Password.Random.DefaultFormat)
+}
+
+func TestLoadAppStateNormalizesDefaultsWhenInitializingDeviceName(t *testing.T) {
+	store := newTestFileStorage(t)
+	legacy := `{"settings":{"password":{"random":{"default_length":999,"min_length":1,"max_length":2},"pin":{"default_length":1},"passphrase":{}}}}`
+	require.NoError(t, store.root.WriteFile(appStateFileName, []byte(legacy), 0600))
+	state, err := store.LoadAppState()
+	require.NoError(t, err)
+	require.NotEmpty(t, state.Settings.DeviceName)
+	require.Equal(t, paw.RandomPasswordDefaultLength, state.Settings.Password.Random.DefaultLength)
+	require.Equal(t, paw.PinPasswordDefaultLength, state.Settings.Password.Pin.DefaultLength)
+	require.Equal(t, paw.PassphrasePasswordDefaultLength, state.Settings.Password.Passphrase.DefaultLength)
+	data, err := store.root.ReadFile(appStateFileName)
+	require.NoError(t, err)
+	reloaded, err := store.LoadAppState()
+	require.NoError(t, err)
+	require.Equal(t, paw.RandomPasswordDefaultLength, reloaded.Settings.Password.Random.DefaultLength)
+	require.Equal(t, paw.PinPasswordDefaultLength, reloaded.Settings.Password.Pin.DefaultLength)
+	require.Equal(t, paw.PassphrasePasswordDefaultLength, reloaded.Settings.Password.Passphrase.DefaultLength)
+	require.Contains(t, string(data), `"deviceName"`)
 }
 
 func TestStoreAppStateRejectsStorageLockContention(t *testing.T) {

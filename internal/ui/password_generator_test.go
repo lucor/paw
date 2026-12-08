@@ -150,19 +150,19 @@ func TestPasswordGeneratorStepperHonorsEachTypeBounds(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	settings := model.NewDefaultSettings().Password
-	settings.Random.MinLength, settings.Random.DefaultLength, settings.Random.MaxLength = 15, 15, 16
-	settings.Passphrase.MinLength, settings.Passphrase.DefaultLength, settings.Passphrase.MaxLength = 3, 3, 4
-	settings.Pin.MinLength, settings.Pin.DefaultLength, settings.Pin.MaxLength = 5, 5, 6
+	settings.Random.DefaultLength = paw.RandomPasswordMinLength
+	settings.Passphrase.DefaultLength = paw.PassphrasePasswordMinLength
+	settings.Pin.DefaultLength = paw.PinPasswordMinLength
 	password := &paw.PasswordSpec{Mode: paw.RandomPassword, Length: settings.Random.DefaultLength, Format: settings.Random.DefaultFormat}
 	generator := NewPasswordGenerator(settings)
 	generator.ShowPasswordGenerator(binding.NewString(), password, window)
 	popup := window.Canvas().Overlays().Top()
-	assertGeneratorStepperBounds(t, popup, 15, 16)
+	assertGeneratorStepperBounds(t, popup, paw.RandomPasswordMinLength, paw.RandomPasswordMaxLength)
 
 	selectPasswordGeneratorMode(t, popup, paw.PassphrasePassword.String())
-	assertGeneratorStepperBounds(t, popup, 3, 4)
+	assertGeneratorStepperBounds(t, popup, paw.PassphrasePasswordMinLength, paw.PassphrasePasswordMaxLength)
 	selectPasswordGeneratorMode(t, popup, paw.PinPassword.String())
-	assertGeneratorStepperBounds(t, popup, 5, 6)
+	assertGeneratorStepperBounds(t, popup, paw.PinPasswordMinLength, paw.PinPasswordMaxLength)
 }
 
 func assertGeneratorStepperBounds(t *testing.T, popup fyne.CanvasObject, min, max int) {
@@ -173,7 +173,9 @@ func assertGeneratorStepperBounds(t *testing.T, popup fyne.CanvasObject, min, ma
 	require.False(t, plus.Disabled())
 	test.Tap(plus)
 	require.Equal(t, min+1, passwordGeneratorLength(t, popup))
-	test.Tap(plus)
+	for i := 1; i < max-min; i++ {
+		test.Tap(plus)
+	}
 	require.Equal(t, max, passwordGeneratorLength(t, popup))
 	require.True(t, plus.Disabled())
 	require.False(t, minus.Disabled())

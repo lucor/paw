@@ -14,6 +14,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/paw/internal/devicename"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -126,9 +127,9 @@ func NewSettingsView(state *model.AppState, store *storage.FileStorage, window f
 			e.row("Startup vault", "", icons.Play, startup),
 			e.row("Download favicons", "Download website icons automatically", icons.Image, favicon)),
 		settingsSection("Password generator",
-			e.row("Passphrase", "Words", icons.WholeWord, e.stepper(&p.Password.Passphrase.DefaultLength, p.Password.Passphrase.MinLength, p.Password.Passphrase.MaxLength, 1)),
-			e.row("PIN", "Digits", icons.Hash, e.stepper(&p.Password.Pin.DefaultLength, p.Password.Pin.MinLength, p.Password.Pin.MaxLength, 1)),
-			e.row("Random password", "Characters", icons.Password, e.stepper(&p.Password.Random.DefaultLength, p.Password.Random.MinLength, p.Password.Random.MaxLength, 1))),
+			e.row("Passphrase", "Words", icons.WholeWord, e.stepper(&p.Password.Passphrase.DefaultLength, paw.PassphrasePasswordMinLength, paw.PassphrasePasswordMaxLength, 1)),
+			e.row("PIN", "Digits", icons.Hash, e.stepper(&p.Password.Pin.DefaultLength, paw.PinPasswordMinLength, paw.PinPasswordMaxLength, 1)),
+			e.row("Random password", "Characters", icons.Password, e.stepper(&p.Password.Random.DefaultLength, paw.RandomPasswordMinLength, paw.RandomPasswordMaxLength, 1))),
 		settingsSection("Appearance", e.row("Theme", "", icons.SunMoon, appearance)),
 		settingsSection("About", about),
 	)

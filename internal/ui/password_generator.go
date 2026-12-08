@@ -31,22 +31,16 @@ type pwgenOptions struct {
 
 type PassphrasePasswordOptions struct {
 	DefaultLength int
-	MinLength     int
-	MaxLength     int
 }
 
 type PinPasswordOptions struct {
 	DefaultLength int
-	MinLength     int
-	MaxLength     int
 }
 
 type RandomPasswordOptions struct {
 	DefaultFormat paw.Format
 	DefaultMode   paw.PasswordMode
 	DefaultLength int
-	MinLength     int
-	MaxLength     int
 }
 
 type pwgenDialog struct {
@@ -60,18 +54,12 @@ func NewPasswordGenerator(ps model.PasswordGeneratorSettings) *pwgenDialog {
 				DefaultFormat: ps.Random.DefaultFormat,
 				DefaultMode:   paw.CustomPassword,
 				DefaultLength: ps.Random.DefaultLength,
-				MinLength:     ps.Random.MinLength,
-				MaxLength:     ps.Random.MaxLength,
 			},
 			PinPasswordOptions: PinPasswordOptions{
 				DefaultLength: ps.Pin.DefaultLength,
-				MinLength:     ps.Pin.MinLength,
-				MaxLength:     ps.Pin.MaxLength,
 			},
 			PassphrasePasswordOptions: PassphrasePasswordOptions{
 				DefaultLength: ps.Passphrase.DefaultLength,
-				MinLength:     ps.Passphrase.MinLength,
-				MaxLength:     ps.Passphrase.MaxLength,
 			},
 		},
 	}
@@ -239,11 +227,11 @@ func randomFormatChecks(password *paw.PasswordSpec, regenerate func()) []fyne.Ca
 func (pd *pwgenDialog) lengthBounds(mode paw.PasswordMode) (int, int, bool) {
 	switch mode {
 	case paw.RandomPassword:
-		return pd.options.RandomPasswordOptions.MinLength, pd.options.RandomPasswordOptions.MaxLength, true
+		return paw.RandomPasswordMinLength, paw.RandomPasswordMaxLength, true
 	case paw.PassphrasePassword:
-		return pd.options.PassphrasePasswordOptions.MinLength, pd.options.PassphrasePasswordOptions.MaxLength, true
+		return paw.PassphrasePasswordMinLength, paw.PassphrasePasswordMaxLength, true
 	case paw.PinPassword:
-		return pd.options.PinPasswordOptions.MinLength, pd.options.PinPasswordOptions.MaxLength, true
+		return paw.PinPasswordMinLength, paw.PinPasswordMaxLength, true
 	default:
 		return 0, 0, false
 	}

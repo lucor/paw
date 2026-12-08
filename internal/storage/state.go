@@ -44,6 +44,7 @@ func (s *FileStorage) ensureDeviceName(state *model.AppState) (*model.AppState, 
 	if state.Settings == nil {
 		state.Settings = model.NewDefaultSettings()
 	}
+	model.NormalizePasswordGeneratorDefaults(state.Settings)
 	if state.Settings.DeviceName == "" {
 		deviceName := devicename.Detect()
 		lock, err := s.acquireStorageLock()
@@ -71,6 +72,7 @@ func (s *FileStorage) ensureDeviceName(state *model.AppState) (*model.AppState, 
 		if state.Settings == nil {
 			state.Settings = model.NewDefaultSettings()
 		}
+		model.NormalizePasswordGeneratorDefaults(state.Settings)
 		if state.Settings.DeviceName == "" {
 			state.Settings.DeviceName = deviceName
 			if err := s.writeAppState(state); err != nil {
