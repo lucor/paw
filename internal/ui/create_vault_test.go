@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -22,8 +23,10 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	var submitted model.VaultAppearance
-	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance) error {
+	var submittedWorkFactor int
+	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance, workFactor int) error {
 		submitted = appearance
+		submittedWorkFactor = workFactor
 		return nil
 	}, false)
 	window.SetContent(view)
@@ -40,6 +43,15 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	}
 	require.NotNil(t, nameEntry)
 	nameEntry.SetText("Work")
+	var workFactorSelect *widget.Select
+	for _, object := range test.LaidOutObjects(view) {
+		if selectBox, ok := object.(*widget.Select); ok {
+			workFactorSelect = selectBox
+			break
+		}
+	}
+	require.NotNil(t, workFactorSelect)
+	workFactorSelect.SetSelectedIndex(1)
 	require.NotNil(t, previewButton, "the full preview must be a tappable button")
 	previewPosition := fyne.CurrentApp().Driver().AbsolutePositionForObject(previewButton)
 	test.TapCanvas(window.Canvas(), previewPosition.Add(fyne.NewPos(8, 8)))
@@ -76,6 +88,7 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	}
 	require.NotNil(t, backButton)
 	test.Tap(backButton)
+	require.Equal(t, "19 — 512 MiB", workFactorSelect.Selected)
 
 	var hasGreen bool
 	for _, object := range test.LaidOutObjects(window.Content()) {
@@ -107,6 +120,7 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	entries[2].SetText("test password")
 	test.Tap(create)
 	require.Equal(t, model.VaultAppearance{Icon: "briefcase-business", Color: "green"}, submitted)
+	require.Equal(t, 19, submittedWorkFactor)
 }
 
 // TestCreateVaultValidatesAndSubmitsFields checks required input and password confirmation.
@@ -117,8 +131,10 @@ func TestCreateVaultValidatesAndSubmitsFields(t *testing.T) {
 	t.Cleanup(window.Close)
 	var submittedName, submittedPassword string
 	var submittedAppearance model.VaultAppearance
-	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance) error {
+	var submittedWorkFactor int
+	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance, workFactor int) error {
 		submittedName, submittedPassword, submittedAppearance = name, password, appearance
+		submittedWorkFactor = workFactor
 		return nil
 	}, false)
 	window.SetContent(view)
@@ -173,6 +189,18 @@ func TestCreateVaultValidatesAndSubmitsFields(t *testing.T) {
 	require.Equal(t, "Personal", submittedName)
 	require.Equal(t, "master password", submittedPassword)
 	require.Equal(t, model.DefaultVaultAppearance(), submittedAppearance)
+	require.Equal(t, paw.ScryptWorkFactorDefault, submittedWorkFactor)
+	var workFactorSelect *widget.Select
+	for _, object := range test.LaidOutObjects(view) {
+		if selectBox, ok := object.(*widget.Select); ok {
+			workFactorSelect = selectBox
+			break
+		}
+	}
+	require.NotNil(t, workFactorSelect)
+	workFactorSelect.SetSelectedIndex(2)
+	test.Tap(create)
+	require.Equal(t, 20, submittedWorkFactor)
 	for _, object := range test.LaidOutObjects(view) {
 		if button, ok := object.(*widget.Button); ok && button.Text == "Create vault" {
 			require.Equal(t, widget.HighImportance, button.Importance)
@@ -187,7 +215,7 @@ func TestCreateVaultUsesCompactCenteredVaultIcon(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
+	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	window.Show()
@@ -231,7 +259,7 @@ func TestCreateVaultKeepsActionVisible(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
+	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 380))
 	window.Show()
@@ -258,7 +286,7 @@ func TestCreateVaultNarrowLayoutFitsViewport(t *testing.T) {
 			t.Cleanup(app.Quit)
 			window := app.NewWindow("Create vault")
 			t.Cleanup(window.Close)
-			view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
+			view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(320, 540))
 			window.Show()

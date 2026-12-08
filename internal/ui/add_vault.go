@@ -29,7 +29,7 @@ func NewAddVault(back, create, restore, clone func()) fyne.CanvasObject {
 }
 
 // ShowAddVault opens the choice page and keeps Back navigation within the flow.
-func ShowAddVault(window fyne.Window, back func(), create func(string, string, model.VaultAppearance) error, restore, clone func(), estimatorDisabled bool) {
+func ShowAddVault(window fyne.Window, back func(), create func(string, string, model.VaultAppearance, int) error, restore, clone func(), estimatorDisabled bool) {
 	showChoices := func() { ShowAddVault(window, back, create, restore, clone, estimatorDisabled) }
 	window.SetContent(NewAddVault(back,
 		func() { window.SetContent(NewCreateVault(showChoices, create, estimatorDisabled)) },

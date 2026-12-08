@@ -650,7 +650,7 @@ func TestCreateVaultReportsSaveFailure(t *testing.T) {
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
 	var gotName, gotPassword string
-	view := NewCreateVault(func() {}, func(name, password string, _ model.VaultAppearance) error {
+	view := NewCreateVault(func() {}, func(name, password string, _ model.VaultAppearance, _ int) error {
 		gotName, gotPassword = name, password
 		return errors.New("storage failure")
 	}, false)

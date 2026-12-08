@@ -87,7 +87,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	addVault := NewAddVault(func() {}, func() {}, func() {}, func() {})
 	capture("add-vault", addVault)
 	captureAt("add-vault-narrow", addVault, fyne.NewSize(320, 540))
-	createVault := NewCreateVault(func() {}, func(string, string, model.VaultAppearance) error { return nil }, false)
+	createVault := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
 	capture("create-vault", createVault)
 	captureAt("create-vault-narrow-empty", createVault, fyne.NewSize(320, 540))
 	var createFields []*widget.Entry

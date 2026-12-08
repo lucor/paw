@@ -57,8 +57,8 @@ func (a *app) showRestoreVaultView() {
 }
 
 // createVault stores a vault and makes it the active vault.
-func (a *app) createVault(name, password string, appearance model.VaultAppearance) error {
-	vault, err := a.storage.CreateVault(name, password, appearance)
+func (a *app) createVault(name, password string, appearance model.VaultAppearance, workFactor int) error {
+	vault, err := a.storage.CreateVaultWithWorkFactor(name, password, workFactor, appearance)
 	if err != nil {
 		return err
 	}

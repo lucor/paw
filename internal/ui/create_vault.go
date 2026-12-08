@@ -13,12 +13,14 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
 // NewCreateVault displays the vault name and master password form.
-func NewCreateVault(back func(), create func(name, password string, appearance model.VaultAppearance) error, estimatorDisabled bool) fyne.CanvasObject {
+func NewCreateVault(back func(), create func(name, password string, appearance model.VaultAppearance, workFactor int) error, estimatorDisabled bool) fyne.CanvasObject {
 	appearance := model.DefaultVaultAppearance()
+	advanced, workFactor := newScryptAdvanced(paw.ScryptWorkFactorDefault)
 	name := widget.NewEntry()
 	name.SetPlaceHolder("e.g. Personal")
 	name.Validator = func(value string) error {
@@ -60,7 +62,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 			return
 		}
 		message.Hide()
-		if err := create(name.Text, password.Text, appearance); err != nil {
+		if err := create(name.Text, password.Text, appearance, selectedScryptWorkFactor(workFactor)); err != nil {
 			showError(err.Error())
 		}
 	})
@@ -103,6 +105,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 	fields := container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNameInnerPadding)),
 		container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(previewObject)),
 		form,
+		advanced,
 	)
 	formInset := pawSize(pawSizeNamePagePadding)
 	formContent := container.New(layout.NewCustomPaddedLayout(0, 0, formInset, formInset), fields)
