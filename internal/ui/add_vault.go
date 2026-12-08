@@ -51,7 +51,11 @@ func ShowAddVault(window fyne.Window, options ShowAddVaultOptions) {
 	window.SetContent(NewAddVault(AddVaultOptions{
 		Back: options.Back,
 		Create: func() {
-			window.SetContent(NewCreateVault(showChoices, options.Create, options.PasswordEstimatorDisabled))
+			window.SetContent(NewCreateVault(CreateVaultOptions{
+				Back:                      showChoices,
+				Create:                    options.Create,
+				PasswordEstimatorDisabled: options.PasswordEstimatorDisabled,
+			}))
 		},
 		Restore: options.Restore,
 		Clone:   options.Clone,

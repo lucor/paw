@@ -65,7 +65,10 @@ func TestPasswordFieldHidesStrengthWhenEstimatorDisabled(t *testing.T) {
 
 func TestCreateVaultUpdatesPasswordStrength(t *testing.T) {
 	test.NewTempApp(t)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
+	view := NewCreateVault(CreateVaultOptions{
+		Back:   func() {},
+		Create: func(string, string, model.VaultAppearance, int) error { return nil },
+	})
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(440, 650))
 	// The hidden indicator remains accessible through the form's items.

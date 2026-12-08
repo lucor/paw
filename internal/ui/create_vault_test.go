@@ -24,11 +24,14 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	var submitted model.VaultAppearance
 	var submittedWorkFactor int
-	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance, workFactor int) error {
-		submitted = appearance
-		submittedWorkFactor = workFactor
-		return nil
-	}, false)
+	view := NewCreateVault(CreateVaultOptions{
+		Back: func() {},
+		Create: func(name, password string, appearance model.VaultAppearance, workFactor int) error {
+			submitted = appearance
+			submittedWorkFactor = workFactor
+			return nil
+		},
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	var previewButton *widget.Button
@@ -132,11 +135,14 @@ func TestCreateVaultValidatesAndSubmitsFields(t *testing.T) {
 	var submittedName, submittedPassword string
 	var submittedAppearance model.VaultAppearance
 	var submittedWorkFactor int
-	view := NewCreateVault(func() {}, func(name, password string, appearance model.VaultAppearance, workFactor int) error {
-		submittedName, submittedPassword, submittedAppearance = name, password, appearance
-		submittedWorkFactor = workFactor
-		return nil
-	}, false)
+	view := NewCreateVault(CreateVaultOptions{
+		Back: func() {},
+		Create: func(name, password string, appearance model.VaultAppearance, workFactor int) error {
+			submittedName, submittedPassword, submittedAppearance = name, password, appearance
+			submittedWorkFactor = workFactor
+			return nil
+		},
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 650))
 	window.Show()
@@ -215,7 +221,10 @@ func TestCreateVaultUsesCompactCenteredVaultIcon(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
+	view := NewCreateVault(CreateVaultOptions{
+		Back:   func() {},
+		Create: func(string, string, model.VaultAppearance, int) error { return nil },
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 540))
 	window.Show()
@@ -259,7 +268,10 @@ func TestCreateVaultKeepsActionVisible(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Create vault")
 	t.Cleanup(window.Close)
-	view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
+	view := NewCreateVault(CreateVaultOptions{
+		Back:   func() {},
+		Create: func(string, string, model.VaultAppearance, int) error { return nil },
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 380))
 	window.Show()
@@ -286,7 +298,10 @@ func TestCreateVaultNarrowLayoutFitsViewport(t *testing.T) {
 			t.Cleanup(app.Quit)
 			window := app.NewWindow("Create vault")
 			t.Cleanup(window.Close)
-			view := NewCreateVault(func() {}, func(string, string, model.VaultAppearance, int) error { return nil }, false)
+			view := NewCreateVault(CreateVaultOptions{
+				Back:   func() {},
+				Create: func(string, string, model.VaultAppearance, int) error { return nil },
+			})
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(320, 540))
 			window.Show()

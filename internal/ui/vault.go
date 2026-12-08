@@ -28,7 +28,11 @@ func (a *app) showCreateVaultView() {
 	}
 	a.clearUnlockPassword()
 	a.closeItemDetail()
-	a.win.SetContent(NewCreateVault(a.showCurrentVaultView, a.createVault, a.passwordEstimatorDisabled()))
+	a.win.SetContent(NewCreateVault(CreateVaultOptions{
+		Back:                      a.showCurrentVaultView,
+		Create:                    a.createVault,
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	}))
 }
 
 // showAddVaultView opens the available ways to add a vault.

@@ -17,8 +17,15 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// CreateVaultOptions configures the vault creation form and its actions.
+type CreateVaultOptions struct {
+	Back                      func()
+	Create                    func(name, password string, appearance model.VaultAppearance, workFactor int) error
+	PasswordEstimatorDisabled bool
+}
+
 // NewCreateVault displays the vault name and master password form.
-func NewCreateVault(back func(), create func(name, password string, appearance model.VaultAppearance, workFactor int) error, estimatorDisabled bool) fyne.CanvasObject {
+func NewCreateVault(options CreateVaultOptions) fyne.CanvasObject {
 	appearance := model.DefaultVaultAppearance()
 	advanced, workFactor := newScryptAdvanced(paw.ScryptWorkFactorDefault)
 	name := widget.NewEntry()
@@ -31,7 +38,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 	}
 	nameHint := newText("Identify this vault on your devices.", captionStyle)
 	nameInput := container.NewVBox(name, nameHint)
-	passwordField := NewPasswordField(estimatorDisabled)
+	passwordField := NewPasswordField(options.PasswordEstimatorDisabled)
 	password := passwordField.Entry
 	confirmValidator := func(value string) error {
 		if value == "" {
@@ -62,7 +69,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 			return
 		}
 		message.Hide()
-		if err := create(name.Text, password.Text, appearance, selectedScryptWorkFactor(workFactor)); err != nil {
+		if err := options.Create(name.Text, password.Text, appearance, selectedScryptWorkFactor(workFactor)); err != nil {
 			showError(err.Error())
 		}
 	})
@@ -90,7 +97,7 @@ func NewCreateVault(back func(), create func(name, password string, appearance m
 	}
 	confirm.OnChanged = func(string) { updateSubmit() }
 
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	backButton.Importance = widget.LowImportance
 	heading := newText("Create new vault", titleStyle)
 	header := newPageHeader(backButton, heading, nil)
