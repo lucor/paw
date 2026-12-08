@@ -148,6 +148,93 @@ func TestAddScriptedItems(t *testing.T) {
 	}
 }
 
+func TestAddGeneratedPasswordsUsePersistedSettingsAndMetadata(t *testing.T) {
+	base, vault := addTestCommand(t)
+	state, err := base.storage.ReadAppState()
+	require.NoError(t, err)
+	state.Settings.Password.Random.DefaultLength = 27
+	state.Settings.Password.Random.DefaultFormat = paw.UppercaseFormat | paw.DigitsFormat
+	require.NoError(t, base.storage.StoreAppState(state))
+
+	for _, testCase := range []struct {
+		name string
+		args []string
+		kind model.ItemType
+	}{
+		{name: "password", args: []string{"password", "--generate-password"}, kind: model.PasswordItemType},
+		{name: "login", args: []string{"login", "--generate-password", "--username", "alice", "--url", "example.test"}, kind: model.LoginItemType},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			args := append([]string{"add", "--session", "active"}, testCase.args...)
+			args = append(args, "Personal", testCase.name)
+			_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+			require.NoError(t, err)
+			loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loadedVault.FindItem(testCase.name, testCase.kind)
+			require.NoError(t, err)
+			item, err := base.storage.LoadItem(loadedVault, summary.ID)
+			require.NoError(t, err)
+			auth, _, err := item.BasicAuth()
+			require.NoError(t, err)
+			settings := model.PasswordSettingsFromField(auth.Password)
+			require.Equal(t, paw.RandomPassword, settings.Mode)
+			require.Equal(t, 27, settings.Length)
+			require.Equal(t, paw.UppercaseFormat|paw.DigitsFormat, settings.Format)
+		})
+	}
+}
+
+func TestEditGeneratedPasswordUsesPersistedSettingsAndMetadata(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item, err := model.NewPassword("Stored", "old-value", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	state, err := base.storage.ReadAppState()
+	require.NoError(t, err)
+	state.Settings.Password.Random.DefaultLength = 31
+	state.Settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.SymbolsFormat
+	require.NoError(t, base.storage.StoreAppState(state))
+	base.passwordSettings = &state.Settings.Password
+	base.prompter = testInteractivePrompter(t, "y\n2\n\n\n")
+	cmd := &EditCmd{command: base, itemPath: itemPath{itemType: model.PasswordItemType}}
+	err = cmd.editPassword(item)
+	require.NoError(t, err)
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	updated, err := loadedVault.FindItem("Stored", model.PasswordItemType)
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadItem(loadedVault, updated.ID)
+	require.NoError(t, err)
+	auth, _, err := loaded.BasicAuth()
+	require.NoError(t, err)
+	settings := model.PasswordSettingsFromField(auth.Password)
+	require.Equal(t, paw.RandomPassword, settings.Mode)
+	require.Equal(t, 31, settings.Length)
+	require.Equal(t, paw.LowercaseFormat|paw.SymbolsFormat, settings.Format)
+	require.NotEqual(t, "old-value", auth.Password.Value)
+}
+
+func TestAddInteractiveGeneratedPasswordUsesConfiguredDefaultsAndMetadata(t *testing.T) {
+	settings := model.NewDefaultSettings().Password
+	settings.Random.DefaultLength = 33
+	settings.Random.DefaultFormat = paw.UppercaseFormat | paw.SymbolsFormat
+	base := &command{
+		passwordSettings: &settings,
+		prompter:         testInteractivePrompter(t, "https://example.test\nalice\n2\n\n\n"),
+	}
+	cmd := &AddCmd{command: base, itemPath: itemPath{itemName: "Account", itemType: model.LoginItemType}}
+	item, err := cmd.newLogin()
+	require.NoError(t, err)
+	auth, _, err := item.BasicAuth()
+	require.NoError(t, err)
+	passwordSettings := model.PasswordSettingsFromField(auth.Password)
+	require.Equal(t, paw.RandomPassword, passwordSettings.Mode)
+	require.Equal(t, 33, passwordSettings.Length)
+	require.Equal(t, paw.UppercaseFormat|paw.SymbolsFormat, passwordSettings.Format)
+}
+
 func TestAddSSHKeyRegistersEnabledKeyForSession(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string

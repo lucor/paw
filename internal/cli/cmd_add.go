@@ -123,6 +123,7 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
+	cmd.command.passwordSettings = &appState.Settings.Password
 	key := cmd.vaultKey
 	if key == nil {
 		key, err = cmd.addVaultKey()

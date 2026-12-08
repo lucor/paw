@@ -9,6 +9,7 @@ import (
 
 	urfave "github.com/urfave/cli/v3"
 
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 )
 
@@ -88,6 +89,10 @@ func (cmd *PwGenCmd) writePassword(ctx context.Context, password string) error {
 
 // Pwgen prompts for a password mode and generates a password using that mode.
 func (cmd *PwGenCmd) Pwgen(modes []paw.PasswordMode, defaultMode paw.PasswordMode) (*paw.PasswordSpec, error) {
+	settings, err := cmd.generatorSettings()
+	if err != nil {
+		return nil, err
+	}
 	choice, err := cmd.prompter.askPasswordMode("Password type", modes, defaultMode)
 	if err != nil {
 		return nil, err
@@ -97,18 +102,20 @@ func (cmd *PwGenCmd) Pwgen(modes []paw.PasswordMode, defaultMode paw.PasswordMod
 	case paw.CustomPassword:
 		return cmd.makeCustomPassword()
 	case paw.RandomPassword:
-		return cmd.makeRandomPassword()
+		return cmd.makeRandomPassword(settings.Random)
 	case paw.PassphrasePassword:
-		return cmd.makePassphrasePassword()
+		return cmd.makePassphrasePassword(settings.Passphrase)
 	case paw.PinPassword:
-		return cmd.makePinPassword()
+		return cmd.makePinPassword(settings.Pin)
 	}
 	return nil, fmt.Errorf("unsupported password type: %q", choice)
 }
 
 // makeRandomPassword prompts for the length and symbol options and generates a password.
-func (cmd *PwGenCmd) makeRandomPassword() (*paw.PasswordSpec, error) {
+func (cmd *PwGenCmd) makeRandomPassword(settings model.RandomPasswordSettings) (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewRandomPassword()
+	defaultPassword.Length = settings.DefaultLength
+	defaultPassword.Format = settings.DefaultFormat
 	length, err := cmd.prompter.askIntWithDefaultAndRange(
 		"Password length",
 		defaultPassword.Length,
@@ -118,11 +125,17 @@ func (cmd *PwGenCmd) makeRandomPassword() (*paw.PasswordSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	wantSymbols, err := cmd.prompter.askYesNo("Password should contains symbols?", true)
+	wantSymbols, err := cmd.prompter.askYesNo("Password should contains symbols?", defaultPassword.Format&paw.SymbolsFormat != 0)
 	if err != nil {
 		return nil, err
 	}
-	return generateRandomPassword(length, wantSymbols)
+	format := defaultPassword.Format
+	if wantSymbols {
+		format |= paw.SymbolsFormat
+	} else {
+		format &^= paw.SymbolsFormat
+	}
+	return generateRandomPassword(length, format)
 }
 
 // makeCustomPassword prompts for and confirms a custom password.
@@ -137,8 +150,9 @@ func (cmd *PwGenCmd) makeCustomPassword() (*paw.PasswordSpec, error) {
 }
 
 // makePassphrasePassword prompts for the number of words and generates a passphrase.
-func (cmd *PwGenCmd) makePassphrasePassword() (*paw.PasswordSpec, error) {
+func (cmd *PwGenCmd) makePassphrasePassword(settings model.PassphrasePasswordSettings) (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewPassphrasePassword()
+	defaultPassword.Length = settings.DefaultLength
 	length, err := cmd.prompter.askIntWithDefaultAndRange(
 		"Passphrase words",
 		defaultPassword.Length,
@@ -152,8 +166,9 @@ func (cmd *PwGenCmd) makePassphrasePassword() (*paw.PasswordSpec, error) {
 }
 
 // makePinPassword prompts for a PIN length and generates a numeric PIN.
-func (cmd *PwGenCmd) makePinPassword() (*paw.PasswordSpec, error) {
+func (cmd *PwGenCmd) makePinPassword(settings model.PinPasswordSettings) (*paw.PasswordSpec, error) {
 	defaultPassword := paw.NewPinPassword()
+	defaultPassword.Length = settings.DefaultLength
 	length, err := cmd.prompter.askIntWithDefaultAndRange(
 		"Pin length",
 		defaultPassword.Length,
@@ -167,12 +182,10 @@ func (cmd *PwGenCmd) makePinPassword() (*paw.PasswordSpec, error) {
 }
 
 // generateRandomPassword creates a random password with the selected options.
-func generateRandomPassword(length int, symbols bool) (*paw.PasswordSpec, error) {
+func generateRandomPassword(length int, format paw.Format) (*paw.PasswordSpec, error) {
 	password := paw.NewRandomPassword()
 	password.Length = length
-	if !symbols {
-		password.Format &^= paw.SymbolsFormat
-	}
+	password.Format = format
 	value, err := password.Pwgen()
 	if err != nil {
 		return nil, err
@@ -208,18 +221,22 @@ func generatePinPassword(length int) (*paw.PasswordSpec, error) {
 
 type pwGenRandomCmd struct {
 	*PwGenCmd
-	length  int
-	symbols bool
+	length       int
+	lengthSet    bool
+	noSymbols    bool
+	noSymbolsSet bool
 }
 
 type pwGenPassphraseCmd struct {
 	*PwGenCmd
-	words int
+	words    int
+	wordsSet bool
 }
 
 type pwGenPinCmd struct {
 	*PwGenCmd
-	length int
+	length    int
+	lengthSet bool
 }
 
 // newPwGenRandomCommand registers non-interactive random password generation.
@@ -238,7 +255,7 @@ func newPwGenRandomCommand(base *PwGenCmd) *urfave.Command {
 			&urfave.IntFlag{
 				Name:  "length",
 				Value: paw.NewRandomPassword().Length,
-				Usage: "Password length",
+				Usage: "Password length; omitted uses application preferences",
 				Validator: func(length int) error {
 					if length < paw.RandomPasswordMinLength || length > paw.RandomPasswordMaxLength {
 						return fmt.Errorf(
@@ -250,7 +267,7 @@ func newPwGenRandomCommand(base *PwGenCmd) *urfave.Command {
 					return nil
 				},
 			},
-			&urfave.BoolFlag{Name: "no-symbols", Usage: "Exclude symbols"},
+			&urfave.BoolFlag{Name: "no-symbols", Usage: "Set whether symbols are excluded; omitted uses application preferences"},
 		},
 		OnUsageError: onUsageError,
 	}
@@ -265,13 +282,31 @@ func (cmd *pwGenRandomCmd) Validate(ctx context.Context, c *urfave.Command) (con
 		return ctx, err
 	}
 	cmd.length = c.Int("length")
-	cmd.symbols = !c.Bool("no-symbols")
+	cmd.lengthSet = c.IsSet("length")
+	cmd.noSymbols = c.Bool("no-symbols")
+	cmd.noSymbolsSet = c.IsSet("no-symbols")
 	return ctx, nil
 }
 
 // Run generates and writes a random password.
 func (cmd *pwGenRandomCmd) Run(ctx context.Context, _ *urfave.Command) error {
-	password, err := generateRandomPassword(cmd.length, cmd.symbols)
+	settings, err := cmd.generatorSettings()
+	if err != nil {
+		return err
+	}
+	length := settings.Random.DefaultLength
+	if cmd.lengthSet {
+		length = cmd.length
+	}
+	format := settings.Random.DefaultFormat
+	if cmd.noSymbolsSet {
+		if cmd.noSymbols {
+			format &^= paw.SymbolsFormat
+		} else {
+			format |= paw.SymbolsFormat
+		}
+	}
+	password, err := generateRandomPassword(length, format)
 	if err != nil {
 		return err
 	}
@@ -293,7 +328,7 @@ func newPwGenPassphraseCommand(base *PwGenCmd) *urfave.Command {
 		Flags: []urfave.Flag{&urfave.IntFlag{
 			Name:  "words",
 			Value: paw.NewPassphrasePassword().Length,
-			Usage: "Number of words",
+			Usage: "Number of words; omitted uses application preferences",
 			Validator: func(words int) error {
 				if words < paw.PassphrasePasswordMinLength || words > paw.PassphrasePasswordMaxLength {
 					return fmt.Errorf(
@@ -318,12 +353,21 @@ func (cmd *pwGenPassphraseCmd) Validate(ctx context.Context, c *urfave.Command) 
 		return ctx, err
 	}
 	cmd.words = c.Int("words")
+	cmd.wordsSet = c.IsSet("words")
 	return ctx, nil
 }
 
 // Run generates and writes a passphrase.
 func (cmd *pwGenPassphraseCmd) Run(ctx context.Context, _ *urfave.Command) error {
-	password, err := generatePassphrasePassword(cmd.words)
+	settings, err := cmd.generatorSettings()
+	if err != nil {
+		return err
+	}
+	words := settings.Passphrase.DefaultLength
+	if cmd.wordsSet {
+		words = cmd.words
+	}
+	password, err := generatePassphrasePassword(words)
 	if err != nil {
 		return err
 	}
@@ -345,7 +389,7 @@ func newPwGenPinCommand(base *PwGenCmd) *urfave.Command {
 		Flags: []urfave.Flag{&urfave.IntFlag{
 			Name:  "length",
 			Value: paw.NewPinPassword().Length,
-			Usage: "PIN length",
+			Usage: "PIN length; omitted uses application preferences",
 			Validator: func(length int) error {
 				if length < paw.PinPasswordMinLength || length > paw.PinPasswordMaxLength {
 					return fmt.Errorf(
@@ -370,12 +414,21 @@ func (cmd *pwGenPinCmd) Validate(ctx context.Context, c *urfave.Command) (contex
 		return ctx, err
 	}
 	cmd.length = c.Int("length")
+	cmd.lengthSet = c.IsSet("length")
 	return ctx, nil
 }
 
 // Run generates and writes a numeric PIN.
 func (cmd *pwGenPinCmd) Run(ctx context.Context, _ *urfave.Command) error {
-	password, err := generatePinPassword(cmd.length)
+	settings, err := cmd.generatorSettings()
+	if err != nil {
+		return err
+	}
+	length := settings.Pin.DefaultLength
+	if cmd.lengthSet {
+		length = cmd.length
+	}
+	password, err := generatePinPassword(length)
 	if err != nil {
 		return err
 	}

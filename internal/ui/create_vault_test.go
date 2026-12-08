@@ -88,7 +88,7 @@ func TestCreateVaultAppearanceSelectionReturnsToPreview(t *testing.T) {
 	}
 	require.NotNil(t, backButton)
 	test.Tap(backButton)
-	require.Equal(t, "19 — 512 MiB", workFactorSelect.Selected)
+	require.Equal(t, "19 — ~512 MiB", workFactorSelect.Selected)
 
 	var hasGreen bool
 	for _, object := range test.LaidOutObjects(window.Content()) {

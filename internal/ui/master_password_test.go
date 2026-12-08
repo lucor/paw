@@ -17,7 +17,7 @@ func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 	v := newMasterPasswordView(func() {}, 19, false)
 	w := test.NewTempWindow(t, v.view)
 	w.Resize(fyne.NewSize(320, 540))
-	require.Equal(t, "19 — 512 MiB", v.workFactor.Selected)
+	require.Equal(t, "19 — ~512 MiB", v.workFactor.Selected)
 	var advanced *widget.Accordion
 	for _, object := range test.LaidOutObjects(v.view) {
 		if candidate, ok := object.(*widget.Accordion); ok {

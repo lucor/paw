@@ -92,6 +92,14 @@ func TestSettingsCompatibility(t *testing.T) {
 	require.Equal(t, paw.RandomPasswordDefaultLength, defaults.Password.Random.DefaultLength)
 }
 
+func TestNormalizePasswordGeneratorDefaults(t *testing.T) {
+	settings := &Settings{Password: PasswordGeneratorSettings{
+		Random: RandomPasswordSettings{DefaultLength: paw.RandomPasswordDefaultLength},
+	}}
+	NormalizePasswordGeneratorDefaults(settings)
+	require.Equal(t, paw.RandomPasswordDefaultFormat, settings.Password.Random.DefaultFormat)
+}
+
 func TestVaultCatalogLookup(t *testing.T) {
 	vaults := []VaultInfo{
 		{ID: "first", Name: "Personal"},

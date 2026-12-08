@@ -97,6 +97,22 @@ func TestPasswordGeneratorModesUseTheirDefaults(t *testing.T) {
 	require.Equal(t, "existing value", selected, "generation does not update the editor before Use")
 }
 
+func TestPasswordGeneratorUsesFactoryFormatWhenPreferenceIsZero(t *testing.T) {
+	test.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	settings := model.NewDefaultSettings().Password
+	settings.Random.DefaultFormat = 0
+	password := &paw.PasswordSpec{Mode: paw.RandomPassword}
+	value := binding.NewString()
+	NewPasswordGenerator(settings).ShowPasswordGenerator(value, password, window)
+	popup := window.Canvas().Overlays().Top()
+	checks := passwordGeneratorChecks(popup)
+	require.Len(t, checks, 4)
+	for _, label := range []string{"Lowercase", "Uppercase", "Numbers", "Symbols"} {
+		require.True(t, checks[label].Checked)
+	}
+}
+
 func TestPasswordGeneratorDialogKeepsSizeWhenOpenedInEachMode(t *testing.T) {
 	for _, mode := range []paw.PasswordMode{paw.RandomPassword, paw.PassphrasePassword, paw.PinPassword} {
 		t.Run(mode.String(), func(t *testing.T) {

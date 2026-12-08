@@ -16,13 +16,22 @@ import (
 
 // LoadAppState load the configuration from the underlying storage
 func (s *FileStorage) LoadAppState() (*model.AppState, error) {
+	appState, err := s.ReadAppState()
+	if err != nil {
+		return appState, err
+	}
+	return s.ensureDeviceName(appState)
+}
+
+// ReadAppState reads application state without initializing or persisting local settings.
+func (s *FileStorage) ReadAppState() (*model.AppState, error) {
 	defaultAppState := &model.AppState{
 		Modified: time.Now().UTC(),
 		Settings: model.NewDefaultSettings(),
 	}
 	r, err := s.root.Open(appStateFileName)
 	if os.IsNotExist(err) {
-		return s.ensureDeviceName(defaultAppState)
+		return defaultAppState, nil
 	}
 	if err != nil {
 		return defaultAppState, fmt.Errorf("could not read URI: %w", err)
@@ -36,7 +45,11 @@ func (s *FileStorage) LoadAppState() (*model.AppState, error) {
 	if closeErr != nil {
 		return defaultAppState, fmt.Errorf("close app state: %w", closeErr)
 	}
-	return s.ensureDeviceName(appState)
+	if appState.Settings == nil {
+		appState.Settings = model.NewDefaultSettings()
+	}
+	model.NormalizePasswordGeneratorDefaults(appState.Settings)
+	return appState, nil
 }
 
 // ensureDeviceName initializes the local name once and saves it with the settings.

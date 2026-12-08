@@ -25,24 +25,41 @@ const clipboardWriteTimeout = time.Second
 // command provides the shared runtime used by CLI command implementations.
 // Constructors capture it in closures; urfave owns argument parsing and streams.
 type command struct {
-	storage        *storage.FileStorage
-	vaultID        string
-	prompter       *prompter
-	out            io.Writer
-	errOut         io.Writer
-	agentClient    func(string) (agent.PawAgent, error)
-	startAgent     func(*storage.FileStorage) error
-	clipboard      func(context.Context, []byte) error
-	readFile       func(string) ([]byte, error)
-	getenv         func(string) string
-	now            func() time.Time
-	generateSSHKey func() (*generatedSSHKey, error)
+	storage          *storage.FileStorage
+	passwordSettings *model.PasswordGeneratorSettings
+	vaultID          string
+	prompter         *prompter
+	out              io.Writer
+	errOut           io.Writer
+	agentClient      func(string) (agent.PawAgent, error)
+	startAgent       func(*storage.FileStorage) error
+	clipboard        func(context.Context, []byte) error
+	readFile         func(string) ([]byte, error)
+	getenv           func(string) string
+	now              func() time.Time
+	generateSSHKey   func() (*generatedSSHKey, error)
 }
 
 type generatedSSHKey struct {
 	PrivateKey  string
 	PublicKey   string
 	Fingerprint string
+}
+
+func (base *command) generatorSettings() (model.PasswordGeneratorSettings, error) {
+	if base.passwordSettings != nil {
+		settings := model.Settings{Password: *base.passwordSettings}
+		model.NormalizePasswordGeneratorDefaults(&settings)
+		return settings.Password, nil
+	}
+	if base.storage == nil {
+		return model.NewDefaultSettings().Password, nil
+	}
+	state, err := base.storage.ReadAppState()
+	if err != nil {
+		return model.PasswordGeneratorSettings{}, err
+	}
+	return state.Settings.Password, nil
 }
 
 type pawCommand interface {

@@ -120,6 +120,9 @@ type RandomPasswordSettings struct {
 
 // NormalizePasswordGeneratorDefaults fills invalid application defaults from the factory settings.
 func NormalizePasswordGeneratorDefaults(settings *Settings) {
+	if settings.Password.Random.DefaultFormat == 0 {
+		settings.Password.Random.DefaultFormat = paw.RandomPasswordDefaultFormat
+	}
 	if settings.Password.Random.DefaultLength < paw.RandomPasswordMinLength || settings.Password.Random.DefaultLength > paw.RandomPasswordMaxLength {
 		settings.Password.Random.DefaultLength = paw.RandomPasswordDefaultLength
 	}

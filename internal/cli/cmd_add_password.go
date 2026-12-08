@@ -82,10 +82,11 @@ func (cmd *AddCmd) newPassword() (*model.Item, error) {
 // generatePassword uses the explicit source or prompts for a password mode.
 func (cmd *AddCmd) generatePassword(defaultMode paw.PasswordMode) (*paw.PasswordSpec, error) {
 	if cmd.password.random {
-		password := paw.NewRandomPassword()
-		var err error
-		password.Value, err = password.Pwgen()
-		return password, err
+		generator, err := cmd.generatorSettings()
+		if err != nil {
+			return nil, err
+		}
+		return generateRandomPassword(generator.Random.DefaultLength, generator.Random.DefaultFormat)
 	}
 	if cmd.password.stdin {
 		password := paw.NewCustomPassword()

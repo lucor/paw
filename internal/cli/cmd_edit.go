@@ -236,6 +236,7 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
+	cmd.command.passwordSettings = &appState.Settings.Password
 	var key *paw.Key
 	if cmd.apiKey.stdin {
 		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)

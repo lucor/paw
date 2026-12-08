@@ -126,7 +126,7 @@ func TestCLIProcessExitCodes(t *testing.T) {
 			name:      "invalid flag value",
 			args:      []string{"unlock", "--lifetime=-1s", "vault"},
 			wantCode:  cli.ExitCodeInvalidArguments,
-			wantError: "Error: lifetime cannot be negative",
+			wantError: "lifetime cannot be negative",
 		},
 		{
 			name:      "application error",
