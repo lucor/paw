@@ -270,6 +270,10 @@ func TestCommandsWithAgentSession(t *testing.T) {
 	require.Empty(t, renameDiagnostics)
 	_, _, err = executeWithInput(t, []string{"edit", "--session", session, "--name", "example", vaultPath + "/note/renamed memo"}, s, "")
 	require.ErrorContains(t, err, "same name already exists")
+	_, _, err = executeWithInput(t, []string{
+		"add", "note", "--session", session, "--input", "-", vaultPath, "example",
+	}, s, "duplicate note\n")
+	require.ErrorContains(t, err, "same name already exists")
 	loaded, err = store.LoadVault(vaultID, key)
 	require.NoError(t, err)
 	_, err = loaded.FindItem("renamed memo", model.NoteItemType)

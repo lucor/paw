@@ -246,19 +246,6 @@ func (a *app) confirmEditorBack(isDirty bool, returnBack func()) {
 }
 
 func (a *app) saveEditedItem(item *model.Item, isNew bool) {
-	if isNew {
-		summaries, err := a.vault.FilterItems(item.Title, item.Metadata.Type)
-		if err != nil {
-			dialog.ShowError(err, a.win)
-			return
-		}
-		for _, summary := range summaries {
-			if summary.Title == item.Title {
-				dialog.ShowError(fmt.Errorf("an item with this name already exists"), a.win)
-				return
-			}
-		}
-	}
 	now := uint64(time.Now().UTC().Unix())
 	var previous *model.Item
 	if !isNew {
@@ -268,6 +255,12 @@ func (a *app) saveEditedItem(item *model.Item, isNew bool) {
 			return
 		}
 		previous = loaded
+		if item.Title != previous.Title {
+			if err := a.vault.ValidateItemTitleAvailable(item.Title, item.Metadata.Type, item.ID); err != nil {
+				dialog.ShowError(err, a.win)
+				return
+			}
+		}
 		if err := preservePersistedFiles(previous, item); err != nil {
 			dialog.ShowError(err, a.win)
 			return
@@ -283,6 +276,10 @@ func (a *app) saveEditedItem(item *model.Item, isNew bool) {
 		}
 		item = updated
 	} else {
+		if err := a.vault.ValidateItemTitleAvailable(item.Title, item.Metadata.Type, ""); err != nil {
+			dialog.ShowError(err, a.win)
+			return
+		}
 		item.ModifiedAt = &now
 	}
 	if err := a.storage.StoreItem(a.vault, item); err != nil {

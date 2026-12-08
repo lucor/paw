@@ -415,14 +415,8 @@ func (cmd *EditCmd) renameItem(item *model.Item, vault *model.Vault, name string
 	if name == item.Title {
 		return nil
 	}
-	items, err := vault.FilterItems("", cmd.itemType)
-	if err != nil {
+	if err := vault.ValidateItemTitleAvailable(name, cmd.itemType, item.ID); err != nil {
 		return err
-	}
-	for _, existing := range items {
-		if existing.ID != item.ID && existing.Title == name {
-			return fmt.Errorf("item with same name already exists")
-		}
 	}
 	item.Title = name
 	return nil

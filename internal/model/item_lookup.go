@@ -34,3 +34,17 @@ func (vault *Vault) FindItem(title string, itemType ItemType) (*cxf.Item, error)
 	}
 	return found, nil
 }
+
+// ValidateItemTitleAvailable reports whether a title is unused by matching items.
+func (vault *Vault) ValidateItemTitleAvailable(title string, itemType ItemType, excludeID string) error {
+	items, err := vault.FilterItems(title, itemType)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Title == title && (excludeID == "" || item.ID != excludeID) {
+			return fmt.Errorf("item with same name already exists")
+		}
+	}
+	return nil
+}

@@ -135,14 +135,8 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-	items, err := vault.FilterItems(cmd.itemName, cmd.itemType)
-	if err != nil {
+	if err := vault.ValidateItemTitleAvailable(cmd.itemName, cmd.itemType, ""); err != nil {
 		return err
-	}
-	for _, item := range items {
-		if item.Title == cmd.itemName {
-			return fmt.Errorf("item with same name already exists")
-		}
 	}
 	var item *model.Item
 	switch cmd.itemType {
