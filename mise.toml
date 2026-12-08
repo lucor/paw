@@ -1,5 +1,5 @@
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 java = "21"
 android-sdk = "23.0"
 resvg = "0.48.1"
