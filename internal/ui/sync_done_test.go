@@ -103,7 +103,7 @@ func TestSyncDoneRefreshesVaultItems(t *testing.T) {
 	vault := test.CreateVault(t, store, "Personal")
 	vaultID := vault.Accounts[0].ID
 
-	connectView := newSyncConnectView(false, nil, nil, nil, nil, nil)
+	connectView := newSyncConnectView(syncConnectOptions{})
 	run := &syncConnectRun{
 		ctx:        context.Background(),
 		cancel:     func() {},

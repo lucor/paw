@@ -124,7 +124,11 @@ func TestSyncReviewTerminalActionsNotifyResponder(t *testing.T) {
 				vault:   plannerVault,
 			}
 			fyne.DoAndWait(func() {
-				run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+				run.view = newSyncConnectView(syncConnectOptions{
+					Back:       func() {},
+					ShareLink:  func() {},
+					ShowQRCode: func() {},
+				})
 				window.SetContent(run.view.view)
 			})
 			a.beginSyncReview(run, peer)
@@ -267,7 +271,11 @@ func TestRunSyncConnectReconcilesPartialIncomingSyncOnCancellation(t *testing.T)
 	}
 	viewRefreshed := make(chan struct{}, 1)
 	fyne.DoAndWait(func() {
-		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		run.view = newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		})
 		run.view.view = &syncViewRefreshBarrier{
 			CanvasObject: run.view.view,
 			refreshed:    viewRefreshed,
@@ -373,7 +381,11 @@ func TestRunSyncConnectAbortsWhenInitialAgentSnapshotFails(t *testing.T) {
 	}
 	a := &app{win: window, storage: store, syncRun: run}
 	fyne.DoAndWait(func() {
-		run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		run.view = newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		})
 		window.SetContent(run.view.view)
 	})
 	go a.runSyncConnect(run)

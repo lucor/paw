@@ -25,7 +25,11 @@ func TestSyncDiscoveryHidesStoredOfflinePeers(t *testing.T) {
 	}
 	var emptyInitially, shown, searchingAgain bool
 	fyne.DoAndWait(func() {
-		view := newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil)
+		view := newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		})
 		view.SetDevices(syncConnectDeviceSnapshot(nil, paired))
 		emptyInitially = len(view.deviceList) == 0 && view.searching.Visible()
 		view.SetDevices(syncConnectDeviceSnapshot(discovered, paired))
@@ -60,7 +64,12 @@ func TestSyncAndCloneViewsHideVaultSubtitle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			labels := make(map[string]bool)
 			fyne.DoAndWait(func() {
-				view := newSyncConnectView(tc.clone, func() {}, func() {}, func() {}, nil, nil)
+				view := newSyncConnectView(syncConnectOptions{
+					Clone:      tc.clone,
+					Back:       func() {},
+					ShareLink:  func() {},
+					ShowQRCode: func() {},
+				})
 				for _, object := range test.LaidOutObjects(view.view) {
 					if label, ok := object.(*widget.Label); ok {
 						labels[label.Text] = true

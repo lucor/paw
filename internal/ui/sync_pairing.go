@@ -19,23 +19,31 @@ type syncPairingView struct {
 	activity *widget.Activity
 }
 
-func newSyncPairingView(deviceName, code string, receiver bool, back, confirm func()) *syncPairingView {
+type syncPairingOptions struct {
+	DeviceName string
+	Code       string
+	Receiver   bool
+	Back       func()
+	Confirm    func()
+}
+
+func newSyncPairingView(options syncPairingOptions) *syncPairingView {
 	backButton := widget.NewButtonWithIcon("", icons.Back, func() {
-		if back != nil {
-			back()
+		if options.Back != nil {
+			options.Back()
 		}
 	})
 	backButton.Importance = widget.LowImportance
 	pageHeader := newPageHeader(backButton, newText("Pairing", titleStyle), nil)
 	verb := "Pairing with "
-	instruction := "Confirm this code on " + deviceName + "."
-	if receiver {
+	instruction := "Confirm this code on " + options.DeviceName + "."
+	if options.Receiver {
 		verb = "Pair with "
-		instruction = "Does this code match the one on " + deviceName + "?"
+		instruction = "Does this code match the one on " + options.DeviceName + "?"
 	}
-	deviceNameText := verb + deviceName
+	deviceNameText := verb + options.DeviceName
 	device := newText(deviceNameText, headingStyle)
-	codeText := newText(formatSyncPairingCode(code), headingStyle)
+	codeText := newText(formatSyncPairingCode(options.Code), headingStyle)
 	codeText.Alignment = fyne.TextAlignCenter
 	codePanel := container.NewStack(
 		canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground)),
@@ -46,7 +54,7 @@ func newSyncPairingView(deviceName, code string, receiver bool, back, confirm fu
 	status.Alignment = fyne.TextAlignLeading
 	var activity *widget.Activity
 	var waitState fyne.CanvasObject
-	if receiver {
+	if options.Receiver {
 		statusText = ""
 		waitState = status
 	} else {
@@ -58,29 +66,29 @@ func newSyncPairingView(deviceName, code string, receiver bool, back, confirm fu
 		newText(instruction, bodyStyle),
 		container.New(layout.NewCustomPaddedVBoxLayout(pawSize(pawSizeNameFormSpacing)), codePanel),
 	}
-	if receiver {
+	if options.Receiver {
 		contentItems = append(contentItems, newText("A device wants to connect to this vault.", bodyStyle))
 	} else {
 		contentItems = append(contentItems, waitState)
 	}
 	var actions fyne.CanvasObject
-	if receiver {
+	if options.Receiver {
 		var decline, confirmButton *widget.Button
 		decline = widget.NewButton("Decline", func() {
-			if back != nil {
-				back()
+			if options.Back != nil {
+				options.Back()
 			}
 		})
 		confirmButton = widget.NewButton("Confirm pairing", func() {
 			confirmButton.Disable()
-			if confirm != nil {
-				confirm()
+			if options.Confirm != nil {
+				options.Confirm()
 			}
 		})
 		confirmButton.Importance = widget.HighImportance
 		actions = container.NewBorder(nil, nil, decline, confirmButton)
 	} else {
-		cancel := widget.NewButton("Cancel", back)
+		cancel := widget.NewButton("Cancel", options.Back)
 		actions = container.NewBorder(nil, nil, nil, cancel)
 	}
 	view := newSecondaryPage(pageHeader, actions, container.NewVScroll(

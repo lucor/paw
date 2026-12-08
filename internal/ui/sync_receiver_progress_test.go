@@ -91,7 +91,13 @@ func TestSyncReceiverProgressEventsUpdateTheActiveWindow(t *testing.T) {
 		done:                 make(chan struct{}),
 	}
 	close(run.done)
-	run.view = newSyncConnectView(false, func() {}, func() {}, func() {}, func(pawsync.Peer, bool) {}, func(string) {})
+	run.view = newSyncConnectView(syncConnectOptions{
+		Back:        func() {},
+		ShareLink:   func() {},
+		ShowQRCode:  func() {},
+		SelectPeer:  func(pawsync.Peer, bool) {},
+		ConnectLink: func(string) {},
+	})
 	a := &app{win: window, syncRun: run, main: container.NewScroll(widget.NewLabel("Vault"))}
 	event := pawsync.SyncProgressEvent{
 		DeviceName: "fedora",

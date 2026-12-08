@@ -186,18 +186,21 @@ func (a *app) refreshSSHAgentIdentities(vault *model.Vault, previous map[string]
 	return refreshErr
 }
 
-func newSyncConnectView(
-	clone bool,
-	back, shareLink func(),
-	showQRCode func(),
-	selectPeer func(pawsync.Peer, bool),
-	connectLink func(string),
-) *syncConnectView {
+type syncConnectOptions struct {
+	Clone       bool
+	Back        func()
+	ShareLink   func()
+	ShowQRCode  func()
+	SelectPeer  func(peer pawsync.Peer, trusted bool)
+	ConnectLink func(link string)
+}
+
+func newSyncConnectView(options syncConnectOptions) *syncConnectView {
 	pageTitleText := "Sync"
-	if clone {
+	if options.Clone {
 		pageTitleText = "Clone from device"
 	}
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	backButton.Importance = widget.LowImportance
 	pageHeader := newPageHeader(backButton, newText(pageTitleText, titleStyle), nil)
 
@@ -210,8 +213,8 @@ func newSyncConnectView(
 	link := widget.NewEntry()
 	link.SetPlaceHolder("paw://...")
 	connect := widget.NewButton("Connect", func() {
-		if connectLink != nil && link.Text != "" {
-			connectLink(strings.TrimSpace(link.Text))
+		if options.ConnectLink != nil && link.Text != "" {
+			options.ConnectLink(strings.TrimSpace(link.Text))
 		}
 	})
 	connect.Importance = widget.HighImportance
@@ -225,9 +228,9 @@ func newSyncConnectView(
 	connectionHeading := newText("Connection link", sectionTitleStyle)
 	connection := NewActionRow("Connection link", "", icons.Link, nil)
 	connection.SetFlat(true)
-	copyButton := newIconButton("Copy connection link", icons.Copy, shareLink)
+	copyButton := newIconButton("Copy connection link", icons.Copy, options.ShareLink)
 	copyButton.Importance = widget.LowImportance
-	qrButton := newIconButton("Show connection QR code", icons.QRCode, showQRCode)
+	qrButton := newIconButton("Show connection QR code", icons.QRCode, options.ShowQRCode)
 	qrButton.Importance = widget.LowImportance
 	connection.SetTrailingActions(copyButton, qrButton)
 	shareHeading := newText("Share connection details", sectionTitleStyle)
@@ -254,7 +257,7 @@ func newSyncConnectView(
 		link:       link,
 		connect:    connect,
 		connection: connection,
-		selectPeer: selectPeer,
+		selectPeer: options.SelectPeer,
 	}
 	return connectView
 }
@@ -464,23 +467,30 @@ func (a *app) openSyncConnect(clone bool) {
 		finishRequests:          make(chan struct{}, 1),
 		cloneCreateRequests:     make(chan cloneCreateInput, 1),
 	}
-	view := newSyncConnectView(clone, func() {
-		if a.syncRun != run {
-			return
-		}
-		if clone {
-			a.showAddVaultView()
-			return
-		}
-		a.showCurrentVaultView()
-	}, func() {
-		a.copySyncConnectionLink(run)
-	}, func() {
-		a.showSyncQRCode(run)
-	}, func(peer pawsync.Peer, trusted bool) {
-		a.connectSyncPeer(run, peer, trusted)
-	}, func(link string) {
-		a.connectSyncLink(run, link)
+	view := newSyncConnectView(syncConnectOptions{
+		Clone: clone,
+		Back: func() {
+			if a.syncRun != run {
+				return
+			}
+			if clone {
+				a.showAddVaultView()
+				return
+			}
+			a.showCurrentVaultView()
+		},
+		ShareLink: func() {
+			a.copySyncConnectionLink(run)
+		},
+		ShowQRCode: func() {
+			a.showSyncQRCode(run)
+		},
+		SelectPeer: func(peer pawsync.Peer, trusted bool) {
+			a.connectSyncPeer(run, peer, trusted)
+		},
+		ConnectLink: func(link string) {
+			a.connectSyncLink(run, link)
+		},
 	})
 	run.view = view
 	a.syncRun = run
@@ -958,13 +968,17 @@ func (a *app) beginSyncPairing(run *syncConnectRun, peer pawsync.Peer) {
 	var pairingView *syncPairingView
 	fyne.DoAndWait(func() {
 		if a.syncRun == run {
-			pairingView = newSyncPairingView(peer.Name, code, false, func() {
-				select {
-				case cancelled <- struct{}{}:
-				default:
-				}
-				cancel()
-			}, nil)
+			pairingView = newSyncPairingView(syncPairingOptions{
+				DeviceName: peer.Name,
+				Code:       code,
+				Back: func() {
+					select {
+					case cancelled <- struct{}{}:
+					default:
+					}
+					cancel()
+				},
+			})
 			run.pairingView = pairingView
 			a.win.SetContent(pairingView.view)
 			pairingView.Start()
@@ -1026,21 +1040,27 @@ func (a *app) showCloneCreate(run *syncConnectRun) {
 	if a.syncRun != run || !run.clone || !run.cloneConfirmed {
 		return
 	}
-	view := newCloneCreateView(run.peer.Name, run.cloneVault, func() {
-		if a.syncRun == run {
-			a.win.SetContent(run.view.view)
-		}
-	}, func(_ string, password string) error {
-		if a.syncRun != run || !run.cloneConfirmed {
-			return fmt.Errorf("clone confirmation is no longer active")
-		}
-		select {
-		case run.cloneCreateRequests <- cloneCreateInput{name: run.cloneCreateView.name.Text, password: password}:
-			return nil
-		default:
-			return fmt.Errorf("vault creation is already in progress")
-		}
-	}, a.passwordEstimatorDisabled())
+	view := newCloneCreateView(cloneCreateOptions{
+		DeviceName: run.peer.Name,
+		Vault:      run.cloneVault,
+		Back: func() {
+			if a.syncRun == run {
+				a.win.SetContent(run.view.view)
+			}
+		},
+		Create: func(_ string, password string) error {
+			if a.syncRun != run || !run.cloneConfirmed {
+				return fmt.Errorf("clone confirmation is no longer active")
+			}
+			select {
+			case run.cloneCreateRequests <- cloneCreateInput{name: run.cloneCreateView.name.Text, password: password}:
+				return nil
+			default:
+				return fmt.Errorf("vault creation is already in progress")
+			}
+		},
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	})
 	run.cloneCreateView = view
 	a.win.SetContent(view.view)
 }
@@ -1122,11 +1142,17 @@ func (a *app) handleIncomingSyncPairing(run *syncConnectRun, request pawsync.Pai
 	var pairingView *syncPairingView
 	fyne.DoAndWait(func() {
 		if a.syncRun == run {
-			pairingView = newSyncPairingView(request.Name, code, true, cancelWait, func() {
-				select {
-				case decision <- struct{}{}:
-				default:
-				}
+			pairingView = newSyncPairingView(syncPairingOptions{
+				DeviceName: request.Name,
+				Code:       code,
+				Receiver:   true,
+				Back:       cancelWait,
+				Confirm: func() {
+					select {
+					case decision <- struct{}{}:
+					default:
+					}
+				},
 			})
 			run.pairingView = pairingView
 			a.win.SetContent(pairingView.view)
@@ -1175,7 +1201,12 @@ func (a *app) showCloneWaiting(run *syncConnectRun, deviceName string) {
 		return
 	}
 	back := func() { a.stopSyncConnectBefore(a.showCurrentVaultView) }
-	a.win.SetContent(newSyncWaitingView("Clone", "Waiting for clone", "", deviceName+" is setting up the new vault.", back))
+	a.win.SetContent(newSyncWaitingView(syncWaitingOptions{
+		PageTitle: "Clone",
+		Title:     "Waiting for clone",
+		Message:   deviceName + " is setting up the new vault.",
+		Cancel:    back,
+	}))
 }
 
 func (a *app) showSyncWaiting(run *syncConnectRun, deviceName string) {
@@ -1183,26 +1214,40 @@ func (a *app) showSyncWaiting(run *syncConnectRun, deviceName string) {
 		return
 	}
 	back := func() { a.stopSyncConnectBefore(a.showCurrentVaultView) }
-	a.win.SetContent(newSyncWaitingView("Sync", "Waiting for sync", "Connected to "+deviceName+".", "The other device is reviewing changes.", back))
+	a.win.SetContent(newSyncWaitingView(syncWaitingOptions{
+		PageTitle:  "Sync",
+		Title:      "Waiting for sync",
+		Connection: "Connected to " + deviceName + ".",
+		Message:    "The other device is reviewing changes.",
+		Cancel:     back,
+	}))
 }
 
-func newSyncWaitingView(pageTitle, title, connection, message string, cancel func()) fyne.CanvasObject {
-	backButton := widget.NewButtonWithIcon("", icons.Back, cancel)
+type syncWaitingOptions struct {
+	PageTitle  string
+	Title      string
+	Connection string
+	Message    string
+	Cancel     func()
+}
+
+func newSyncWaitingView(options syncWaitingOptions) fyne.CanvasObject {
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Cancel)
 	backButton.Importance = widget.LowImportance
-	header := newPageHeader(backButton, newText(pageTitle, titleStyle), nil)
+	header := newPageHeader(backButton, newText(options.PageTitle, titleStyle), nil)
 	activity := widget.NewActivity()
 	activity.Start()
 	content := []fyne.CanvasObject{layout.NewSpacer()}
-	content = append(content, container.NewCenter(newText(title, headingStyle)))
-	if connection != "" {
-		content = append(content, wrappedCenteredText(connection, bodyStyle))
+	content = append(content, container.NewCenter(newText(options.Title, headingStyle)))
+	if options.Connection != "" {
+		content = append(content, wrappedCenteredText(options.Connection, bodyStyle))
 	}
-	if message != "" {
-		content = append(content, wrappedCenteredText(message, bodyStyle))
+	if options.Message != "" {
+		content = append(content, wrappedCenteredText(options.Message, bodyStyle))
 	}
 	content = append(content, container.NewCenter(activity))
 	content = append(content, layout.NewSpacer())
-	cancelButton := widget.NewButton("Cancel", cancel)
+	cancelButton := widget.NewButton("Cancel", options.Cancel)
 	footer := container.NewBorder(widget.NewSeparator(), nil, cancelButton, nil, nil)
 	return newSecondaryPage(header, footer, container.NewVBox(content...))
 }

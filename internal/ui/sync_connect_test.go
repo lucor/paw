@@ -340,10 +340,16 @@ func TestSyncConnectViewShowsDevicesAndStartsConnections(t *testing.T) {
 	var selectedTrusted bool
 	var manualLink, shared string
 	var qrShown bool
-	view := newSyncConnectView(false, func() {}, func() { shared = "link" }, func() { qrShown = true }, func(peer pawsync.Peer, trusted bool) {
-		selected = peer
-		selectedTrusted = trusted
-	}, func(link string) { manualLink = link })
+	view := newSyncConnectView(syncConnectOptions{
+		Back:       func() {},
+		ShareLink:  func() { shared = "link" },
+		ShowQRCode: func() { qrShown = true },
+		SelectPeer: func(peer pawsync.Peer, trusted bool) {
+			selected = peer
+			selectedTrusted = trusted
+		},
+		ConnectLink: func(link string) { manualLink = link },
+	})
 	view.SetDevices([]syncConnectDevice{
 		{Peer: pawsync.Peer{ID: "nearby", Fingerprint: "phoenix-fingerprint", Name: "phoenix"}, Name: "phoenix", Status: "New", Online: true},
 		{Peer: pawsync.Peer{ID: "known", Fingerprint: "fedora-fingerprint", Name: "fedora"}, Name: "fedora", Status: "Paired", Trusted: true, Online: true},
@@ -389,6 +395,11 @@ func TestSyncConnectViewShowsDevicesAndStartsConnections(t *testing.T) {
 	view.link.SetText("paw://device-link")
 	require.True(t, view.connect.Disabled())
 	view.link.SetText(validLink)
+	require.False(t, view.connect.Disabled())
+	fynetest.Tap(view.connect)
+	require.Equal(t, validLink, manualLink)
+	manualLink = ""
+	view.link.SetText("  " + validLink + "  ")
 	require.False(t, view.connect.Disabled())
 	fynetest.Tap(view.connect)
 	require.Equal(t, validLink, manualLink)
@@ -469,7 +480,12 @@ func TestSyncQRCodeViewDisplaysConnectionURI(t *testing.T) {
 
 func TestCloneConnectViewUsesCloneHeading(t *testing.T) {
 	fynetest.NewTempApp(t)
-	view := newSyncConnectView(true, func() {}, func() {}, func() {}, nil, nil)
+	view := newSyncConnectView(syncConnectOptions{
+		Clone:      true,
+		Back:       func() {},
+		ShareLink:  func() {},
+		ShowQRCode: func() {},
+	})
 	var cloneHeading bool
 	for _, object := range fynetest.LaidOutObjects(view.view) {
 		if label, ok := object.(*widget.Label); ok && label.Text == "Clone from device" {
@@ -485,7 +501,11 @@ func TestSyncPairingInitiatorShowsVerificationCodeAndWaitState(t *testing.T) {
 	labels := make(map[string]bool)
 	buttons := make(map[string]bool)
 	fyne.DoAndWait(func() {
-		view := newSyncPairingView("fedora", "760763", false, func() {}, nil)
+		view := newSyncPairingView(syncPairingOptions{
+			DeviceName: "fedora",
+			Code:       "760763",
+			Back:       func() {},
+		})
 		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
 				labels[label.Text] = true
@@ -512,7 +532,13 @@ func TestSyncPairingReceiverRequiresExplicitDecision(t *testing.T) {
 	labels := make(map[string]bool)
 	buttons := make(map[string]*widget.Button)
 	fyne.DoAndWait(func() {
-		view := newSyncPairingView("phoenix", "123456", true, func() { declined = true }, func() { confirmed = true })
+		view := newSyncPairingView(syncPairingOptions{
+			DeviceName: "phoenix",
+			Code:       "123456",
+			Receiver:   true,
+			Back:       func() { declined = true },
+			Confirm:    func() { confirmed = true },
+		})
 		window.SetContent(view.view)
 		window.Show()
 		for _, object := range fynetest.LaidOutObjects(view.view) {
@@ -533,7 +559,13 @@ func TestSyncPairingReceiverRequiresExplicitDecision(t *testing.T) {
 	require.True(t, confirmed)
 	require.False(t, declined)
 	fyne.DoAndWait(func() {
-		declineView := newSyncPairingView("phoenix", "123456", true, func() { declined = true }, func() {})
+		declineView := newSyncPairingView(syncPairingOptions{
+			DeviceName: "phoenix",
+			Code:       "123456",
+			Receiver:   true,
+			Back:       func() { declined = true },
+			Confirm:    func() {},
+		})
 		for _, object := range fynetest.LaidOutObjects(declineView.view) {
 			button, ok := object.(*widget.Button)
 			if ok && button.Text == "Decline" {
@@ -552,7 +584,13 @@ func TestSyncPairingReceiverCanGoBackWhileWaiting(t *testing.T) {
 	t.Cleanup(window.Close)
 	var backed, confirmed bool
 	fyne.DoAndWait(func() {
-		view := newSyncPairingView("phoenix", "123456", true, func() { backed = true }, func() { confirmed = true })
+		view := newSyncPairingView(syncPairingOptions{
+			DeviceName: "phoenix",
+			Code:       "123456",
+			Receiver:   true,
+			Back:       func() { backed = true },
+			Confirm:    func() { confirmed = true },
+		})
 		window.SetContent(view.view)
 		window.Show()
 		for _, object := range fynetest.LaidOutObjects(view.view) {
@@ -959,7 +997,11 @@ func TestSyncNavigationWaitsForSessionShutdown(t *testing.T) {
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+		view: newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		}),
 	}
 	a := &app{syncRun: run}
 	next := make(chan struct{})
@@ -994,7 +1036,11 @@ func TestSyncNavigationContinuesAfterAsyncViewUpdateDuringShutdown(t *testing.T)
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+		view: newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		}),
 	}
 	a := &app{win: window, syncRun: run}
 	navigatedView := widget.NewLabel("Vault")
@@ -1044,7 +1090,11 @@ func TestSyncCannotBeReopenedWhileActiveOrStopping(t *testing.T) {
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+		view: newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		}),
 	}
 	a := &app{
 		win:     window,
@@ -1106,7 +1156,11 @@ func TestLockAllVaultsCompletesAfterSyncStops(t *testing.T) {
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		view:   newSyncConnectView(false, func() {}, func() {}, func() {}, nil, nil),
+		view: newSyncConnectView(syncConnectOptions{
+			Back:       func() {},
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		}),
 	}
 	application.syncRun = run
 	fyne.DoAndWait(func() {
@@ -1165,7 +1219,11 @@ func TestAutoLockDuringSyncShutdownTakesPriorityOverNavigation(t *testing.T) {
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
-		view:   newSyncConnectView(false, application.showCurrentVaultView, func() {}, func() {}, nil, nil),
+		view: newSyncConnectView(syncConnectOptions{
+			Back:       application.showCurrentVaultView,
+			ShareLink:  func() {},
+			ShowQRCode: func() {},
+		}),
 	}
 	application.syncRun = run
 	fyne.DoAndWait(func() {

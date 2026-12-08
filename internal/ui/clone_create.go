@@ -27,17 +27,25 @@ type cloneCreateView struct {
 	scroll   *container.Scroll
 }
 
-func newCloneCreateView(deviceName string, info pawsync.VaultReference, back func(), create func(string, string) error, estimatorDisabled bool) *cloneCreateView {
+type cloneCreateOptions struct {
+	DeviceName                string
+	Vault                     pawsync.VaultReference
+	Back                      func()
+	Create                    func(name, password string) error
+	PasswordEstimatorDisabled bool
+}
+
+func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 	view := &cloneCreateView{
-		back:     widget.NewButtonWithIcon("", icons.Back, back),
+		back:     widget.NewButtonWithIcon("", icons.Back, options.Back),
 		name:     widget.NewEntry(),
-		password: NewPasswordField(estimatorDisabled),
+		password: NewPasswordField(options.PasswordEstimatorDisabled),
 		confirm:  widget.NewPasswordEntry(),
 		error:    newErrorText(""),
 	}
 	view.back.Importance = widget.LowImportance
 	header := newPageHeader(view.back, newText("Review vault", titleStyle), nil)
-	view.name.SetText(info.Name)
+	view.name.SetText(options.Vault.Name)
 	view.password.Entry.Validator = func(value string) error {
 		if value == "" {
 			return errors.New("master password is required")
@@ -78,11 +86,11 @@ func newCloneCreateView(deviceName string, info pawsync.VaultReference, back fun
 		if err := view.confirm.Validate(); err != nil {
 			return
 		}
-		if create == nil {
+		if options.Create == nil {
 			return
 		}
 		view.SetBusy(true)
-		if err := create(strings.TrimSpace(view.name.Text), view.password.Entry.Text); err != nil {
+		if err := options.Create(strings.TrimSpace(view.name.Text), view.password.Entry.Text); err != nil {
 			showError(err)
 			view.SetBusy(false)
 		}
@@ -110,18 +118,18 @@ func newCloneCreateView(deviceName string, info pawsync.VaultReference, back fun
 		widget.NewFormItem("Confirm password", view.confirm),
 	)
 	form.Orientation = widget.Vertical
-	deviceName = strings.TrimSuffix(deviceName, ".localdomain")
+	deviceName := strings.TrimSuffix(options.DeviceName, ".localdomain")
 	deviceSummary := newText("Clone from "+deviceName, bodyStyle)
 	deviceSummary.Wrapping = fyne.TextWrapBreak
 	itemLabel := "items"
-	if info.Items == 1 {
+	if options.Vault.Items == 1 {
 		itemLabel = "item"
 	}
 	attachmentLabel := "attachments"
-	if info.Attachments == 1 {
+	if options.Vault.Attachments == 1 {
 		attachmentLabel = "attachment"
 	}
-	counts := newText(fmt.Sprintf("%d %s · %d %s", info.Items, itemLabel, info.Attachments, attachmentLabel), captionStyle)
+	counts := newText(fmt.Sprintf("%d %s · %d %s", options.Vault.Items, itemLabel, options.Vault.Attachments, attachmentLabel), captionStyle)
 	content := container.New(layout.NewCustomPaddedVBoxLayout(pawSize(pawSizeNameFormSpacing)),
 		deviceSummary,
 		counts,
