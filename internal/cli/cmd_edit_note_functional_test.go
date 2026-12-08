@@ -187,3 +187,22 @@ func TestEditLoginCommandKeepsAbsentNoteWhenInteractiveContentIsEmpty(t *testing
 	require.Equal(t, -1, index)
 	require.Empty(t, note.Content.Value)
 }
+
+func TestEditLoginWebsitePersistsNormalizedURL(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item, err := model.NewLogin("Account", "alice", "password", model.PasswordSettings{})
+	require.NoError(t, err)
+	item.Scope = &cxf.CredentialScope{
+		URLs:        []string{"https://old.example", "https://other.example"},
+		AndroidApps: []cxf.AndroidAppID{},
+	}
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	base.prompter = testInteractivePrompter(t, "1\n\nnew.example/login\n\nn\nn\nn\n4\n")
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Account"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadItem(loadedVault, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://new.example/login", "https://other.example"}, loaded.Scope.URLs)
+}

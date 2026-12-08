@@ -31,6 +31,7 @@ func TestAddSubcommandValidation(t *testing.T) {
 		{"password", "--generate-password", "--password-stdin", "vault", "name"},
 		{"login", "--totp-stdin", "vault", "name"},
 		{"login", "--url=http://example.com", "vault", "name"},
+		{"login", "--url=%", "vault", "name"},
 		{"login", "--password=value", "vault", "name"},
 		{"login", "--totp-secret=value", "vault", "name"},
 		{"note", "--input", "file", "vault", "name"},
@@ -390,6 +391,7 @@ func TestAddLoginExplicitlyEmptyFieldsSuppressPrompts(t *testing.T) {
 		wantURL  string
 	}{
 		{name: "omitted flags prompt", input: "https://login.example.test\nalice\n", wantUser: "alice", wantURL: "https://login.example.test"},
+		{name: "prompt normalizes website", input: "login.example.test\nalice\n", wantUser: "alice", wantURL: "https://login.example.test"},
 		{name: "explicit empty flags skip prompts", flags: []string{"--username=", "--url="}, wantUser: "", wantURL: ""},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

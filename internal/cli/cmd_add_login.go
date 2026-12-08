@@ -56,11 +56,12 @@ func (cmd *AddCmd) validateLogin(ctx context.Context, c *urfave.Command) (contex
 	cmd.username = optionalStringFlag(c, "username")
 	cmd.loginURL = optionalStringFlag(c, "url")
 	if cmd.loginURL != nil {
-		website, err := normalizeLoginURL(*cmd.loginURL)
+		website, err := model.ParseLoginWebsite(*cmd.loginURL)
 		if err != nil {
 			return ctx, invalidArgumentsError("%w", err)
 		}
-		cmd.loginURL = &website
+		normalized := website.String()
+		cmd.loginURL = &normalized
 	}
 	return ctx, nil
 }
@@ -82,10 +83,11 @@ func (cmd *AddCmd) newLogin() (*model.Item, error) {
 			if err != nil {
 				return nil, err
 			}
-			website, err = normalizeLoginURL(website)
+			parsed, err := model.ParseLoginWebsite(website)
 			if err != nil {
 				return nil, err
 			}
+			website = parsed.String()
 		}
 		if cmd.username == nil {
 			username, err = cmd.prompter.ask("Username")
@@ -138,18 +140,6 @@ func (cmd *AddCmd) newLogin() (*model.Item, error) {
 		}
 	}
 	return item, nil
-}
-
-// normalizeLoginURL adds HTTPS to a host-only URL and validates its scheme.
-func normalizeLoginURL(value string) (string, error) {
-	loginURL := paw.NewLoginURL()
-	if err := loginURL.Set(value); err != nil {
-		return "", fmt.Errorf("enter a valid website address")
-	}
-	if loginURL.String() != "" && loginURL.URL().Scheme != "https" {
-		return "", fmt.Errorf("website must use HTTPS")
-	}
-	return loginURL.String(), nil
 }
 
 // addTOTP prompts for and attaches an authenticator credential.

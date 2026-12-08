@@ -8,6 +8,7 @@ import (
 	json "encoding/json/v2"
 	"testing"
 
+	"fyne.io/fyne/v2"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
@@ -142,3 +143,30 @@ func TestLoginTOTPEditSavePersistsCredentialSemantics(t *testing.T) {
 }
 
 func stringPointer(value string) *string { return &value }
+
+func TestLoginWebsiteValidationAndPersistence(t *testing.T) {
+	item := loginEditorFixture(t)
+	_, store, vault, window := openFunctionalEditor(t, item)
+	var website *LoginURLEntry
+	fyne.DoAndWait(func() {
+		for _, object := range test.LaidOutObjects(window.Content()) {
+			if entry, ok := object.(*LoginURLEntry); ok {
+				website = entry
+			}
+		}
+	})
+	require.NotNil(t, website)
+	fyne.DoAndWait(func() { website.SetText("http://example.org") })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	require.Contains(t, test.WindowText(t, window), "website must use HTTPS")
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
+
+	fyne.DoAndWait(func() { website.SetText("%") })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	require.Contains(t, test.WindowText(t, window), "enter a valid website address")
+	fyne.DoAndWait(func() { website.SetText("example.org/login") })
+	require.NotContains(t, test.WindowText(t, window), "enter a valid website address")
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	loaded := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, []string{"https://example.org/login"}, loaded.Scope.URLs)
+}

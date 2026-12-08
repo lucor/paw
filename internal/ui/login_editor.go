@@ -164,8 +164,10 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 		}
 	}
 	editor.Website.OnChanged = func(value string) {
-		if editor.websiteError.Visible() && validateLoginWebsite(value) == nil {
-			editor.websiteError.Hide()
+		if editor.websiteError.Visible() {
+			if _, err := model.ParseLoginWebsite(value); err == nil {
+				editor.websiteError.Hide()
+			}
 		}
 	}
 	editor.TOTPSettings = newIconButton("Authenticator settings", icons.Settings2, nil)
@@ -208,15 +210,9 @@ func NewLoginEditor(ctx context.Context, item *model.Item, faviconSettings model
 
 // UpdatedItem validates the form and returns an updated copy of its login.
 func (e *LoginEditor) UpdatedItem() (*model.Item, error) {
-	if err := e.validateFields(); err != nil {
+	loginURL, err := e.validateFields()
+	if err != nil {
 		return nil, err
-	}
-	loginURL := paw.NewLoginURL()
-	if err := loginURL.Set(e.Website.Text); err != nil {
-		return nil, errors.New("enter a valid website address")
-	}
-	if loginURL.String() != "" && loginURL.URL().Scheme != "https" {
-		return nil, errors.New("website must use HTTPS")
 	}
 
 	updated := cloneItem(e.item)
@@ -298,23 +294,23 @@ func (e *LoginEditor) HasValidationErrors() bool {
 	return e.titleError.Visible() || e.websiteError.Visible() || e.totpError.Visible()
 }
 
-func (e *LoginEditor) validateFields() error {
+func (e *LoginEditor) validateFields() (*paw.LoginURL, error) {
 	var titleErr error
 	if strings.TrimSpace(e.Title.Text) == "" {
 		titleErr = errors.New("title is required")
 	}
-	websiteErr := validateLoginWebsite(e.Website.Text)
+	website, websiteErr := model.ParseLoginWebsite(e.Website.Text)
 	totpErr := e.validateTOTPSecret(e.TOTPSecret.Text)
 	setFieldError(e.titleError, titleErr)
 	setFieldError(e.websiteError, websiteErr)
 	e.setTOTPError(totpErr)
 	if titleErr != nil {
-		return titleErr
+		return nil, titleErr
 	}
 	if websiteErr != nil {
-		return websiteErr
+		return nil, websiteErr
 	}
-	return totpErr
+	return website, totpErr
 }
 
 func (e *LoginEditor) setTOTPError(err error) {
@@ -439,18 +435,4 @@ func cloneCredentialScope(scope *cxf.CredentialScope) *cxf.CredentialScope {
 	updated.URLs = append([]string{}, scope.URLs...)
 	updated.AndroidApps = append([]cxf.AndroidAppID{}, scope.AndroidApps...)
 	return &updated
-}
-
-func validateLoginWebsite(value string) error {
-	if value == "" {
-		return nil
-	}
-	loginURL := paw.NewLoginURL()
-	if err := loginURL.Set(value); err != nil {
-		return errors.New("enter a valid website address")
-	}
-	if loginURL.URL().Scheme != "https" {
-		return errors.New("website must use HTTPS")
-	}
-	return nil
 }

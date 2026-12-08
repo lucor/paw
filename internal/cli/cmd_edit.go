@@ -962,10 +962,11 @@ func (cmd *EditCmd) editLogin(item *model.Item) error {
 	if err != nil {
 		return err
 	}
-	url, err = normalizeLoginURL(url)
+	parsed, err := model.ParseLoginWebsite(url)
 	if err != nil {
 		return err
 	}
+	url = parsed.String()
 	if len(item.Scope.URLs) == 0 {
 		item.Scope.URLs = []string{url}
 	} else {

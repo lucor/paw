@@ -69,28 +69,6 @@ func TestAddLoginSharesPromptInputWithPasswordGenerator(t *testing.T) {
 	require.Contains(t, prompts.String(), "Pin length")
 }
 
-func TestNormalizeLoginURLMatchesGUIValidation(t *testing.T) {
-	for _, testCase := range []struct {
-		value string
-		want  string
-		err   string
-	}{
-		{value: "", want: ""},
-		{value: "example.com", want: "https://example.com"},
-		{value: "https://example.com/login", want: "https://example.com/login"},
-		{value: "http://example.com", err: "website must use HTTPS"},
-		{value: "%", err: "enter a valid website address"},
-	} {
-		got, err := normalizeLoginURL(testCase.value)
-		if testCase.err != "" {
-			require.EqualError(t, err, testCase.err)
-			continue
-		}
-		require.NoError(t, err)
-		require.Equal(t, testCase.want, got)
-	}
-}
-
 func TestEditItemPromptsRequireTTY(t *testing.T) {
 	t.Run("login", func(t *testing.T) {
 		item, err := model.NewLogin("account", "alice", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
