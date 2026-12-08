@@ -78,11 +78,17 @@ func (a *app) clearMainMenu() {
 }
 
 func (a *app) makeVaultActions() []*fyne.MenuItem {
-	return NewVaultActions(func() { a.showVaultSettingsView() }, a.showAuditPasswordView, a.exportToFile, a.showSyncView, func() {
-		name, _ := a.vault.Name()
-		a.main.Content = a.makeUnlockVaultView(model.VaultInfo{ID: a.vaultID, Name: name}, nil, nil)
-		a.lockVault()
-		a.main.Refresh()
+	return NewVaultActions(VaultActionsOptions{
+		Settings:   func() { a.showVaultSettingsView() },
+		Audit:      a.showAuditPasswordView,
+		ExportFile: a.exportToFile,
+		Sync:       a.showSyncView,
+		Lock: func() {
+			name, _ := a.vault.Name()
+			a.main.Content = a.makeUnlockVaultView(model.VaultInfo{ID: a.vaultID, Name: name}, nil, nil)
+			a.lockVault()
+			a.main.Refresh()
+		},
 	})
 }
 

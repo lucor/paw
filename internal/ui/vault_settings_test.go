@@ -26,7 +26,14 @@ import (
 func TestVaultSettingsViewOpensIdentityEditorAndReturns(t *testing.T) {
 	test.NewTempApp(t)
 	editCalled, backCalled := false, false
-	view := NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() { editCalled = true }, func() {}, func() {}, func() { backCalled = true })
+	view := NewVaultSettingsView(VaultSettingsOptions{
+		Name:           "Personal",
+		Appearance:     model.DefaultVaultAppearance(),
+		Edit:           func() { editCalled = true },
+		ChangePassword: func() {},
+		DeleteVault:    func() {},
+		Back:           func() { backCalled = true },
+	})
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(320, 540))
 	row := findVaultSettingsRow(t, view)
@@ -44,7 +51,14 @@ func TestVaultSettingsViewOpensIdentityEditorAndReturns(t *testing.T) {
 func TestVaultSettingsDeleteRowRequestsConfirmation(t *testing.T) {
 	test.NewTempApp(t)
 	deleteRequested := false
-	view := NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() {}, func() {}, func() { deleteRequested = true }, func() {})
+	view := NewVaultSettingsView(VaultSettingsOptions{
+		Name:           "Personal",
+		Appearance:     model.DefaultVaultAppearance(),
+		Edit:           func() {},
+		ChangePassword: func() {},
+		DeleteVault:    func() { deleteRequested = true },
+		Back:           func() {},
+	})
 	test.Tap(findNavigationRowButton(t, view, "Delete vault"))
 	require.True(t, deleteRequested)
 }
@@ -433,10 +447,15 @@ func TestVaultIdentityEditorSavesSelectedAppearanceAndRejectsBlankName(t *testin
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			var savedName string
 			var savedAppearance model.VaultAppearance
-			view := NewVaultIdentityEditor("Personal", model.DefaultVaultAppearance(), func(name string, appearance model.VaultAppearance) error {
-				savedName, savedAppearance = name, appearance
-				return nil
-			}, func() {})
+			view := NewVaultIdentityEditor(VaultIdentityEditorOptions{
+				Name:       "Personal",
+				Appearance: model.DefaultVaultAppearance(),
+				Save: func(name string, appearance model.VaultAppearance) error {
+					savedName, savedAppearance = name, appearance
+					return nil
+				},
+				Back: func() {},
+			})
 			window := test.NewTempWindow(t, view)
 			window.Resize(fyne.NewSize(320, 540))
 			name := findVaultIdentityName(t, view)

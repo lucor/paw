@@ -9,15 +9,24 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// VaultActionsOptions provides the vault management actions.
+type VaultActionsOptions struct {
+	Settings   func()
+	Audit      func()
+	ExportFile func()
+	Sync       func()
+	Lock       func()
+}
+
 // NewVaultActions connects available vault management operations to native menu items.
-func NewVaultActions(settings, audit, exportFile, syncVault, lock func()) []*fyne.MenuItem {
+func NewVaultActions(options VaultActionsOptions) []*fyne.MenuItem {
 	items := []*fyne.MenuItem{
-		fyne.NewMenuItem("Vault settings", settings),
-		fyne.NewMenuItem("Password audit", audit),
-		fyne.NewMenuItem("Export credentials", exportFile),
-		fyne.NewMenuItem("Sync", syncVault),
+		fyne.NewMenuItem("Vault settings", options.Settings),
+		fyne.NewMenuItem("Password audit", options.Audit),
+		fyne.NewMenuItem("Export credentials", options.ExportFile),
+		fyne.NewMenuItem("Sync", options.Sync),
 		fyne.NewMenuItemSeparator(),
-		fyne.NewMenuItem("Lock vault", lock),
+		fyne.NewMenuItem("Lock vault", options.Lock),
 	}
 	items[0].Icon = icons.Settings
 	items[1].Icon = icons.Audit

@@ -149,12 +149,29 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		createFields[2].SetText("example master password")
 		capture("create-vault-valid", createVault)
 	}
-	capture("unlock-vault", NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, func() {}, func() {}))
-	sshUnlock := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, nil, nil)
+	capture("unlock-vault", NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		Back:          func() {},
+		AddVault:      func() {},
+		ChooseAnother: func() {},
+	}))
+	sshUnlock := NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		Back: func() {},
+	})
 	sshUnlock.setContextMessage()
 	capture("unlock-vault-ssh", sshUnlock)
 	captureAt("unlock-vault-ssh-narrow", sshUnlock, fyne.NewSize(320, 640))
-	unlockFailure := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, nil, nil, func() {})
+	unlockFailure := NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		ChooseAnother: func() {},
+	})
 	window.SetContent(unlockFailure)
 	window.Resize(fyne.NewSize(440, 800))
 	unlockFailure.showIncorrectPassword()
@@ -164,10 +181,20 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		{Name: "Work", Open: func() {}},
 		{Name: "Archive", Unlocked: true, Open: func() {}},
 	}, func() {}))
-	vaultSettings := NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() {}, func() {}, func() {}, func() {})
+	vaultSettings := NewVaultSettingsView(VaultSettingsOptions{
+		Name:           "Personal",
+		Appearance:     model.DefaultVaultAppearance(),
+		Edit:           func() {},
+		ChangePassword: func() {},
+		DeleteVault:    func() {},
+		Back:           func() {},
+	})
 	capture("vault-settings", vaultSettings)
 	captureAt("vault-settings-narrow", vaultSettings, fyne.NewSize(320, 540))
-	masterPassword := newMasterPasswordView(func() {}, paw.ScryptWorkFactorDefault, false)
+	masterPassword := newMasterPasswordView(masterPasswordOptions{
+		Back:       func() {},
+		WorkFactor: paw.ScryptWorkFactorDefault,
+	})
 	capture("change-master-password", masterPassword.view)
 	masterPassword.current.SetText("example current password")
 	masterPassword.password.Entry.SetText("example new master password")
@@ -175,10 +202,20 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	masterPassword.password.strength.label.Refresh()
 	capture("change-master-password-filled", masterPassword.view)
 	captureAt("change-master-password-narrow", masterPassword.view, fyne.NewSize(320, 540))
-	vaultEditor := NewVaultIdentityEditor("Personal", model.DefaultVaultAppearance(), func(string, model.VaultAppearance) error { return nil }, func() {})
+	vaultEditor := NewVaultIdentityEditor(VaultIdentityEditorOptions{
+		Name:       "Personal",
+		Appearance: model.DefaultVaultAppearance(),
+		Save:       func(string, model.VaultAppearance) error { return nil },
+		Back:       func() {},
+	})
 	capture("edit-vault", vaultEditor)
 	captureAt("edit-vault-narrow", vaultEditor, fyne.NewSize(320, 540))
-	customizedEditor := NewVaultIdentityEditor("Work", model.DefaultVaultAppearance(), func(string, model.VaultAppearance) error { return nil }, func() {})
+	customizedEditor := NewVaultIdentityEditor(VaultIdentityEditorOptions{
+		Name:       "Work",
+		Appearance: model.DefaultVaultAppearance(),
+		Save:       func(string, model.VaultAppearance) error { return nil },
+		Back:       func() {},
+	})
 	window.SetContent(customizedEditor)
 	window.Resize(fyne.NewSize(440, 800))
 	preview := screenshotFindVaultIdentityPreview(customizedEditor)
@@ -612,8 +649,14 @@ func screenshotVariantName(variant fyne.ThemeVariant) string {
 func screenshotEntryListFixture() EntryListOptions {
 	return EntryListOptions{
 		VaultName: "Personal", Codes: widget.NewLabel("Codes"), Settings: widget.NewLabel("Settings"),
-		VaultActions: NewVaultActions(func() {}, func() {}, func() {}, func() {}, func() {}),
-		AddEntry:     func(EntryKind) {}, AddVault: func() {},
+		VaultActions: NewVaultActions(VaultActionsOptions{
+			Settings:   func() {},
+			Audit:      func() {},
+			ExportFile: func() {},
+			Sync:       func() {},
+			Lock:       func() {},
+		}),
+		AddEntry: func(EntryKind) {}, AddVault: func() {},
 		Categories: []EntryCategory{
 			{ID: "all", Label: "All items", Icon: icons.List}, {ID: "login", Label: "Logins", Icon: icons.Login},
 			{ID: "password", Label: "Passwords", Icon: icons.Password}, {ID: "note", Label: "Notes", Icon: icons.Note},

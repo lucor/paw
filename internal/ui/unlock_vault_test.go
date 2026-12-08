@@ -25,7 +25,7 @@ func TestUnlockVaultWrapsDetailedStorageErrors(t *testing.T) {
 	view := NewUnlockVault(model.VaultInfo{
 		ID:   "AAAAAAAAAAAAAAAAAAAAAA",
 		Name: "Personal",
-	}, nil, nil, nil, nil, nil)
+	}, nil, UnlockVaultOptions{})
 	window := fynetest.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(360, 640))
 	window.Show()
@@ -43,7 +43,13 @@ func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
 	window := app.NewWindow("Unlock")
 	t.Cleanup(window.Close)
 
-	view := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, nil, func() {}, func() {})
+	view := NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		AddVault:      func() {},
+		ChooseAnother: func() {},
+	})
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(440, 650))
 	window.Show()
@@ -113,7 +119,12 @@ func TestUnlockVaultViewReportsPasswordErrorAndAllowsRetry(t *testing.T) {
 func TestUnlockVaultChooseAnotherClearsPassword(t *testing.T) {
 	fynetest.NewTempApp(t)
 	chosen := false
-	view := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, nil, nil, func() { chosen = true })
+	view := NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		ChooseAnother: func() { chosen = true },
+	})
 	window := fynetest.NewTempWindow(t, view)
 	window.Show()
 	view.password.SetText("previous vault password")
@@ -136,7 +147,10 @@ func TestUnlockVaultUnrelatedFailureDoesNotShowIncorrectPassword(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	view := NewUnlockVault(model.VaultInfo{ID: "AAAAAAAAAAAAAAAAAAAAAA", Name: "Personal"}, store, nil, nil, nil, nil)
+	view := NewUnlockVault(model.VaultInfo{
+		ID:   "AAAAAAAAAAAAAAAAAAAAAA",
+		Name: "Personal",
+	}, store, UnlockVaultOptions{})
 	window := fynetest.NewTempWindow(t, view)
 	window.Show()
 	view.password.SetText("master password")
@@ -158,7 +172,10 @@ func TestUnlockVaultShowsUnsupportedLegacyIdentityError(t *testing.T) {
 	vaultRoot := filepath.Join(store.Root(), "storage", directory)
 	require.NoError(t, os.MkdirAll(vaultRoot, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(vaultRoot, "key.age"), []byte("legacy"), 0o600))
-	view := NewUnlockVault(model.VaultInfo{ID: id, Name: "Personal"}, store, nil, nil, nil, nil)
+	view := NewUnlockVault(model.VaultInfo{
+		ID:   id,
+		Name: "Personal",
+	}, store, UnlockVaultOptions{})
 	view.password.SetText("password")
 
 	var status string
@@ -184,7 +201,12 @@ func TestUnlockVaultContentStaysAboveViewportCenter(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	window.Resize(fyne.NewSize(440, 800))
-	view := NewUnlockVault(model.VaultInfo{ID: "personal", Name: "Personal"}, nil, nil, func() {}, nil, nil)
+	view := NewUnlockVault(model.VaultInfo{
+		ID:   "personal",
+		Name: "Personal",
+	}, nil, UnlockVaultOptions{
+		Back: func() {},
+	})
 	window.SetContent(view)
 	window.Show()
 

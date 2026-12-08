@@ -127,10 +127,15 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 			chooseAnother = func() { a.showVaultSelector(vaults) }
 		}
 	}
-	return NewUnlockVault(info, a.storage, func(vault *model.Vault) {
-		a.setVaultView(vault, info.ID)
-		a.showCurrentVaultView()
-	}, back, a.showAddVaultView, chooseAnother)
+	return NewUnlockVault(info, a.storage, UnlockVaultOptions{
+		OnUnlocked: func(vault *model.Vault) {
+			a.setVaultView(vault, info.ID)
+			a.showCurrentVaultView()
+		},
+		Back:          back,
+		AddVault:      a.showAddVaultView,
+		ChooseAnother: chooseAnother,
+	})
 }
 
 func (a *app) unlockVaultForAgent(vaultID string) error {
@@ -180,19 +185,22 @@ func (a *app) unlockVaultForAgent(vaultID string) error {
 			}
 			unlockDone <- reason
 		}
-		unlockView = NewUnlockVault(info, a.storage, func(vault *model.Vault) {
-			if cancelled {
-				return
-			}
-			cancelled = true
-			timer.Stop()
-			a.cancelAgentUnlock = nil
-			a.revokeAgentSession(info.ID)
-			delete(a.unlockedVault, info.ID)
-			a.setVaultView(vault, info.ID)
-			a.showCurrentVaultView()
-			unlockDone <- nil
-		}, func() { cancel(errors.New("vault unlock cancelled"), true) }, nil, nil)
+		unlockView = NewUnlockVault(info, a.storage, UnlockVaultOptions{
+			OnUnlocked: func(vault *model.Vault) {
+				if cancelled {
+					return
+				}
+				cancelled = true
+				timer.Stop()
+				a.cancelAgentUnlock = nil
+				a.revokeAgentSession(info.ID)
+				delete(a.unlockedVault, info.ID)
+				a.setVaultView(vault, info.ID)
+				a.showCurrentVaultView()
+				unlockDone <- nil
+			},
+			Back: func() { cancel(errors.New("vault unlock cancelled"), true) },
+		})
 		unlockView.setContextMessage()
 		a.cancelAgentUnlock = cancel
 		timer = time.AfterFunc(2*time.Minute, func() {

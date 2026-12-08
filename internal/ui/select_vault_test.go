@@ -27,7 +27,10 @@ func TestVaultAppearanceIsShownInVaultHeaderAndUnlock(t *testing.T) {
 	require.True(t, hasVaultAppearance(window.Content(), appearance))
 
 	info := model.VaultInfo{ID: "vault-id", Name: "Work", Appearance: appearance}
-	window.SetContent(NewUnlockVault(info, nil, nil, func() {}, func() {}, nil))
+	window.SetContent(NewUnlockVault(info, nil, UnlockVaultOptions{
+		Back:     func() {},
+		AddVault: func() {},
+	}))
 	require.True(t, hasVaultAppearance(window.Content(), appearance))
 }
 
@@ -53,9 +56,17 @@ func TestVaultSelectorUsesStandardNavigationRows(t *testing.T) {
 func TestVaultAppearanceCanSelectNoColor(t *testing.T) {
 	test.NewTempApp(t)
 	var selected model.VaultAppearance
-	view := newVaultAppearanceView("Work", model.VaultAppearance{Icon: "paw", Color: "green"}, func(appearance model.VaultAppearance) {
-		selected = appearance
-	}, func() {})
+	view := newVaultAppearanceView(vaultAppearanceOptions{
+		Name: "Work",
+		Appearance: model.VaultAppearance{
+			Icon:  "paw",
+			Color: "green",
+		},
+		Changed: func(appearance model.VaultAppearance) {
+			selected = appearance
+		},
+		Back: func() {},
+	})
 	var noColor *widget.Button
 	for _, object := range test.LaidOutObjects(view) {
 		if button, ok := object.(*widget.Button); ok && button.Icon == nil && button.Text == "" {
@@ -77,7 +88,14 @@ func TestVaultAppearanceSwatchesMatchPreviewColors(t *testing.T) {
 	app := test.NewTempApp(t)
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
-		view := newVaultAppearanceView("Work", model.VaultAppearance{Icon: "paw", Color: "blue"}, nil, func() {})
+		view := newVaultAppearanceView(vaultAppearanceOptions{
+			Name: "Work",
+			Appearance: model.VaultAppearance{
+				Icon:  "paw",
+				Color: "blue",
+			},
+			Back: func() {},
+		})
 		want := vaultIconPalette("blue", variant, app.Settings().Theme()).background
 		var found bool
 		for _, object := range test.LaidOutObjects(view) {
@@ -97,7 +115,11 @@ func TestVaultAppearanceSwatchesMatchPreviewColors(t *testing.T) {
 
 func TestVaultAppearancePreviewHasCompactGapOnNarrowWindow(t *testing.T) {
 	test.NewTempApp(t)
-	view := newVaultAppearanceView("Personal", model.DefaultVaultAppearance(), nil, func() {})
+	view := newVaultAppearanceView(vaultAppearanceOptions{
+		Name:       "Personal",
+		Appearance: model.DefaultVaultAppearance(),
+		Back:       func() {},
+	})
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(320, 540))
 	var previewIcon *vaultIcon
@@ -141,11 +163,28 @@ func TestSecondaryViewsShareHeaderPosition(t *testing.T) {
 			Back:   func() {},
 			Create: func(string, string, model.VaultAppearance, int) error { return nil },
 		})},
-		{title: "Vault appearance", view: newVaultAppearanceView("Personal", model.DefaultVaultAppearance(), nil, func() {})},
+		{
+			title: "Vault appearance",
+			view: newVaultAppearanceView(vaultAppearanceOptions{
+				Name:       "Personal",
+				Appearance: model.DefaultVaultAppearance(),
+				Back:       func() {},
+			}),
+		},
 		{title: "Restore from backup", view: auditPage("Restore from backup", func() {}, container.NewVScroll(container.NewVBox()))},
 		{title: "Password Audit", view: auditPage("Password Audit", func() {}, container.NewVScroll(container.NewVBox()))},
 		{title: "Settings", view: NewSettingsView(nil, nil, window).View},
-		{title: "Vault settings", view: NewVaultSettingsView("Personal", model.DefaultVaultAppearance(), func() {}, func() {}, func() {}, func() {})},
+		{
+			title: "Vault settings",
+			view: NewVaultSettingsView(VaultSettingsOptions{
+				Name:           "Personal",
+				Appearance:     model.DefaultVaultAppearance(),
+				Edit:           func() {},
+				ChangePassword: func() {},
+				DeleteVault:    func() {},
+				Back:           func() {},
+			}),
+		},
 		{title: "Edit login", view: loginEditor.View},
 	}
 	for _, width := range widths {

@@ -20,17 +20,27 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// VaultSettingsOptions provides the vault identity and settings actions.
+type VaultSettingsOptions struct {
+	Name           string
+	Appearance     model.VaultAppearance
+	Edit           func()
+	ChangePassword func()
+	DeleteVault    func()
+	Back           func()
+}
+
 // NewVaultSettingsView displays settings for the currently selected vault.
-func NewVaultSettingsView(name string, appearance model.VaultAppearance, edit, changePassword, deleteVault, back func()) fyne.CanvasObject {
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
+func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	backButton.Importance = widget.LowImportance
 	header := newPageHeader(backButton, newText("Vault settings", titleStyle), nil)
 
-	row := newNavigationRowWithSubtitle(name, "Change name, icon and color", newVaultIcon(appearance, vaultIconMedium), edit)
+	row := newNavigationRowWithSubtitle(options.Name, "Change name, icon and color", newVaultIcon(options.Appearance, vaultIconMedium), options.Edit)
 	securityIcon := navigationRowIcon(icons.Password)
 	dangerIcon := navigationRowIcon(icons.Delete)
-	security := newNavigationRow("Change master password", securityIcon, changePassword)
-	danger := newNavigationRow("Delete vault", dangerIcon, deleteVault)
+	security := newNavigationRow("Change master password", securityIcon, options.ChangePassword)
+	danger := newNavigationRow("Delete vault", dangerIcon, options.DeleteVault)
 	securityHeading := newText("Security", sectionTitleStyle)
 	dangerHeading := newText("Danger zone", sectionTitleStyle)
 	content := container.NewVBox(row, widget.NewSeparator(),
@@ -40,12 +50,20 @@ func NewVaultSettingsView(name string, appearance model.VaultAppearance, edit, c
 	return newSecondaryPage(header, nil, container.NewVScroll(content))
 }
 
+// VaultIdentityEditorOptions provides the initial identity and editor actions.
+type VaultIdentityEditorOptions struct {
+	Name       string
+	Appearance model.VaultAppearance
+	Save       func(name string, appearance model.VaultAppearance) error
+	Back       func()
+}
+
 // NewVaultIdentityEditor keeps name and appearance changes temporary until Save.
-func NewVaultIdentityEditor(name string, appearance model.VaultAppearance, save func(string, model.VaultAppearance) error, back func()) fyne.CanvasObject {
-	appearance = model.NormalizeVaultAppearance(appearance)
+func NewVaultIdentityEditor(options VaultIdentityEditorOptions) fyne.CanvasObject {
+	appearance := model.NormalizeVaultAppearance(options.Appearance)
 
 	nameField := widget.NewEntry()
-	nameField.SetText(name)
+	nameField.SetText(options.Name)
 	nameField.SetPlaceHolder("e.g. Personal")
 
 	saveButton := widget.NewButton("Save", nil)
@@ -70,14 +88,14 @@ func NewVaultIdentityEditor(name string, appearance model.VaultAppearance, save 
 			updateSave()
 			return
 		}
-		if err := save(newName, appearance); err != nil {
+		if err := options.Save(newName, appearance); err != nil {
 			errorText.SetText(err.Error())
 			errorText.Show()
 		}
 	}
 	updateSave()
 
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
+	backButton := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	backButton.Importance = widget.LowImportance
 	header := newPageHeader(backButton, newText("Edit vault", titleStyle), nil)
 
@@ -95,13 +113,18 @@ func NewVaultIdentityEditor(name string, appearance model.VaultAppearance, save 
 	screen := container.NewStack(editor)
 	previewButton.OnTapped = func() {
 		errorText.Hide()
-		appearancePage := newVaultAppearanceView(nameField.Text, appearance, func(updated model.VaultAppearance) {
-			appearance = updated
-			preview.Objects[0] = newEditableVaultPreview(appearance, previewButton)
-			preview.Refresh()
-		}, func() {
-			screen.Objects = []fyne.CanvasObject{editor}
-			screen.Refresh()
+		appearancePage := newVaultAppearanceView(vaultAppearanceOptions{
+			Name:       nameField.Text,
+			Appearance: appearance,
+			Changed: func(updated model.VaultAppearance) {
+				appearance = updated
+				preview.Objects[0] = newEditableVaultPreview(appearance, previewButton)
+				preview.Refresh()
+			},
+			Back: func() {
+				screen.Objects = []fyne.CanvasObject{editor}
+				screen.Refresh()
+			},
 		})
 		screen.Objects = []fyne.CanvasObject{appearancePage}
 		screen.Refresh()
@@ -147,11 +170,18 @@ func (a *app) showVaultSettings() {
 			break
 		}
 	}
-	view := NewVaultSettingsView(name, appearance, func() { a.showVaultIdentityEditor(vaultID, name, appearance) }, a.showChangeMasterPassword, func() {
-		a.confirmDeleteVault(vaultID, name)
-	}, func() {
-		a.settingsVaultID = ""
-		a.showCurrentVaultView()
+	view := NewVaultSettingsView(VaultSettingsOptions{
+		Name:           name,
+		Appearance:     appearance,
+		Edit:           func() { a.showVaultIdentityEditor(vaultID, name, appearance) },
+		ChangePassword: a.showChangeMasterPassword,
+		DeleteVault: func() {
+			a.confirmDeleteVault(vaultID, name)
+		},
+		Back: func() {
+			a.settingsVaultID = ""
+			a.showCurrentVaultView()
+		},
 	})
 	a.win.SetContent(view)
 }
@@ -218,20 +248,25 @@ func (a *app) showVaultIdentityEditor(vaultID, name string, appearance model.Vau
 		a.showCurrentVaultView()
 		return
 	}
-	view := NewVaultIdentityEditor(name, appearance, func(updatedName string, updatedAppearance model.VaultAppearance) error {
-		if a.vault == nil || a.vaultID != vaultID || a.settingsVaultID != vaultID {
-			return errors.New("the selected vault is no longer available")
-		}
-		if err := a.storage.UpdateVaultIdentity(a.vault, updatedName, updatedAppearance); err != nil {
-			return err
-		}
-		a.settingsVaultID = ""
-		a.main.Content = a.makeCurrentVaultView()
-		a.main.Refresh()
-		a.showCurrentVaultView()
-		return nil
-	}, func() {
-		a.showVaultSettings()
+	view := NewVaultIdentityEditor(VaultIdentityEditorOptions{
+		Name:       name,
+		Appearance: appearance,
+		Save: func(updatedName string, updatedAppearance model.VaultAppearance) error {
+			if a.vault == nil || a.vaultID != vaultID || a.settingsVaultID != vaultID {
+				return errors.New("the selected vault is no longer available")
+			}
+			if err := a.storage.UpdateVaultIdentity(a.vault, updatedName, updatedAppearance); err != nil {
+				return err
+			}
+			a.settingsVaultID = ""
+			a.main.Content = a.makeCurrentVaultView()
+			a.main.Refresh()
+			a.showCurrentVaultView()
+			return nil
+		},
+		Back: func() {
+			a.showVaultSettings()
+		},
 	})
 	a.win.SetContent(view)
 }

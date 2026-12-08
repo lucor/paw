@@ -42,8 +42,16 @@ var vaultIcons = []struct {
 	{id: "laptop", resource: icons.Laptop},
 }
 
-func newVaultAppearanceView(name string, appearance model.VaultAppearance, changed func(model.VaultAppearance), back func()) fyne.CanvasObject {
-	appearance = model.NormalizeVaultAppearance(appearance)
+type vaultAppearanceOptions struct {
+	Name       string
+	Appearance model.VaultAppearance
+	Changed    func(model.VaultAppearance)
+	Back       func()
+}
+
+func newVaultAppearanceView(options vaultAppearanceOptions) fyne.CanvasObject {
+	name := options.Name
+	appearance := model.NormalizeVaultAppearance(options.Appearance)
 	previewIcon := newVaultIcon(appearance, vaultIconMedium)
 	previewName := newText(name, titleStyle)
 	previewCaption := newText("Vault preview", captionStyle)
@@ -129,8 +137,8 @@ func newVaultAppearanceView(name string, appearance model.VaultAppearance, chang
 		previewRow.Refresh()
 		iconGrid.Refresh()
 		colorRow.Refresh()
-		if changed != nil {
-			changed(appearance)
+		if options.Changed != nil {
+			options.Changed(appearance)
 		}
 	}
 	refreshIcons()
@@ -138,7 +146,7 @@ func newVaultAppearanceView(name string, appearance model.VaultAppearance, chang
 	iconGrid = container.NewGridWithColumns(4, iconButtons...)
 	colorRow = container.NewHBox(colorButtons...)
 
-	headerBack := widget.NewButtonWithIcon("", icons.Back, back)
+	headerBack := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	headerBack.Importance = widget.LowImportance
 	header := newPageHeader(headerBack, newText("Vault appearance", titleStyle), nil)
 	content := container.NewVBox(

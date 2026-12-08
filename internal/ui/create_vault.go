@@ -119,15 +119,20 @@ func NewCreateVault(options CreateVaultOptions) fyne.CanvasObject {
 	formPage := newSecondaryPage(header, footer, container.NewVScroll(formContent))
 	screen := container.NewStack(formPage)
 	previewButton.OnTapped = func() {
-		appearancePage := newVaultAppearanceView(name.Text, appearance, func(updated model.VaultAppearance) {
-			appearance = updated
-			previewObject = preview()
-			fields.Objects[0] = container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(previewObject))
-			fields.Refresh()
-			updateSubmit()
-		}, func() {
-			screen.Objects = []fyne.CanvasObject{formPage}
-			screen.Refresh()
+		appearancePage := newVaultAppearanceView(vaultAppearanceOptions{
+			Name:       name.Text,
+			Appearance: appearance,
+			Changed: func(updated model.VaultAppearance) {
+				appearance = updated
+				previewObject = preview()
+				fields.Objects[0] = container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(previewObject))
+				fields.Refresh()
+				updateSubmit()
+			},
+			Back: func() {
+				screen.Objects = []fyne.CanvasObject{formPage}
+				screen.Refresh()
+			},
 		})
 		screen.Objects = []fyne.CanvasObject{appearancePage}
 		screen.Refresh()

@@ -38,9 +38,17 @@ type UnlockVault struct {
 
 const incorrectMasterPasswordMessage = "Incorrect master password. Try again."
 
+// UnlockVaultOptions provides callbacks for unlocking and navigation.
+type UnlockVaultOptions struct {
+	OnUnlocked    func(*model.Vault)
+	Back          func()
+	AddVault      func()
+	ChooseAnother func()
+}
+
 // NewUnlockVault creates a vault unlock view with navigation to Add vault.
-func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, onUnlocked func(*model.Vault), back, addVault, chooseAnother func()) *UnlockVault {
-	u := &UnlockVault{info: info, store: store, onUnlocked: onUnlocked}
+func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options UnlockVaultOptions) *UnlockVault {
+	u := &UnlockVault{info: info, store: store, onUnlocked: options.OnUnlocked}
 	u.password = widget.NewPasswordEntry()
 	u.password.Validator = func(value string) error {
 		if u.incorrectPassword {
@@ -96,9 +104,9 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, onUnlocked
 	panel := container.NewStack(background, container.New(layout.NewCustomPaddedLayout(inset, inset, inset, inset), contextContent))
 	u.contextPanel = container.New(layout.NewCustomPaddedLayout(0, 0, padding, padding), panel)
 	u.contextPanel.Hide()
-	back = u.clearPasswordWhenLeaving(back)
-	addVault = u.clearPasswordWhenLeaving(addVault)
-	chooseAnother = u.clearPasswordWhenLeaving(chooseAnother)
+	back := u.clearPasswordWhenLeaving(options.Back)
+	addVault := u.clearPasswordWhenLeaving(options.AddVault)
+	chooseAnother := u.clearPasswordWhenLeaving(options.ChooseAnother)
 	u.content = unlockVaultContent(info, u.password, u.passwordError, u.button, u.activity, u.message, u.contextPanel, back, addVault, chooseAnother)
 	u.ExtendBaseWidget(u)
 	return u

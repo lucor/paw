@@ -30,14 +30,20 @@ type masterPasswordView struct {
 	operationDone    chan struct{}
 }
 
-func newMasterPasswordView(back func(), workFactor int, estimatorDisabled bool) *masterPasswordView {
-	v := &masterPasswordView{current: widget.NewPasswordEntry(), confirm: widget.NewPasswordEntry(), password: NewPasswordField(estimatorDisabled), message: newText("", bodyStyle), activity: widget.NewActivity()}
-	advanced, workFactorSelect := newScryptAdvanced(workFactor)
+type masterPasswordOptions struct {
+	Back                      func()
+	WorkFactor                int
+	PasswordEstimatorDisabled bool
+}
+
+func newMasterPasswordView(options masterPasswordOptions) *masterPasswordView {
+	v := &masterPasswordView{current: widget.NewPasswordEntry(), confirm: widget.NewPasswordEntry(), password: NewPasswordField(options.PasswordEstimatorDisabled), message: newText("", bodyStyle), activity: widget.NewActivity()}
+	advanced, workFactorSelect := newScryptAdvanced(options.WorkFactor)
 	v.workFactor = workFactorSelect
 	v.message.Hide()
 	v.currentError = newErrorText("Current master password is incorrect.")
 	v.currentError.Hide()
-	v.back = widget.NewButtonWithIcon("", icons.Back, back)
+	v.back = widget.NewButtonWithIcon("", icons.Back, options.Back)
 	v.back.Importance = widget.LowImportance
 	v.submit = widget.NewButton("Change password", nil)
 	v.submit.Importance = widget.HighImportance
@@ -123,7 +129,11 @@ func (a *app) showChangeMasterPassword() {
 		dialog.ShowError(err, a.win)
 		return
 	}
-	v := newMasterPasswordView(func() { a.closeMasterPasswordView(); a.showVaultSettings() }, workFactor, a.passwordEstimatorDisabled())
+	v := newMasterPasswordView(masterPasswordOptions{
+		Back:                      func() { a.closeMasterPasswordView(); a.showVaultSettings() },
+		WorkFactor:                workFactor,
+		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
+	})
 	initialWorkFactor := workFactor
 	a.passwordChange = v
 	v.submit.OnTapped = func() {

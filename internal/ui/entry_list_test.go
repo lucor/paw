@@ -16,18 +16,34 @@ import (
 )
 
 func entryListFixture() EntryListOptions {
-	return EntryListOptions{VaultName: "Personal", Codes: widget.NewLabel("Codes test view"), Settings: widget.NewLabel("Settings test view"), VaultActions: NewVaultActions(func() {}, func() {}, func() {}, func() {}, func() {}), AddEntry: func(EntryKind) {}, AddVault: func() {}, Categories: []EntryCategory{
-		{ID: "all", Label: "All items", Icon: icons.List}, {ID: "login", Label: "Logins", Icon: icons.Login},
-		{ID: "password", Label: "Passwords", Icon: icons.Password}, {ID: "note", Label: "Notes", Icon: icons.Note}, {ID: "ssh", Label: "SSH keys", Icon: icons.SSH},
-	}, Vaults: []VaultChoice{
-		{Name: "Personal", Unlocked: true, Active: true, Open: func() {}}, {Name: "Work", Open: func() {}},
-	}, Entries: []EntryRow{
-		{Title: "GitHub", Subtitle: "dev@example.com", Category: "login", Icon: icons.Login, Open: func() {}},
-		{Title: "Google", Subtitle: "user@gmail.com", Category: "login", Icon: icons.Login, Open: func() {}},
-		{Title: "Home WiFi", Category: "password", Icon: icons.Password, Open: func() {}},
-		{Title: "Production server", Subtitle: "deploy", Category: "ssh", Icon: icons.SSH, Open: func() {}},
-		{Title: "Recovery codes", Category: "note", Icon: icons.Note, Open: func() {}},
-	}}
+	return EntryListOptions{
+		VaultName: "Personal",
+		Codes:     widget.NewLabel("Codes test view"),
+		Settings:  widget.NewLabel("Settings test view"),
+		VaultActions: NewVaultActions(VaultActionsOptions{
+			Settings:   func() {},
+			Audit:      func() {},
+			ExportFile: func() {},
+			Sync:       func() {},
+			Lock:       func() {},
+		}),
+		AddEntry: func(EntryKind) {},
+		AddVault: func() {},
+		Categories: []EntryCategory{
+			{ID: "all", Label: "All items", Icon: icons.List}, {ID: "login", Label: "Logins", Icon: icons.Login},
+			{ID: "password", Label: "Passwords", Icon: icons.Password}, {ID: "note", Label: "Notes", Icon: icons.Note}, {ID: "ssh", Label: "SSH keys", Icon: icons.SSH},
+		},
+		Vaults: []VaultChoice{
+			{Name: "Personal", Unlocked: true, Active: true, Open: func() {}}, {Name: "Work", Open: func() {}},
+		},
+		Entries: []EntryRow{
+			{Title: "GitHub", Subtitle: "dev@example.com", Category: "login", Icon: icons.Login, Open: func() {}},
+			{Title: "Google", Subtitle: "user@gmail.com", Category: "login", Icon: icons.Login, Open: func() {}},
+			{Title: "Home WiFi", Category: "password", Icon: icons.Password, Open: func() {}},
+			{Title: "Production server", Subtitle: "deploy", Category: "ssh", Icon: icons.SSH, Open: func() {}},
+			{Title: "Recovery codes", Category: "note", Icon: icons.Note, Open: func() {}},
+		},
+	}
 }
 
 func TestEntryListGolden(t *testing.T) {

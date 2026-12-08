@@ -55,7 +55,13 @@ func TestVaultHeaderMenus(t *testing.T) {
 	options := entryListFixture()
 	options.VaultName = "A vault with a long display name"
 	called := ""
-	options.VaultActions = NewVaultActions(func() { called = "settings" }, func() { called = "audit" }, func() { called = "export" }, func() { called = "sync" }, func() { called = "lock" })
+	options.VaultActions = NewVaultActions(VaultActionsOptions{
+		Settings:   func() { called = "settings" },
+		Audit:      func() { called = "audit" },
+		ExportFile: func() { called = "export" },
+		Sync:       func() { called = "sync" },
+		Lock:       func() { called = "lock" },
+	})
 	view := NewEntryList(options)
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(320, 540))

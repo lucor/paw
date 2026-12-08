@@ -14,7 +14,10 @@ import (
 
 func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 	test.NewTempApp(t)
-	v := newMasterPasswordView(func() {}, 19, false)
+	v := newMasterPasswordView(masterPasswordOptions{
+		Back:       func() {},
+		WorkFactor: 19,
+	})
 	w := test.NewTempWindow(t, v.view)
 	w.Resize(fyne.NewSize(320, 540))
 	require.Equal(t, "19 — ~512 MiB", v.workFactor.Selected)
@@ -52,7 +55,10 @@ func TestMasterPasswordFormValidationAndClear(t *testing.T) {
 
 func TestMasterPasswordActivityIsCenteredDuringOperation(t *testing.T) {
 	test.NewTempApp(t)
-	v := newMasterPasswordView(func() {}, 18, false)
+	v := newMasterPasswordView(masterPasswordOptions{
+		Back:       func() {},
+		WorkFactor: 18,
+	})
 	w := test.NewTempWindow(t, v.view)
 	w.Resize(fyne.NewSize(400, 640))
 	test.LaidOutObjects(v.view)
