@@ -33,9 +33,20 @@ func (a *app) makeShowItemViewWithBack(item *model.Item, back func()) fyne.Canva
 		dialog.ShowError(err, a.win)
 		return a.main
 	}
-	view, clear, err := newEntryDetailWithHistoryAndAttachments(ctx, item, a.win, back, func() { a.showEditItemView(item, false) }, func() { a.deleteItem(item) }, func() {
-		a.showItemHistory(item.ID, back)
-	}, a.filterDetailByTag, attachments)
+	view, clear, err := newEntryDetailWithClear(ctx, item, a.win, EntryDetailOptions{
+		Back: back,
+		Edit: func() {
+			a.showEditItemView(item, false)
+		},
+		Delete: func() {
+			a.deleteItem(item)
+		},
+		OpenHistory: func() {
+			a.showItemHistory(item.ID, back)
+		},
+		OpenTag:     a.filterDetailByTag,
+		Attachments: attachments,
+	})
 	if err == nil {
 		a.detailClear = clear
 		return view

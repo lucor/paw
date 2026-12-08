@@ -34,7 +34,11 @@ func TestAPIKeyDetailMasksRevealsCopiesAndClearsSecret(t *testing.T) {
 		ExpiryDate: &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2027-01-01"},
 	})
 	require.NoError(t, err)
-	view, clear, err := newEntryDetailWithClear(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, clear, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	texts := strings.Join(auditTexts(view), "\n")
@@ -59,7 +63,12 @@ func TestAPIKeyDetailOmitsEmptyFieldsAndSupportsHistory(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	item, err := model.NewAPIKey("Empty API key", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 	require.NoError(t, err)
-	view, _, err := newHistoricalEntryDetailWithClear(context.Background(), item, window, 1790000000, func() {}, func() {})
+	view, _, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Historical: true,
+		CapturedAt: 1790000000,
+		Back:       func() {},
+		Restore:    func() {},
+	})
 	require.NoError(t, err)
 	texts := strings.Join(auditTexts(view), "\n")
 	require.Contains(t, texts, "History ·")

@@ -92,7 +92,11 @@ func TestEntryDetailUsesFaviconPreview(t *testing.T) {
 	item := detailFixture(t)
 	item.Metadata.Favicon = darkFaviconFixture()
 	window := test.NewTempWindow(t, nil)
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	var preview *iconPreview

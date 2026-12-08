@@ -32,7 +32,11 @@ import (
 )
 
 func newTestEntryDetail(ctx context.Context, item *model.Item, window fyne.Window) (fyne.CanvasObject, error) {
-	view, _, err := newEntryDetailWithClear(ctx, item, window, func() {}, func() {}, func() {})
+	view, _, err := newEntryDetailWithClear(ctx, item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	return view, err
 }
 
@@ -118,7 +122,11 @@ func TestEntryDetailSSHKeyDisclosureAndActions(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	item, credential := sshDetailFixture(t)
 	edited := false
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() { edited = true }, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() { edited = true },
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(430, 926))
@@ -203,7 +211,11 @@ func TestEntryDetailSSHKeyGolden(t *testing.T) {
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			window := test.NewTempWindow(t, nil)
 			item, _ := sshDetailFixture(t)
-			view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(430, 926))
@@ -219,7 +231,11 @@ func TestEntryDetailCredentialsAndActions(t *testing.T) {
 	before, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	back, edited, deleted := false, false, false
-	view, err := NewEntryDetail(context.Background(), item, window, func() { back = true }, func() { edited = true }, func() { deleted = true })
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() { back = true },
+		Edit:   func() { edited = true },
+		Delete: func() { deleted = true },
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(380, 760))
@@ -307,7 +323,11 @@ func TestEntryDetailPasswordAndNote(t *testing.T) {
 				item, err = model.NewNote("Notes", "A private note")
 			}
 			require.NoError(t, err)
-			view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			texts := auditTexts(view)
@@ -345,7 +365,11 @@ func TestEntryDetailOmitsEmptyOptionalFieldsAndPreservesLongNote(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	emptyLogin, err := model.NewLogin("Empty login", "", "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
-	loginView, err := NewEntryDetail(context.Background(), emptyLogin, window, func() {}, func() {}, func() {})
+	loginView, err := NewEntryDetail(context.Background(), emptyLogin, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	loginTexts := auditTexts(loginView)
 	for _, label := range []string{"Username", "Password", "Website", "Verification code", "Notes"} {
@@ -360,7 +384,11 @@ func TestEntryDetailOmitsEmptyOptionalFieldsAndPreservesLongNote(t *testing.T) {
 	require.Equal(t, 1, loginSeparators, "an empty login has only the metadata divider")
 
 	note := detailItemFixture(t, "note")
-	noteView, err := NewEntryDetail(context.Background(), note, window, func() {}, func() {}, func() {})
+	noteView, err := NewEntryDetail(context.Background(), note, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(noteView)
 	var noteBody *widget.Label
@@ -400,7 +428,11 @@ func TestEntryDetailLongNotesUsePreviewFullViewAndCopyOriginal(t *testing.T) {
 				}
 			}
 			require.NoError(t, err)
-			view, clear, err := newEntryDetailWithClear(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, clear, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(360, 520))
@@ -486,7 +518,11 @@ func TestEntryDetailGroupsCustomFieldsAndPreservesItem(t *testing.T) {
 	}))
 	credentials := slices.Clone(item.Credentials)
 
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 700))
@@ -555,7 +591,11 @@ func TestEntryDetailLongCustomFieldsOpenFullValueView(t *testing.T) {
 			{FieldType: cxf.FieldTypeConcealedString, Label: "Hidden multiline", Value: secretValue},
 		},
 	}))
-	view, clear, err := newEntryDetailWithClear(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, clear, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(360, 480))
@@ -630,7 +670,11 @@ func TestEntryDetailLongCustomFieldsAcrossItemCategories(t *testing.T) {
 				Fields: []cxf.EditableField{{FieldType: cxf.FieldTypeString, Label: "Long field", Value: value}},
 			}))
 
-			view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(360, 480))
@@ -767,7 +811,11 @@ func TestEntryDetailHidesUnavailableTOTP(t *testing.T) {
 		raw, err := json.Marshal(credential, json.Deterministic(true))
 		require.NoError(t, err)
 		item.Credentials = append(item.Credentials, raw)
-		view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+		view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+			Back:   func() {},
+			Edit:   func() {},
+			Delete: func() {},
+		})
 		require.NoError(t, err)
 		require.NotContains(t, auditTexts(view), "TOTP")
 		require.NotContains(t, auditTexts(view), "Code unavailable")
@@ -781,7 +829,11 @@ func TestEntryDetailHeaderAndNarrowLayout(t *testing.T) {
 				test.NewTempApp(t).Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 				window := test.NewTempWindow(t, nil)
 				item := detailItemFixture(t, kind)
-				view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+				view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+					Back:   func() {},
+					Edit:   func() {},
+					Delete: func() {},
+				})
 				require.NoError(t, err)
 				window.SetContent(view)
 				window.Resize(fyne.NewSize(320, 640))
@@ -820,7 +872,11 @@ func TestEntryDetailSSHKeyPassphraseAndActions(t *testing.T) {
 	_, credential := sshDetailFixture(t)
 	item, err := model.NewSSHKey("Production server", credential, "key passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	buttons := map[string]*iconButton{}
@@ -868,7 +924,11 @@ func TestEntryDetailSecretsClearWhenVaultLocks(t *testing.T) {
 			var createErr error
 			fyne.DoAndWait(func() {
 				var clear func()
-				view, clear, createErr = newEntryDetailWithClear(ctx, item, window, func() {}, func() {}, func() {})
+				view, clear, createErr = newEntryDetailWithClear(ctx, item, window, EntryDetailOptions{
+					Back:   func() {},
+					Edit:   func() {},
+					Delete: func() {},
+				})
 				if createErr != nil {
 					return
 				}
@@ -943,7 +1003,11 @@ func TestEntryDetailGolden(t *testing.T) {
 				app := test.NewTempApp(t)
 				app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 				window := test.NewTempWindow(t, nil)
-				view, err := NewEntryDetail(context.Background(), detailItemFixture(t, kind), window, func() {}, func() {}, func() {})
+				view, err := NewEntryDetail(context.Background(), detailItemFixture(t, kind), window, EntryDetailOptions{
+					Back:   func() {},
+					Edit:   func() {},
+					Delete: func() {},
+				})
 				require.NoError(t, err)
 				window.SetContent(view)
 				window.Resize(fyne.NewSize(430, 926))
@@ -1035,7 +1099,13 @@ func TestEntryDetailTagButtonOpensTagFilter(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	main := container.NewVScroll(list)
 	a := &app{win: window, main: main, filter: map[string]*vaultFilterOptions{"current": filter}, vaultID: "current", filterListByTag: setTagFilter}
-	view, _, err := newEntryDetailWithHistory(context.Background(), item, window, func() {}, func() {}, func() {}, func() {}, a.filterDetailByTag)
+	view, _, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:        func() {},
+		Edit:        func() {},
+		Delete:      func() {},
+		OpenHistory: func() {},
+		OpenTag:     a.filterDetailByTag,
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	var button *widget.Button
@@ -1116,7 +1186,11 @@ func TestEntryDetailSSHKeyNarrowAndRevealBehavior(t *testing.T) {
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			window := test.NewTempWindow(t, nil)
 			item, _ := sshDetailFixture(t)
-			view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(320, 640))
@@ -1217,7 +1291,11 @@ func TestEntryDetailMetadataRowsHaveCompactSpacing(t *testing.T) {
 			window := test.NewTempWindow(t, nil)
 			item := detailItemFixture(t, kind)
 			createdBefore, modifiedBefore := *item.CreationAt, *item.ModifiedAt
-			view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+			view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+				Back:   func() {},
+				Edit:   func() {},
+				Delete: func() {},
+			})
 			require.NoError(t, err)
 			window.SetContent(view)
 			window.Resize(fyne.NewSize(430, 640))
@@ -1256,7 +1334,11 @@ func TestEntryDetailOmitsMissingTimestamps(t *testing.T) {
 	item.CreationAt = nil
 	item.ModifiedAt = nil
 	window := test.NewTempWindow(t, nil)
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	require.NotContains(t, auditTexts(view), "Created · ")
 	require.NotContains(t, auditTexts(view), "Modified · ")
@@ -1269,7 +1351,11 @@ func TestEntryDetailLongNotePreviewKeepsMetadataAtBottom(t *testing.T) {
 	item, err := model.NewNote("Long note", content)
 	require.NoError(t, err)
 	setDetailFixtureDates(item)
-	view, err := NewEntryDetail(context.Background(), item, window, func() {}, func() {}, func() {})
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back:   func() {},
+		Edit:   func() {},
+		Delete: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(430, 640))

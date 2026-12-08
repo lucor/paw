@@ -25,12 +25,22 @@ func TestEntryDetailHistoryActionUsesExistingMetadataFooter(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	item := detailFixture(t)
 	item.Tags = []string{"Personal", "work"}
-	view, _, err := newEntryDetailWithHistory(context.Background(), item, window, func() {}, func() {}, func() {}, func() {}, nil)
+	view, _, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:        func() {},
+		Edit:        func() {},
+		Delete:      func() {},
+		OpenHistory: func() {},
+	})
 	require.NoError(t, err)
 	require.Nil(t, detailButton(view, "History"))
 
 	addHistorySnapshotForUI(t, item)
-	view, _, err = newEntryDetailWithHistory(context.Background(), item, window, func() {}, func() {}, func() {}, func() {}, nil)
+	view, _, err = newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:        func() {},
+		Edit:        func() {},
+		Delete:      func() {},
+		OpenHistory: func() {},
+	})
 	require.NoError(t, err)
 	window.SetContent(view)
 	historyButton := detailButton(view, "History")
@@ -57,6 +67,28 @@ func TestEntryDetailHistoryActionUsesExistingMetadataFooter(t *testing.T) {
 		}
 	}
 	require.True(t, foundFooter, "History action shares the Created/Modified footer")
+}
+
+func TestEntryDetailCurrentPresentationWithRestoreOption(t *testing.T) {
+	test.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	item := detailFixture(t)
+	addHistorySnapshotForUI(t, item)
+	view, clear, err := newEntryDetailWithClear(context.Background(), item, window, EntryDetailOptions{
+		Back:        func() {},
+		Edit:        func() {},
+		Delete:      func() {},
+		OpenHistory: func() {},
+		CapturedAt:  1705055040,
+		Restore:     func() {},
+	})
+	require.NoError(t, err)
+	t.Cleanup(clear)
+	window.SetContent(view)
+	require.NotNil(t, detailIconButton(view, "Entry actions"))
+	require.NotNil(t, detailButton(view, "History"))
+	require.Nil(t, detailButton(view, "Restore"))
+	require.NotContains(t, strings.Join(auditTexts(view), "\n"), "History · ")
 }
 
 func TestItemHistoryListDisplaysNewestFirstAndOpensSelectedEntry(t *testing.T) {
@@ -105,7 +137,12 @@ func TestHistoricalItemDetailReusesSupportedItemPresentation(t *testing.T) {
 			var historical model.Item
 			require.NoError(t, json.Unmarshal(data, &historical))
 			capturedAt := uint64(1705055040)
-			view, clear, err := newHistoricalEntryDetailWithClear(context.Background(), &historical, window, capturedAt, func() {}, func() {})
+			view, clear, err := newEntryDetailWithClear(context.Background(), &historical, window, EntryDetailOptions{
+				Historical: true,
+				CapturedAt: capturedAt,
+				Back:       func() {},
+				Restore:    func() {},
+			})
 			require.NoError(t, err)
 			t.Cleanup(clear)
 			window.SetContent(view)

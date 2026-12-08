@@ -22,9 +22,22 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// EntryDetailOptions configures the entry detail view and its available actions.
+type EntryDetailOptions struct {
+	Back        func()
+	Edit        func()
+	Delete      func()
+	OpenHistory func()
+	OpenTag     func(string)
+	Attachments *attachmentDetailActions
+	Historical  bool
+	CapturedAt  uint64
+	Restore     func()
+}
+
 // NewEntryDetail displays the CXF credentials of a supported entry.
-func NewEntryDetail(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry func()) (fyne.CanvasObject, error) {
-	view, clear, err := newEntryDetailWithClear(ctx, item, window, back, edit, deleteEntry)
+func NewEntryDetail(ctx context.Context, item *model.Item, window fyne.Window, options EntryDetailOptions) (fyne.CanvasObject, error) {
+	view, clear, err := newEntryDetailWithClear(ctx, item, window, options)
 	if err == nil {
 		if done := ctx.Done(); done != nil {
 			go func() {
@@ -36,35 +49,12 @@ func NewEntryDetail(ctx context.Context, item *model.Item, window fyne.Window, b
 	return view, err
 }
 
-// newEntryDetailWithClear builds a current item detail and returns its secret-clearing function.
-func newEntryDetailWithClear(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry func()) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, nil, nil, nil, nil)
-}
-
-// newEntryDetailWithHistory builds an item detail with history and tag actions.
-func newEntryDetailWithHistory(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry, openHistory func(), openTag func(string)) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithHistoryAndAttachments(ctx, item, window, back, edit, deleteEntry, openHistory, openTag, nil)
-}
-
-// newEntryDetailWithHistoryAndAttachments builds an item detail with its available attachment actions.
-func newEntryDetailWithHistoryAndAttachments(ctx context.Context, item *model.Item, window fyne.Window, back, edit, deleteEntry, openHistory func(), openTag func(string), attachments *attachmentDetailActions) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, edit, deleteEntry, false, 0, openHistory, nil, openTag, attachments)
-}
-
-// newHistoricalEntryDetailWithClear builds a read-only historical item detail.
-func newHistoricalEntryDetailWithClear(ctx context.Context, item *model.Item, window fyne.Window, capturedAt uint64, back, restore func()) (fyne.CanvasObject, func(), error) {
-	return newEntryDetailWithActions(ctx, item, window, back, nil, nil, true, capturedAt, nil, restore, nil, nil)
-}
-
-// newEntryDetailWithActions builds a current or historical item detail with the supplied actions.
-func newEntryDetailWithActions(
+// newEntryDetailWithClear builds an item detail and returns its secret-clearing function.
+func newEntryDetailWithClear(
 	ctx context.Context,
 	item *model.Item,
 	window fyne.Window,
-	back, edit, deleteEntry func(),
-	historical bool,
-	capturedAt uint64,
-	openHistory, restore func(), openTag func(string), attachments *attachmentDetailActions,
+	options EntryDetailOptions,
 ) (fyne.CanvasObject, func(), error) {
 	if err := item.Validate(); err != nil {
 		return nil, nil, err
@@ -161,8 +151,8 @@ func newEntryDetailWithActions(
 			appendDetailSection(&bodyObjects, newDetailMultilineField("Notes", noteValue, copyNotes))
 		}
 	}
-	if attachments != nil && !historical {
-		appendDetailSection(&bodyObjects, newAttachmentDetailSection(window, *attachments))
+	if options.Attachments != nil && !options.Historical {
+		appendDetailSection(&bodyObjects, newAttachmentDetailSection(window, *options.Attachments))
 	}
 	customFields, customSecrets := detailCustomFields(decoded.CustomFields, openFullValue)
 	clearSensitive = append(clearSensitive, customSecrets...)
@@ -182,33 +172,33 @@ func newEntryDetailWithActions(
 			}
 		})
 	}
-	backButton := newIconButton("Back", icons.Back, func() { clear(); back() })
+	backButton := newIconButton("Back", icons.Back, func() { clear(); options.Back() })
 	backButton.Importance = widget.LowImportance
 	title := newText(item.Title, titleStyle)
 	title.Truncation = fyne.TextTruncateEllipsis
 	headerTitle := container.NewBorder(nil, nil, container.NewPadded(newEntryIcon(resource)), nil, title)
 	var trailing fyne.CanvasObject
-	if historical {
-		restoreButton := widget.NewButton("Restore", restore)
+	if options.Historical {
+		restoreButton := widget.NewButton("Restore", options.Restore)
 		restoreButton.Importance = widget.HighImportance
 		trailing = restoreButton
 	} else {
 		more := newIconButton("Entry actions", icons.More, nil)
 		more.Importance = widget.LowImportance
-		editItem := fyne.NewMenuItem("Edit entry", edit)
+		editItem := fyne.NewMenuItem("Edit entry", options.Edit)
 		editItem.Icon = icons.Edit
-		deleteItem := fyne.NewMenuItem("Delete entry", deleteEntry)
+		deleteItem := fyne.NewMenuItem("Delete entry", options.Delete)
 		deleteItem.Icon = icons.Delete
 		more.OnTapped = func() {
 			widget.ShowPopUpMenuAtRelativePosition(fyne.NewMenu("", editItem, fyne.NewMenuItemSeparator(), deleteItem), window.Canvas(), fyne.NewPos(0, more.Size().Height), more)
 		}
-		editItem.Action = func() { clear(); edit() }
-		deleteItem.Action = func() { clear(); deleteEntry() }
+		editItem.Action = func() { clear(); options.Edit() }
+		deleteItem.Action = func() { clear(); options.Delete() }
 		trailing = more
 	}
 	header := newPageHeader(backButton, headerTitle, trailing)
-	if historical {
-		historyContext := newText("History · "+formatDetailTimestamp(capturedAt), captionStyle)
+	if options.Historical {
+		historyContext := newText("History · "+formatDetailTimestamp(options.CapturedAt), captionStyle)
 		historyContext.Alignment = fyne.TextAlignTrailing
 		header = container.NewVBox(
 			header,
@@ -227,9 +217,9 @@ func newEntryDetailWithActions(
 		dates = append(dates, date.label+" · "+value)
 	}
 	var footerAction fyne.CanvasObject
-	if !historical {
-		if history, err := item.History(); err == nil && len(history.Entries) > 0 && openHistory != nil {
-			historyButton := widget.NewButtonWithIcon("History", theme.HistoryIcon(), openHistory)
+	if !options.Historical {
+		if history, err := item.History(); err == nil && len(history.Entries) > 0 && options.OpenHistory != nil {
+			historyButton := widget.NewButtonWithIcon("History", theme.HistoryIcon(), options.OpenHistory)
 			historyButton.Importance = widget.LowImportance
 			footerAction = historyButton
 		}
@@ -239,8 +229,8 @@ func newEntryDetailWithActions(
 		tagButtons := make([]fyne.CanvasObject, 0, len(item.Tags))
 		for _, tag := range item.Tags {
 			button := widget.NewButton(tag, func() {
-				if openTag != nil {
-					openTag(tag)
+				if options.OpenTag != nil {
+					options.OpenTag(tag)
 				}
 			})
 			button.Importance = widget.LowImportance

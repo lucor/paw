@@ -384,7 +384,11 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	for _, item := range []*model.Item{login, password, note, sshItem} {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		view, clear, err := newEntryDetailWithClear(ctx, item, window, func() {}, func() {}, func() {})
+		view, clear, err := newEntryDetailWithClear(ctx, item, window, EntryDetailOptions{
+			Back:   func() {},
+			Edit:   func() {},
+			Delete: func() {},
+		})
 		if err != nil {
 			return err
 		}

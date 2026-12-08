@@ -122,10 +122,15 @@ func (a *app) showHistoricalItemDetail(itemID string, index int, expected model.
 	a.closeItemDetail()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.detailCancel = cancel
-	view, clear, err := newHistoricalEntryDetailWithClear(ctx, &item, a.win, expected.CapturedAt, func() {
-		a.showItemHistory(itemID, itemBack)
-	}, func() {
-		a.confirmItemHistoryRestore(itemID, index, expected, itemBack)
+	view, clear, err := newEntryDetailWithClear(ctx, &item, a.win, EntryDetailOptions{
+		Historical: true,
+		CapturedAt: expected.CapturedAt,
+		Back: func() {
+			a.showItemHistory(itemID, itemBack)
+		},
+		Restore: func() {
+			a.confirmItemHistoryRestore(itemID, index, expected, itemBack)
+		},
 	})
 	if err != nil {
 		a.closeItemDetail()
