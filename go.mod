@@ -20,7 +20,7 @@ require (
 	go.lucor.dev/favicon v0.2.0
 	go.lucor.dev/zxcvbn v0.1.0
 	golang.design/x/clipboard v0.11.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.47.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
