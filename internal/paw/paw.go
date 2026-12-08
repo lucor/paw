@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"strconv"
+	"strings"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -17,9 +19,69 @@ import (
 const (
 	ID            = "dev.lucor.paw"
 	ServicePrefix = "paw/"
+	// ScryptWorkFactorMin is the minimum supported age scrypt work factor.
+	ScryptWorkFactorMin = 18
+	// ScryptWorkFactorDefault is Paw's default age scrypt work factor.
+	ScryptWorkFactorDefault = 18
+	// ScryptWorkFactorMax is the maximum supported age scrypt work factor.
+	ScryptWorkFactorMax = 22
 	// UserAgentFaviconDownloader is the UserAgent user by the favicon downloader
 	UserAgentFaviconDownloader = "Paw/1.0 (+https://paw.pm/paw-favicon-downloader)"
 )
+
+// ValidateScryptWorkFactor reports whether workFactor is within Paw's supported range.
+func ValidateScryptWorkFactor(workFactor int) error {
+	if workFactor < ScryptWorkFactorMin || workFactor > ScryptWorkFactorMax {
+		return fmt.Errorf("scrypt work factor must be between %d and %d", ScryptWorkFactorMin, ScryptWorkFactorMax)
+	}
+	return nil
+}
+
+// NewScryptRecipient creates an age scrypt recipient with a validated work factor.
+func NewScryptRecipient(password string, workFactor int) (*age.ScryptRecipient, error) {
+	if err := ValidateScryptWorkFactor(workFactor); err != nil {
+		return nil, err
+	}
+	recipient, err := age.NewScryptRecipient(password)
+	if err != nil {
+		return nil, err
+	}
+	recipient.SetWorkFactor(workFactor)
+	return recipient, nil
+}
+
+// ReadScryptWorkFactor reads the scrypt work factor from an armored age file header.
+// The extracted value is unauthenticated metadata and must not be trusted as proof
+// that the header is valid or decryptable.
+func ReadScryptWorkFactor(r io.Reader) (int, error) {
+	header, err := age.ExtractHeader(armor.NewReader(r))
+	if err != nil {
+		return 0, fmt.Errorf("read age header: %w", err)
+	}
+	var stanzaLine string
+	stanzaCount := 0
+	for _, line := range strings.Split(string(header), "\n") {
+		if strings.HasPrefix(line, "-> ") {
+			stanzaCount++
+			stanzaLine = line
+		}
+	}
+	if stanzaCount != 1 {
+		return 0, fmt.Errorf("expected one age recipient stanza, found %d", stanzaCount)
+	}
+	args := strings.Fields(strings.TrimPrefix(stanzaLine, "-> "))
+	if len(args) != 3 || args[0] != "scrypt" {
+		return 0, fmt.Errorf("invalid scrypt recipient stanza")
+	}
+	workFactor, err := strconv.Atoi(args[2])
+	if err != nil || strconv.Itoa(workFactor) != args[2] {
+		return 0, fmt.Errorf("invalid scrypt work factor")
+	}
+	if err := ValidateScryptWorkFactor(workFactor); err != nil {
+		return 0, err
+	}
+	return workFactor, nil
+}
 
 var (
 	// BuildVersion allow to set the version at link time
