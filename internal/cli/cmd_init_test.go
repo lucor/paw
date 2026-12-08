@@ -4,12 +4,60 @@
 package cli
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	urfave "github.com/urfave/cli/v3"
+
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 )
+
+func TestInitScryptWorkFactorFlag(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "default", args: []string{"init", "personal"}, want: paw.ScryptWorkFactorDefault},
+		{name: "explicit", args: []string{"init", "--scrypt-work-factor", "19", "personal"}, want: 19},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var factor int
+			constructor := func(base *command) *urfave.Command {
+				cmd := newInitCommand(base)
+				cmd.Action = func(_ context.Context, c *urfave.Command) error {
+					factor = c.Int("scrypt-work-factor")
+					return nil
+				}
+				return cmd
+			}
+			_, _, err := executeSubcommand(t, tt.args, constructor, &command{}, "")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, factor)
+		})
+	}
+}
+
+func TestInitRejectsInvalidScryptWorkFactorBeforePasswordPrompt(t *testing.T) {
+	for _, workFactor := range []string{"0", "17", "23"} {
+		t.Run(workFactor, func(t *testing.T) {
+			var stderr strings.Builder
+			prompter := newPrompter(strings.NewReader(""), &stderr)
+			prompted := false
+			prompter.readPassword = func() ([]byte, error) {
+				prompted = true
+				return nil, nil
+			}
+			base := &command{prompter: prompter, out: &stderr, errOut: &stderr}
+			_, _, err := executeSubcommand(t, []string{"init", "--scrypt-work-factor", workFactor, "personal"}, newInitCommand, base, "")
+			require.ErrorContains(t, err, "scrypt work factor must be between")
+			require.False(t, prompted)
+		})
+	}
+}
 
 func TestInitCreatesVaultWithoutExtraOutput(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())

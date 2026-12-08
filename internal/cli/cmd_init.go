@@ -7,6 +7,8 @@ import (
 	"context"
 
 	urfave "github.com/urfave/cli/v3"
+
+	"go.lucor.dev/paw/internal/paw"
 )
 
 // InitCmd initializes a vault
@@ -19,9 +21,17 @@ type InitCmd struct {
 func newInitCommand(base *command) *urfave.Command {
 	cmd := &InitCmd{command: base}
 	c := &urfave.Command{
-		Name:         "init",
-		Usage:        "Initialize a vault",
-		ArgsUsage:    "NAME",
+		Name:      "init",
+		Usage:     "Initialize a vault",
+		ArgsUsage: "NAME",
+		Flags: []urfave.Flag{
+			&urfave.IntFlag{
+				Name:      "scrypt-work-factor",
+				Value:     paw.ScryptWorkFactorDefault,
+				Usage:     "Scrypt work factor (18-22); higher values require more memory and processing",
+				Validator: paw.ValidateScryptWorkFactor,
+			},
+		},
 		Before:       cmd.Validate,
 		Action:       cmd.Run,
 		OnUsageError: onUsageError,
@@ -39,14 +49,14 @@ func (cmd *InitCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 }
 
 // Run initializes a new vault using the supplied command input.
-func (cmd *InitCmd) Run(ctx context.Context, _ *urfave.Command) error {
+func (cmd *InitCmd) Run(ctx context.Context, c *urfave.Command) error {
 	base := cmd.command
 	s := base.storage
 	password, err := cmd.prompter.askPasswordWithConfirm()
 	if err != nil {
 		return err
 	}
-	_, err = s.CreateVault(cmd.vaultName, password)
+	_, err = s.CreateVaultWithWorkFactor(cmd.vaultName, password, c.Int("scrypt-work-factor"))
 	if err != nil {
 		return err
 	}
