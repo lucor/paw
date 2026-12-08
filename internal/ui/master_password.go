@@ -137,7 +137,7 @@ func (a *app) showChangeMasterPassword() {
 		v.operationDone = make(chan struct{})
 		done := v.operationDone
 		go func() {
-			err := a.storage.ChangeMasterPassword(ctx, id, current, next)
+			err := a.storage.ChangeMasterPassword(ctx, id, current, next, nil)
 			fyne.Do(func() {
 				defer close(done)
 				if err == nil && a.vault != nil && a.vaultID == id {

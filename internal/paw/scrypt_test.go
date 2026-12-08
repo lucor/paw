@@ -43,13 +43,16 @@ func TestReadScryptWorkFactor(t *testing.T) {
 		wantErr    string
 	}{
 		{name: "minimum", header: staticScryptHeader("18"), wantFactor: 18},
+		{name: "lower boundary", header: staticScryptHeader("1"), wantFactor: 1},
+		{name: "existing low work factor", header: staticScryptHeader("10"), wantFactor: 10},
 		{name: "maximum", header: staticScryptHeader("22"), wantFactor: 22},
 		{name: "missing argument", header: staticScryptHeaderWithStanza("scrypt AAAAAAAAAAAAAAAAAAAAAA"), wantError: true},
 		{name: "extra argument", header: staticScryptHeaderWithStanza("scrypt AAAAAAAAAAAAAAAAAAAAAA 18 extra"), wantError: true},
 		{name: "malformed integer", header: staticScryptHeader("eighteen"), wantError: true},
 		{name: "noncanonical integer", header: staticScryptHeader("018"), wantError: true},
-		{name: "below range", header: staticScryptHeader("17"), wantError: true},
-		{name: "above range", header: staticScryptHeader("23"), wantError: true},
+		{name: "zero", header: staticScryptHeader("0"), wantError: true},
+		{name: "negative", header: staticScryptHeader("-1"), wantError: true},
+		{name: "above upper boundary", header: staticScryptHeader("23"), wantError: true},
 		{name: "wrong recipient type", header: staticScryptHeaderWithStanza("x25519 key"), wantError: true},
 		{name: "ambiguous recipients", header: staticScryptHeaderWithStanza("scrypt AAAAAAAAAAAAAAAAAAAAAA 18\nAA\n-> scrypt AAAAAAAAAAAAAAAAAAAAAA 18"), wantError: true, wantErr: "expected one age recipient stanza, found 2"},
 		{name: "malformed age header", header: armorStaticHeader("not an age header\n"), wantError: true},

@@ -28,8 +28,32 @@ func (s *FileStorage) loadVaultKey(vaultID, password string) (*paw.Key, error) {
 	return loadKeyFromRoot(root, scryptIdentityPath(), password)
 }
 
+// VaultScryptWorkFactor reads the unauthenticated scrypt work factor from a vault identity.
+func (s *FileStorage) VaultScryptWorkFactor(id string) (int, error) {
+	root, err := s.openVaultRoot(id)
+	if err != nil {
+		return 0, fmt.Errorf("could not open vault identity directory: %w", err)
+	}
+	defer root.Close()
+	reader, err := openIdentityFile(root, scryptIdentityPath())
+	if err != nil {
+		return 0, err
+	}
+	defer reader.Close()
+	return paw.ReadScryptWorkFactor(reader)
+}
+
 // loadKeyFromRoot decrypts one post-quantum identity file.
 func loadKeyFromRoot(root *os.Root, path, password string) (*paw.Key, error) {
+	reader, err := openIdentityFile(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return paw.LoadKey(password, reader)
+}
+
+func openIdentityFile(root *os.Root, path string) (*os.File, error) {
 	info, err := root.Lstat(path)
 	if err != nil {
 		return nil, fmt.Errorf("could not inspect vault identity: %w", err)
@@ -41,6 +65,5 @@ func loadKeyFromRoot(root *os.Root, path, password string) (*paw.Key, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not read vault identity: %w", err)
 	}
-	defer reader.Close()
-	return paw.LoadKey(password, reader)
+	return reader, nil
 }

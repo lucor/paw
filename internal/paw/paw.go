@@ -74,11 +74,8 @@ func ReadScryptWorkFactor(r io.Reader) (int, error) {
 		return 0, fmt.Errorf("invalid scrypt recipient stanza")
 	}
 	workFactor, err := strconv.Atoi(args[2])
-	if err != nil || strconv.Itoa(workFactor) != args[2] {
+	if err != nil || workFactor < 1 || workFactor > ScryptWorkFactorMax || strconv.Itoa(workFactor) != args[2] {
 		return 0, fmt.Errorf("invalid scrypt work factor")
-	}
-	if err := ValidateScryptWorkFactor(workFactor); err != nil {
-		return 0, err
 	}
 	return workFactor, nil
 }

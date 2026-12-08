@@ -72,7 +72,10 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	require.Len(t, loadedVault.Accounts[0].Items, 2)
 	keyString := vault.Key().String()
 	nextPassword := "e\u0301 new\tsecret "
-	require.NoError(t, reopened.ChangeMasterPassword(context.Background(), id, password, nextPassword))
+	require.NoError(t, reopened.ChangeMasterPassword(context.Background(), id, password, nextPassword, nil))
+	workFactor, err := reopened.VaultScryptWorkFactor(id)
+	require.NoError(t, err)
+	require.Equal(t, 10, workFactor)
 	_, err = reopened.LoadVaultKey(id, password)
 	require.Error(t, err, "the previous master password must stop unlocking after rotation")
 	newKey, err := reopened.LoadVaultKey(id, nextPassword)

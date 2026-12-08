@@ -17,7 +17,14 @@ import (
 var ErrIncorrectMasterPassword = errors.New("current master password is incorrect")
 
 // ChangeMasterPassword atomically replaces the password protection of the existing key.
-func (s *FileStorage) ChangeMasterPassword(ctx context.Context, id, current, next string) error {
+// A nil workFactor preserves the authenticated identity's work factor; a non-nil
+// value explicitly requests a new work factor.
+func (s *FileStorage) ChangeMasterPassword(ctx context.Context, id, current, next string, workFactor *int) error {
+	if workFactor != nil {
+		if err := paw.ValidateScryptWorkFactor(*workFactor); err != nil {
+			return err
+		}
+	}
 	if !isVaultID(id) {
 		return fmt.Errorf("invalid vault ID")
 	}
@@ -37,9 +44,23 @@ func (s *FileStorage) ChangeMasterPassword(ctx context.Context, id, current, nex
 		return fmt.Errorf("open protected key directory: %w", err)
 	}
 	defer root.Close()
-	reader, err := root.Open(scryptIdentityPath())
+	reader, err := openIdentityFile(root, scryptIdentityPath())
 	if err != nil {
 		return fmt.Errorf("read protected vault key: %w", err)
+	}
+	selectedFactor := 0
+	if workFactor != nil {
+		selectedFactor = *workFactor
+	} else {
+		selectedFactor, err = paw.ReadScryptWorkFactor(reader)
+		if err != nil {
+			_ = reader.Close()
+			return fmt.Errorf("read protected vault key work factor: %w", err)
+		}
+		if _, err := reader.Seek(0, io.SeekStart); err != nil {
+			_ = reader.Close()
+			return fmt.Errorf("read protected vault key: %w", err)
+		}
 	}
 	key, readErr := paw.LoadKey(current, reader)
 	closeErr := reader.Close()
@@ -54,7 +75,12 @@ func (s *FileStorage) ChangeMasterPassword(ctx context.Context, id, current, nex
 		return err
 	}
 	if err := atomicWrite(root, scryptIdentityPath(), func(w io.Writer) error {
-		if err := key.WriteWrapped(w, next); err != nil {
+		recipient, err := age.NewScryptRecipient(next)
+		if err != nil {
+			return err
+		}
+		recipient.SetWorkFactor(selectedFactor)
+		if err := key.WriteEncrypted(w, recipient); err != nil {
 			return err
 		}
 		return ctx.Err()
