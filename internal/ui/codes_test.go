@@ -4,7 +4,6 @@
 package ui
 
 import (
-	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"regexp"
@@ -29,14 +28,12 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 		t.Run(codeCountLabel(count), func(t *testing.T) {
 			application := test.NewTempApp(t)
 			window := test.NewTempWindow(t, nil)
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
 			opener := &testCodeEntryOpener{}
 			entries := make([]codesEntry, count)
 			for index := range entries {
 				entries[index] = codesEntry{Title: "GitHub", Username: "dev@example.com", ItemID: fmt.Sprintf("entry-%d", index), Icon: icons.Globe, Credential: testTOTPCredential()}
 			}
-			view := newCodesView(ctx, entries, opener)
+			view := newCodesView(t.Context(), entries, opener)
 			window.SetContent(view.View)
 			window.Resize(fyne.NewSize(440, 720))
 			require.Contains(t, auditTexts(view.View), codeCountLabel(count))
@@ -78,9 +75,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 
 func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	test.NewTempApp(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	codes := newCodesView(ctx, []codesEntry{{Title: "GitHub", Credential: testTOTPCredential()}}, nil)
+	codes := newCodesView(t.Context(), []codesEntry{{Title: "GitHub", Credential: testTOTPCredential()}}, nil)
 	options := entryListFixture()
 	options.Codes = codes.View
 	view := NewEntryList(options)
@@ -116,9 +111,7 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 
 func TestCodesViewEmptyState(t *testing.T) {
 	app := test.NewTempApp(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	view := newCodesView(ctx, nil, nil)
+	view := newCodesView(t.Context(), nil, nil)
 	window := test.NewTempWindow(t, view.View)
 	window.Resize(fyne.NewSize(440, 720))
 	window.Show()
@@ -149,9 +142,7 @@ func TestCodesViewNarrowLayout(t *testing.T) {
 		t.Run(variantName(variant), func(t *testing.T) {
 			app := test.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			view := newCodesView(ctx, []codesEntry{{
+			view := newCodesView(t.Context(), []codesEntry{{
 				Title:    "A very long verification service name that should wrap safely",
 				Username: "a.very.long.account.name@example.test", Icon: icons.Globe,
 				Credential: testTOTPCredential(),
@@ -215,6 +206,7 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	require.NoError(t, store.StoreItem(firstVault, secondLogin))
 	require.NoError(t, store.StoreItem(secondVault, workLogin))
 	application := &app{win: window, main: container.NewVScroll(container.NewVBox()), storage: store, filter: make(map[string]*vaultFilterOptions), unlockedVault: map[string]*model.Vault{}}
+	t.Cleanup(func() { fyne.DoAndWait(application.closeCodesView) })
 	application.setVaultView(firstVault, firstVault.Accounts[0].ID)
 	firstCodes := application.codesView
 	require.Len(t, firstCodes.displays, 1, "entries without TOTP are excluded")

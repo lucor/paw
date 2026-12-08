@@ -149,6 +149,7 @@ func openFunctionalEditor(t *testing.T, item *model.Item) (*app, *storage.FileSt
 		unlockedVault: make(map[string]*model.Vault),
 	}
 	t.Cleanup(func() { fyne.DoAndWait(a.closeItemDetail) })
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
 	fyne.DoAndWait(func() { a.showEditItemView(item, false) })
 	return a, store, vault, window
 }
