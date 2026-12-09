@@ -12,12 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - all: add support for API key items ([#18](https://github.com/lucor/paw/issues/18)).
 - feat(cli,ui): add configurable scrypt work factor #30
 - feat(cli,ui): support hybrid post-quantum SSH keys #32
+- feat(cli,ui): add SSH key comment support
 
 ### Changed
 
 - cli: simplify optional field handling and interactive prompts.
 - cli: remove the legacy `sync --reconcile` mode.
 - chore: replace the icon generation script with a Go command.
+- fix(cli)!: standardize built-in field selectors
 
 ### Fixed
 
