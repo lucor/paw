@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -108,9 +109,57 @@ func TestCompositeSSHKeyCXFRoundTrip(t *testing.T) {
 
 	privatePEM, authorizedKey, fingerprint, err := FormatSSHKey(stored)
 	require.NoError(t, err)
-	require.Equal(t, string(ssh.MarshalAuthorizedKey(wantPublic)), authorizedKey)
+	parsed, parsedComment, _, rest, err := ssh.ParseAuthorizedKey([]byte(authorizedKey))
+	require.NoError(t, err)
+	require.Equal(t, wantPublic.Marshal(), parsed.Marshal())
+	require.Equal(t, comment, parsedComment)
+	require.Empty(t, rest)
 	require.Equal(t, ssh.FingerprintSHA256(wantPublic), fingerprint)
 	openSSHKey, err := ssh.ParseRawPrivateKey([]byte(privatePEM))
 	require.NoError(t, err)
 	require.True(t, key.Equal(openSSHKey), "OpenSSH private key differs from the original")
+}
+
+func TestSSHKeyCommentFormatting(t *testing.T) {
+	key := validTestSSHKey(t)
+	private, _, fingerprint, err := FormatSSHKey(key)
+	require.NoError(t, err)
+	wantKey, err := ssh.ParseRawPrivateKey([]byte(private))
+	require.NoError(t, err)
+	for _, comment := range []string{"", "deploy@example", "部署 鍵", "bad\nline", "bad\u2028line", string([]byte{0xff})} {
+		key.KeyComment = comment
+		original := key
+		gotPrivate, public, gotFingerprint, err := FormatSSHKey(key)
+		require.NoError(t, err)
+		require.Equal(t, original, key)
+		require.Equal(t, 1, strings.Count(public, "\n"))
+		require.True(t, strings.HasSuffix(public, "\n"))
+		_, gotComment, _, rest, err := ssh.ParseAuthorizedKey([]byte(public))
+		require.NoError(t, err)
+		if ValidateSSHKeyComment(comment) != nil {
+			require.Empty(t, gotComment)
+		} else {
+			require.Equal(t, comment, gotComment)
+		}
+		require.Empty(t, rest)
+		require.Equal(t, fingerprint, gotFingerprint)
+		parsedPrivate, err := ssh.ParseRawPrivateKey([]byte(gotPrivate))
+		require.NoError(t, err)
+		require.Equal(t, wantKey, parsedPrivate)
+	}
+	key.KeyComment = "  deployment !  "
+	_, public, _, err := FormatSSHKey(key)
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(public, "   deployment !  \n"))
+}
+
+func TestValidateSSHKeyComment(t *testing.T) {
+	for _, comment := range []string{"", "  punctuation !@#  ", "部署\u00a0鍵", strings.Repeat("a", 10000)} {
+		require.NoError(t, ValidateSSHKeyComment(comment))
+	}
+	for _, comment := range []string{"a\tb", "a\nb", "a\rb", "a\x00b", "a\x7fb", "a\u0085b", "a\u2028b", "a\u2029b", string([]byte{0xff})} {
+		err := ValidateSSHKeyComment(comment)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), comment)
+	}
 }

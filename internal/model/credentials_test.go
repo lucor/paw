@@ -293,6 +293,47 @@ func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {
 	require.Len(t, appended.Credentials, 1)
 }
 
+func TestSetSSHKeyCommentPreservesCredential(t *testing.T) {
+	item := &Item{Credentials: []jsontext.Value{
+		jsontext.Value(`{"type":"note","content":"keep"}`),
+		jsontext.Value(`{ "type":"ssh-key", "keyComment":"old", "privateKey":"key", "creationDate":{"value":"date","future":true}, "extensions":[{"x":1}], "future":{"nested":true} }`),
+	}}
+	original := append(jsontext.Value(nil), item.Credentials[1]...)
+	require.NoError(t, item.SetSSHKeyComment(1, "old"))
+	require.Equal(t, original, item.Credentials[1])
+	for _, invalid := range []string{"bad\nline", "bad\r", "bad\x00", "bad\u2029", string([]byte{0xff})} {
+		err := item.SetSSHKeyComment(1, invalid)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), invalid)
+		require.Equal(t, original, item.Credentials[1])
+	}
+	require.Error(t, item.SetSSHKeyComment(-1, "x"))
+	require.Error(t, item.SetSSHKeyComment(2, "x"))
+	require.Error(t, item.SetSSHKeyComment(0, "x"))
+	for _, comment := range []string{"new", "部署 key", ""} {
+		require.NoError(t, item.SetSSHKeyComment(1, comment))
+		var before, after map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal(original, &before))
+		require.NoError(t, json.Unmarshal(item.Credentials[1], &after))
+		var got string
+		require.NoError(t, json.Unmarshal(after["keyComment"], &got))
+		require.Equal(t, comment, got)
+		delete(before, "keyComment")
+		delete(after, "keyComment")
+		require.Equal(t, before, after)
+		require.Equal(t, jsontext.Value(`{"type":"note","content":"keep"}`), item.Credentials[0])
+	}
+	item.Credentials[1] = jsontext.Value(`{"type":"ssh-key","keyComment":"legacy\ncomment"}`)
+	legacy := append(jsontext.Value(nil), item.Credentials[1]...)
+	require.NoError(t, item.SetSSHKeyComment(1, "legacy\ncomment"))
+	require.Equal(t, legacy, item.Credentials[1])
+	item.Credentials[1] = jsontext.Value(`{"type":"ssh-key","privateKey":"key"}`)
+	require.NoError(t, item.SetSSHKeyComment(1, "first"))
+	var saved map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(item.Credentials[1], &saved))
+	require.JSONEq(t, `"first"`, string(saved["keyComment"]))
+}
+
 func TestCredentialMissingAndMalformed(t *testing.T) {
 	item := &Item{}
 	groups, err := item.CustomFields()
@@ -451,7 +492,11 @@ func TestSSHCredentialConversion(t *testing.T) {
 		require.Equal(t, private, parsed)
 		privateText, publicText, fingerprint, err := FormatSSHKey(credential)
 		require.NoError(t, err)
-		require.Equal(t, string(ssh.MarshalAuthorizedKey(public)), publicText)
+		parsedPublic, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(publicText))
+		require.NoError(t, err)
+		require.Equal(t, public.Marshal(), parsedPublic.Marshal())
+		require.Equal(t, "example", comment)
+		require.Empty(t, rest)
 		require.Equal(t, ssh.FingerprintSHA256(public), fingerprint)
 		reparsed, err := ssh.ParseRawPrivateKey([]byte(privateText))
 		require.NoError(t, err)

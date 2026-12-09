@@ -470,6 +470,48 @@ func (item *Item) ReplaceSSHKey(index int, credential cxf.SSHKey) error {
 	return nil
 }
 
+// SetSSHKeyComment updates the comment on an existing SSH key credential.
+func (item *Item) SetSSHKeyComment(index int, comment string) error {
+	if index < 0 || index >= len(item.Credentials) {
+		return errors.New("credential index out of range")
+	}
+	raw := item.Credentials[index]
+	typeName, err := cxf.CredentialTypeOf(raw)
+	if err != nil {
+		return err
+	}
+	if typeName != cxf.CredentialTypeSSHKey {
+		return errors.New("credential at index is not an SSH key")
+	}
+	var object map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return err
+	}
+	var previous string
+	if value, ok := object["keyComment"]; ok {
+		if err := json.Unmarshal(value, &previous); err != nil {
+			return err
+		}
+	}
+	if previous == comment {
+		return nil
+	}
+	if err := ValidateSSHKeyComment(comment); err != nil {
+		return err
+	}
+	encodedComment, err := json.Marshal(comment)
+	if err != nil {
+		return err
+	}
+	object["keyComment"] = encodedComment
+	encoded, err := json.Marshal(object, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	item.Credentials[index] = encoded
+	return nil
+}
+
 // SetBasicAuth replaces or appends a basic-auth credential.
 func (item *Item) SetBasicAuth(index int, credential cxf.BasicAuth) error {
 	if index < -1 || index >= len(item.Credentials) {

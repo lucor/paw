@@ -88,7 +88,11 @@ func TestCompositeSSHKeyCLIImportAndReplacement(t *testing.T) {
 		[]string{"show", "--session", "active", "--field", "public key", itemPath},
 		newShowCommand, base, "")
 	require.NoError(t, err)
-	require.Equal(t, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(replacementPublic))), strings.TrimSpace(out))
+	parsedPublic, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(out))
+	require.NoError(t, err)
+	require.Equal(t, replacementPublic.Marshal(), parsedPublic.Marshal())
+	require.Equal(t, "Deployment", comment)
+	require.Empty(t, rest)
 	out, _, err = executeSubcommand(t,
 		[]string{"show", "--session", "active", "--field", "private key", itemPath},
 		newShowCommand, base, "")

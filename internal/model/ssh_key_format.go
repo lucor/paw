@@ -5,12 +5,28 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
 	"golang.org/x/crypto/ssh"
 
 	"go.lucor.dev/paw/internal/sshkey"
 )
+
+// ValidateSSHKeyComment checks that a comment can safely appear on one line.
+func ValidateSSHKeyComment(comment string) error {
+	if !utf8.ValidString(comment) {
+		return fmt.Errorf("invalid SSH key comment")
+	}
+	for _, r := range comment {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return fmt.Errorf("invalid SSH key comment")
+		}
+	}
+	return nil
+}
 
 // ParseSSHKey decodes an SSH private key for the agent operations.
 func ParseSSHKey(credential cxf.SSHKey) (crypto.PrivateKey, ssh.PublicKey, error) {
@@ -39,5 +55,9 @@ func FormatSSHKey(credential cxf.SSHKey) (string, string, string, error) {
 	if err != nil {
 		return "", "", "", fmt.Errorf("cannot encode SSH private key")
 	}
-	return string(pem.EncodeToMemory(private)), string(ssh.MarshalAuthorizedKey(publicKey)), ssh.FingerprintSHA256(publicKey), nil
+	public := string(ssh.MarshalAuthorizedKey(publicKey))
+	if credential.KeyComment != "" && ValidateSSHKeyComment(credential.KeyComment) == nil {
+		public = strings.TrimSuffix(public, "\n") + " " + credential.KeyComment + "\n"
+	}
+	return string(pem.EncodeToMemory(private)), public, ssh.FingerprintSHA256(publicKey), nil
 }
