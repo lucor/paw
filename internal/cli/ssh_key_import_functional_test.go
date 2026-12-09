@@ -92,7 +92,7 @@ func TestCompositeSSHKeyCLIImportAndReplacement(t *testing.T) {
 	require.Equal(t, passphrase, auth.Password.Value)
 
 	out, _, err = executeSubcommand(t,
-		[]string{"show", "--session", "active", "--field", "public key", itemPath},
+		[]string{"show", "--session", "active", "--field", "public-key", itemPath},
 		newShowCommand, base, "")
 	require.NoError(t, err)
 	parsedPublic, comment, _, rest, err := ssh.ParseAuthorizedKey([]byte(out))
@@ -101,7 +101,7 @@ func TestCompositeSSHKeyCLIImportAndReplacement(t *testing.T) {
 	require.Empty(t, comment)
 	require.Empty(t, rest)
 	out, _, err = executeSubcommand(t,
-		[]string{"show", "--session", "active", "--field", "private key", itemPath},
+		[]string{"show", "--session", "active", "--field", "private-key", itemPath},
 		newShowCommand, base, "")
 	require.NoError(t, err)
 	exported, err := ssh.ParseRawPrivateKey([]byte(out))
@@ -150,7 +150,7 @@ func TestSSHKeyCommentCLI(t *testing.T) {
 	key, err := initial.SSHKey()
 	require.NoError(t, err)
 	require.Equal(t, "  café 東京  ", key.KeyComment)
-	output, _, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", "public key", path}, newShowCommand, base, "")
+	output, _, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", "public-key", path}, newShowCommand, base, "")
 	require.NoError(t, err)
 	require.Contains(t, output, "  café 東京  ")
 	base.prompter = testInteractivePrompter(t, "")
@@ -203,7 +203,7 @@ func TestSSHKeyCommentCLI(t *testing.T) {
 	require.Empty(t, calls.commentUpdates[1].comment)
 	require.Empty(t, calls.sshKeys)
 	require.Empty(t, calls.removedSSHKeys)
-	output, _, err = executeSubcommand(t, []string{"show", "--session", "active", "--field", "key comment", path}, newShowCommand, base, "")
+	output, _, err = executeSubcommand(t, []string{"show", "--session", "active", "--field", "comment", path}, newShowCommand, base, "")
 	require.NoError(t, err)
 	require.Empty(t, strings.TrimSpace(output))
 }
@@ -409,7 +409,7 @@ func TestSSHKeyCommentInteractiveEditAndRename(t *testing.T) {
 	base.agentClient = func(string) (agent.PawAgent, error) {
 		return addTestAgent{key: vault.Key(), calls: calls}, nil
 	}
-	for _, tc := range []struct {
+	for index, tc := range []struct {
 		input string
 		want  string
 	}{
@@ -417,9 +417,22 @@ func TestSSHKeyCommentInteractiveEditAndRename(t *testing.T) {
 		{input: "1\n\ny\nn\nn\n4\n", want: "changed"},
 		{input: "1\n\ny\ny\n\nn\n4\n", want: ""},
 	} {
-		base.prompter = testInteractivePrompter(t, tc.input)
+		prompter := testInteractivePrompter(t, tc.input)
+		var promptText strings.Builder
+		runForm := prompter.runForm
+		prompter.runForm = func(form *huh.Form) error {
+			form.Init()
+			promptText.WriteString(form.GetFocusedField().View())
+			return runForm(form)
+		}
+		base.prompter = prompter
 		_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "Personal/ssh_key/Deploy"}, newEditCommand, base, "")
 		require.NoError(t, err)
+		if index == 0 {
+			require.Contains(t, promptText.String(), "Change comment?")
+			require.Contains(t, promptText.String(), "New comment (empty clears it)")
+			require.NotContains(t, promptText.String(), "key comment")
+		}
 		loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 		require.NoError(t, err)
 		summary, err := loaded.FindItem("Deploy", model.SSHKeyItemType)
@@ -445,7 +458,7 @@ func TestSSHKeyCommentInteractiveEditAndRename(t *testing.T) {
 	require.Equal(t, []string{"changed", "", "retained"}, updatedComments(calls.commentUpdates), "rename-only edits must not update the agent")
 	require.Empty(t, calls.sshKeys)
 	require.Empty(t, calls.removedSSHKeys)
-	output, _, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", "key comment", "Personal/ssh_key/Renamed"}, newShowCommand, base, "")
+	output, _, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", "comment", "Personal/ssh_key/Renamed"}, newShowCommand, base, "")
 	require.NoError(t, err)
 	require.Equal(t, "retained", output)
 	base.prompter = testInteractivePrompter(t, "1\n\ny\nn\ny\n4\n")

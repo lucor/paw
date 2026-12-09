@@ -58,7 +58,7 @@ func newEditCommand(base *command) *urfave.Command {
 		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags. --password-stdin and --totp-stdin read secrets from stdin.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
-			&urfave.StringFlag{Name: "comment", Usage: "Set or clear the SSH key comment"},
+			&urfave.StringFlag{Name: "comment", Usage: "Set or clear the comment"},
 			&urfave.StringFlag{
 				Name:  "field",
 				Usage: "Set or remove a custom field using Field or Section/Field",
@@ -1239,12 +1239,12 @@ func (cmd *EditCmd) editSSHKey(item *model.Item) error {
 	}
 	item.Metadata.AddToAgent = addToAgent
 	if cmd.prompter.interactive {
-		changeComment, err := cmd.prompter.askYesNo("Change key comment?", false)
+		changeComment, err := cmd.prompter.askYesNo("Change comment?", false)
 		if err != nil {
 			return err
 		}
 		if changeComment {
-			comment, err := cmd.prompter.askInput("New key comment (empty clears it)", "", model.ValidateSSHKeyComment)
+			comment, err := cmd.prompter.askInput("New comment (empty clears it)", "", model.ValidateSSHKeyComment)
 			if err != nil {
 				return err
 			}

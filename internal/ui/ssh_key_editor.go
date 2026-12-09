@@ -163,7 +163,7 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 	help := newText("Stored securely in this vault", captionStyle)
 	editor.form = widget.NewForm(
 		widget.NewFormItem("Title", container.NewVBox(titleRow, editor.titleError)),
-		widget.NewFormItem("Key comment", commentRow),
+		widget.NewFormItem("Comment", commentRow),
 		widget.NewFormItem("Key passphrase", passphraseRow),
 	)
 	editor.form.Orientation = widget.Vertical

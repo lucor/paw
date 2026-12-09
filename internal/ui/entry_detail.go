@@ -330,8 +330,8 @@ func detailSSHKey(window fyne.Window, title string, credential cxf.SSHKey, passp
 		comment := newText(credential.KeyComment, bodyStyle)
 		comment.Wrapping = fyne.TextWrapBreak
 		comment.Selectable = true
-		copyComment := newIconButton("Copy key comment", icons.Copy, func() { detailCopy("Key comment", credential.KeyComment) })
-		appendDetailSection(&details, newDetailField("Key comment", comment, copyComment))
+		copyComment := newIconButton("Copy comment", icons.Copy, func() { detailCopy("Comment", credential.KeyComment) })
+		appendDetailSection(&details, newDetailField("Comment", comment, copyComment))
 	}
 
 	publicKey := newText(publicText, bodyStyle)

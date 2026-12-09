@@ -53,7 +53,7 @@ func TestCompositeSSHKeyGUIImportAndReplacement(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(block), 0o600))
 	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"))
 	test.TapMenuItem(t, window, "Edit entry")
-	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "replacement comment 雪")
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Comment", "replacement comment 雪")
 	openSSHKeyInEditor(t, window, filename)
 	prompt := test.TopOverlay(t, window)
 	require.Contains(t, test.ObjectText(t, prompt), "Private key is password protected")

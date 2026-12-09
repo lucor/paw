@@ -304,12 +304,12 @@ func TestShowAPIKeyMasksAndSupportsExplicitAccess(t *testing.T) {
 	require.Empty(t, stderr)
 
 	for _, field := range []struct{ name, want string }{
-		{name: "API key", want: secret},
+		{name: "api-key", want: secret},
 		{name: "username", want: "alice"},
-		{name: "key type", want: "Bearer"},
+		{name: "key-type", want: "Bearer"},
 		{name: "url", want: "https://api.example.test"},
-		{name: "valid from", want: "2026-01-02"},
-		{name: "expiry date", want: "2027-03-04"},
+		{name: "valid-from", want: "2026-01-02"},
+		{name: "expiry-date", want: "2027-03-04"},
 	} {
 		got, diagnostics, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", field.name, path}, newShowCommand, base, "")
 		require.NoError(t, err)
@@ -401,7 +401,7 @@ func TestShowAPIKeyFieldSelectionRejectsAbsentOptionalFields(t *testing.T) {
 	item := apiKeyTestItem(t, "Service", "secret")
 	require.NoError(t, base.storage.StoreItem(vault, item))
 	path := "Personal/api_key/Service"
-	for _, name := range []string{"username", "key type", "url", "valid from", "expiry date"} {
+	for _, name := range []string{"username", "key-type", "url", "valid-from", "expiry-date"} {
 		output, stderr, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", name, path}, newShowCommand, base, "")
 		require.ErrorContains(t, err, `field "`+name+`" was not found`)
 		require.Empty(t, output)

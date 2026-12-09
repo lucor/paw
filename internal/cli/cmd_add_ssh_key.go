@@ -35,7 +35,7 @@ func newAddSSHKeyCommand(base *command) *urfave.Command {
 		Description: vaultReferenceHelp,
 		Action:      cmd.Run,
 		Flags: []urfave.Flag{
-			&urfave.StringFlag{Name: "comment", Usage: "Set the optional SSH key comment"},
+			&urfave.StringFlag{Name: "comment", Usage: "Set the optional comment"},
 			&urfave.StringFlag{
 				Name:  "input",
 				Usage: "Import an SSH private key from FILE",
@@ -73,7 +73,7 @@ func (cmd *AddCmd) newSSHKey() (*model.Item, error) {
 		comment = *cmd.sshKey.comment
 	} else if cmd.prompter != nil && cmd.prompter.interactive {
 		var err error
-		comment, err = cmd.prompter.askInput("Key comment (optional)", "", model.ValidateSSHKeyComment)
+		comment, err = cmd.prompter.askInput("Comment (optional)", "", model.ValidateSSHKeyComment)
 		if err != nil {
 			return nil, err
 		}

@@ -71,7 +71,7 @@ func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
 	dir := test.TempDir(t)
 	setFilePickerStartDirectory(t, dir)
 	form := test.FindForm(t, test.WindowContent(t, window))
-	test.SetFormEntry(t, form, "Key comment", "  Déploiement 雪  ")
+	test.SetFormEntry(t, form, "Comment", "  Déploiement 雪  ")
 	test.TapUI(t, a.sshEditor.ExportPublicButton)
 	tapFilePickerButton(t, window, "Save")
 	publicExport, err := os.ReadFile(filepath.Join(dir, sshKeyFilename(item.Title)+".pub"))
@@ -124,7 +124,7 @@ func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
 	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"))
 	test.TapMenuItem(t, window, "Edit entry")
 	editor := a.sshEditor
-	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "")
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Comment", "")
 	var dirty, replaced bool
 	var clearedPublic string
 	fyne.DoAndWait(func() {
@@ -149,7 +149,7 @@ func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
 	require.Empty(t, client.opened)
 	require.Empty(t, client.revoked)
 	require.Empty(t, client.locked)
-	require.NotContains(t, test.WindowText(t, window), "Key comment", "empty comments must be omitted from item detail")
+	require.NotContains(t, test.WindowText(t, window), "Comment", "empty comments must be omitted from item detail")
 	history, err = persisted.History()
 	require.NoError(t, err)
 	require.Len(t, history.Entries, 2)
@@ -168,7 +168,7 @@ func TestSSHKeyCommentEditCanBeDiscarded(t *testing.T) {
 	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
 	a, store, vault, window := openFunctionalEditor(t, item)
 	original := loadFunctionalItem(t, store, vault, item.ID)
-	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "discard this")
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Comment", "discard this")
 	test.TapUI(t, a.sshEditor.BackButton)
 	confirmation := test.TopOverlay(t, window)
 	require.Contains(t, test.ObjectText(t, confirmation), "Discard changes?")
@@ -191,7 +191,7 @@ func TestSSHKeyUnchangedCommentSaveDoesNotCreateHistory(t *testing.T) {
 	history, err := persisted.History()
 	require.NoError(t, err)
 	require.Empty(t, history.Entries, "an unchanged comment must not create a history revision")
-	require.Contains(t, test.WindowText(t, window), "Key comment")
+	require.Contains(t, test.WindowText(t, window), "Comment")
 	require.Empty(t, client.updatedComments)
 	require.Empty(t, client.added)
 	require.Empty(t, client.removed)
@@ -205,7 +205,7 @@ func TestSSHKeyCommentEditPersistsWhenAgentUpdateFails(t *testing.T) {
 	client := &lifecycleAgent{updateErr: errors.New("agent unavailable")}
 	configureFunctionalSSHAgent(a, client)
 
-	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "persist despite agent failure")
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Comment", "persist despite agent failure")
 	test.TapUI(t, a.sshEditor.SaveButton)
 
 	persisted := loadFunctionalItem(t, store, vault, item.ID)

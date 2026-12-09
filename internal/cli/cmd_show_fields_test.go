@@ -197,7 +197,7 @@ func TestShowTOTPSecretIsMaskedAndExplicitlySelectable(t *testing.T) {
 	require.Contains(t, output.String(), "\nTOTP: configured\n")
 	require.NotContains(t, output.String(), "TOTP secret:")
 	require.NotContains(t, output.String(), "JBSWY3DPEHPK3PXP")
-	value, err := itemField(item, model.LoginItemType, "TOTP secret")
+	value, err := itemField(item, model.LoginItemType, "totp-secret")
 	require.NoError(t, err)
 	require.Equal(t, "JBSWY3DPEHPK3PXP", value)
 	cmd.reveal = true
@@ -315,9 +315,9 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Contains(t, output.String(), "Private key: ********")
 	require.Contains(t, output.String(), "Passphrase: ********")
-	require.Contains(t, output.String(), "Key comment: synthetic-key")
+	require.Contains(t, output.String(), "Comment: synthetic-key")
 	output.Reset()
-	cmd.field = "key comment"
+	cmd.field = "comment"
 	cmd.json = true
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Equal(t, "\"synthetic-key\"\n", output.String())
@@ -332,7 +332,7 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Equal(t, "synthetic-key", copied)
 	require.NotContains(t, output.String(), "synthetic-passphrase")
-	value, err := itemField(item, model.SSHKeyItemType, "private key")
+	value, err := itemField(item, model.SSHKeyItemType, "private-key")
 	require.NoError(t, err)
 	require.Contains(t, value, "BEGIN OPENSSH PRIVATE KEY")
 	require.NotContains(t, value, "********")
@@ -348,7 +348,7 @@ func TestShowSSHKeyLegacyCommentIsSafe(t *testing.T) {
 	var output bytes.Buffer
 	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.SSHKeyItemType}}
 	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Contains(t, output.String(), "Key comment: bad\\u000a\\u001b[31m\\u2028line\n")
+	require.Contains(t, output.String(), "Comment: bad\\u000a\\u001b[31m\\u2028line\n")
 	require.NotContains(t, output.String(), "\x1b")
 }
 
@@ -377,6 +377,118 @@ func TestItemFieldReportsMissingOptionalStandardField(t *testing.T) {
 	require.NoError(t, item.SetBasicAuth(index, auth))
 	_, err = itemField(item, model.LoginItemType, "username")
 	require.ErrorContains(t, err, "not found")
+}
+
+func TestItemFieldUsesCanonicalBuiltInSelectorsAndRejectsLegacyNames(t *testing.T) {
+	login, err := model.NewLogin("Login", "alice", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	login.Scope = &cxf.CredentialScope{URLs: []string{"https://example.test"}}
+	for selector, want := range map[string]string{"USERNAME": "alice", "Password": "secret", "URL": "https://example.test"} {
+		value, err := itemField(login, model.LoginItemType, selector)
+		require.NoError(t, err)
+		require.Equal(t, want, value)
+	}
+
+	totpLogin, err := model.NewLogin("TOTP", "alice", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	totpLogin.Credentials = append(totpLogin.Credentials, []byte(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","period":30,"digits":6,"algorithm":"sha1"}`))
+	value, err := itemField(totpLogin, model.LoginItemType, "totp-secret")
+	require.NoError(t, err)
+	require.Equal(t, "JBSWY3DPEHPK3PXP", value)
+	_, err = itemField(totpLogin, model.LoginItemType, "totp secret")
+	require.ErrorContains(t, err, "not found")
+
+	password, err := model.NewPassword("Password", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	value, err = itemField(password, model.PasswordItemType, "PASSWORD")
+	require.NoError(t, err)
+	require.Equal(t, "secret", value)
+	note, err := model.NewNote("Note", "body")
+	require.NoError(t, err)
+	value, err = itemField(note, model.NoteItemType, "NOTE")
+	require.NoError(t, err)
+	require.Equal(t, "body", value)
+
+	generated, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	sshCredential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "comment")
+	require.NoError(t, err)
+	sshCredential.CreationDate = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2024-01-02"}
+	sshCredential.ExpiryDate = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2027-03-04"}
+	sshCredential.KeyGenerationSource = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "imported"}
+	sshItem, err := model.NewSSHKey("SSH", sshCredential, "passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	for selector, want := range map[string]string{
+		"private-key":           "BEGIN OPENSSH PRIVATE KEY",
+		"public-key":            generated.PublicKey().Type(),
+		"key-creation-date":     "2024-01-02",
+		"key-expiry-date":       "2027-03-04",
+		"key-generation-source": "imported",
+	} {
+		value, err := itemField(sshItem, model.SSHKeyItemType, selector)
+		require.NoError(t, err, selector)
+		require.Contains(t, value, want)
+	}
+	for _, obsolete := range []string{"private key", "public key", "key comment", "key creation date", "key expiry date", "key generation source"} {
+		_, err := itemField(sshItem, model.SSHKeyItemType, obsolete)
+		require.ErrorContains(t, err, "not found", obsolete)
+	}
+	value, err = itemField(sshItem, model.SSHKeyItemType, "CoMmEnT")
+	require.NoError(t, err)
+	require.Equal(t, "comment", value)
+	apiItem := apiKeyTestItem(t, "API", "api-secret")
+	apiCredential, apiIndex, err := apiItem.APIKey()
+	require.NoError(t, err)
+	apiCredential.KeyType = &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "Bearer"}
+	apiCredential.ValidFrom = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2026-01-02"}
+	apiCredential.ExpiryDate = &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2027-03-04"}
+	require.NoError(t, apiItem.SetAPIKey(apiIndex, apiCredential))
+	for selector, want := range map[string]string{
+		"api-key":     "api-secret",
+		"key-type":    "Bearer",
+		"valid-from":  "2026-01-02",
+		"expiry-date": "2027-03-04",
+	} {
+		value, err := itemField(apiItem, model.APIKeyItemType, selector)
+		require.NoError(t, err, selector)
+		require.Equal(t, want, value)
+	}
+	for _, obsolete := range []string{"api key", "key type", "valid from", "expiry date"} {
+		_, err := itemField(apiItem, model.APIKeyItemType, obsolete)
+		require.ErrorContains(t, err, "not found", obsolete)
+	}
+}
+
+func TestItemFieldPreservesCustomNamesAndAmbiguity(t *testing.T) {
+	item, err := model.NewLogin("Login", "alice", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, item.AppendCustomFields(cxf.CustomFields{
+		Type:  cxf.CredentialTypeCustomFields,
+		Label: "API Section",
+		Fields: []cxf.EditableField{
+			{FieldType: cxf.FieldTypeString, Label: "some field", Value: "space"},
+			{FieldType: cxf.FieldTypeString, Label: "some-field", Value: "hyphen"},
+			{FieldType: cxf.FieldTypeString, Label: "雪", Value: "unicode"},
+			{FieldType: cxf.FieldTypeString, Label: "key comment", Value: "legacy custom"},
+			{FieldType: cxf.FieldTypeString, Label: "username", Value: "custom username"},
+		},
+	}))
+	for selector, want := range map[string]string{
+		"some field":             "space",
+		"SOME FIELD":             "space",
+		"some-field":             "hyphen",
+		"雪":                      "unicode",
+		"API Section/some field": "space",
+		"key comment":            "legacy custom",
+	} {
+		value, err := itemField(item, model.LoginItemType, selector)
+		require.NoError(t, err, selector)
+		require.Equal(t, want, value)
+	}
+	_, err = itemField(item, model.LoginItemType, "some-field ")
+	require.ErrorContains(t, err, "not found")
+	_, err = itemField(item, model.LoginItemType, "username")
+	require.ErrorContains(t, err, "ambiguous")
 }
 
 func TestSafeTerminalTextEscapesControlsAndKeepsMultilineContent(t *testing.T) {

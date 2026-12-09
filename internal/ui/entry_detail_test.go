@@ -238,7 +238,7 @@ func TestEntryDetailSSHKeyCommentCanBeCopied(t *testing.T) {
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(320, 640))
-	require.Contains(t, auditTexts(view), "Key comment")
+	require.Contains(t, auditTexts(view), "Comment")
 	require.Contains(t, auditTexts(view), comment)
 	var commentValue *widget.Label
 	for _, object := range test.LaidOutObjects(view) {
@@ -250,8 +250,8 @@ func TestEntryDetailSSHKeyCommentCanBeCopied(t *testing.T) {
 	require.Equal(t, fyne.TextWrapBreak, commentValue.Wrapping)
 	require.LessOrEqual(t, commentValue.Size().Width, window.Canvas().Size().Width)
 	buttons := detailIconButtons(t, view)
-	require.Contains(t, buttons, "Copy key comment")
-	test.Tap(buttons["Copy key comment"])
+	require.Contains(t, buttons, "Copy comment")
+	test.Tap(buttons["Copy comment"])
 	require.Equal(t, comment, fyne.CurrentApp().Clipboard().Content())
 }
 

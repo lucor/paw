@@ -282,7 +282,7 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 		if err := cmd.Printf("Fingerprint: %s\n", safeTerminalText(fingerprint)); err != nil {
 			return err
 		}
-		if err := cmd.Printf("Key comment: %s\n", safeSingleLineTerminalText(credential.KeyComment)); err != nil {
+		if err := cmd.Printf("Comment: %s\n", safeSingleLineTerminalText(credential.KeyComment)); err != nil {
 			return err
 		}
 		if credential.CreationDate != nil {
@@ -526,8 +526,8 @@ func itemField(item *model.Item, itemType model.ItemType, name string) (string, 
 // itemFieldAt resolves a named field at the supplied time.
 func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now time.Time) (string, error) {
 	var values []string
-	add := func(label, value string) {
-		if canonicalFieldName(label) == canonicalFieldName(name) {
+	add := func(selector, value string) {
+		if canonicalFieldName(selector) == canonicalFieldName(name) {
 			values = append(values, value)
 		}
 	}
@@ -576,17 +576,17 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		if err != nil {
 			return "", err
 		}
-		add("private key", privateKey)
-		add("public key", publicKey)
-		add("key comment", key.KeyComment)
+		add("private-key", privateKey)
+		add("public-key", publicKey)
+		add("comment", key.KeyComment)
 		if key.CreationDate != nil {
-			add("key creation date", key.CreationDate.Value)
+			add("key-creation-date", key.CreationDate.Value)
 		}
 		if key.ExpiryDate != nil {
-			add("key expiry date", key.ExpiryDate.Value)
+			add("key-expiry-date", key.ExpiryDate.Value)
 		}
 		if key.KeyGenerationSource != nil {
-			add("key generation source", key.KeyGenerationSource.Value)
+			add("key-generation-source", key.KeyGenerationSource.Value)
 		}
 		if credential, _, err := item.BasicAuth(); err == nil && credential.Password != nil {
 			add("password", credential.Password.Value)
@@ -598,22 +598,22 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 			return "", err
 		}
 		if credential.Key != nil {
-			add("api key", credential.Key.Value)
+			add("api-key", credential.Key.Value)
 		}
 		if credential.Username != nil {
 			add("username", credential.Username.Value)
 		}
 		if credential.KeyType != nil {
-			add("key type", credential.KeyType.Value)
+			add("key-type", credential.KeyType.Value)
 		}
 		if credential.URL != nil {
 			add("url", credential.URL.Value)
 		}
 		if credential.ValidFrom != nil {
-			add("valid from", credential.ValidFrom.Value)
+			add("valid-from", credential.ValidFrom.Value)
 		}
 		if credential.ExpiryDate != nil {
-			add("expiry date", credential.ExpiryDate.Value)
+			add("expiry-date", credential.ExpiryDate.Value)
 		}
 	}
 	for _, raw := range item.Credentials {
@@ -659,15 +659,9 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 	return values[0], nil
 }
 
-// canonicalFieldName normalizes aliases for standard item fields.
+// canonicalFieldName returns the case-folded form used for field lookup.
 func canonicalFieldName(name string) string {
-	name = strings.ToLower(name)
-	switch name {
-	case "totp secret", "totp-secret":
-		return "totp-secret"
-	default:
-		return name
-	}
+	return strings.ToLower(name)
 }
 
 // currentTime returns the command's configured clock time.

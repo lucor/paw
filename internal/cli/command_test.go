@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
@@ -678,7 +679,15 @@ func TestSSHKeyOperationsAreInjected(t *testing.T) {
 	generated, err := sshkey.GenerateKey()
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
-	base := &command{prompter: testInteractivePrompter(t, "\nn\nn\n"), out: &stdout, errOut: &stderr}
+	prompter := testInteractivePrompter(t, "\nn\nn\n")
+	var promptText strings.Builder
+	runForm := prompter.runForm
+	prompter.runForm = func(form *huh.Form) error {
+		form.Init()
+		promptText.WriteString(form.GetFocusedField().View())
+		return runForm(form)
+	}
+	base := &command{prompter: prompter, out: &stdout, errOut: &stderr}
 	base.generateSSHKey = func() (*generatedSSHKey, error) {
 		return &generatedSSHKey{PrivateKey: string(generated.MarshalPrivateKey()), PublicKey: string(generated.MarshalPublicKey()), Fingerprint: generated.Fingerprint()}, nil
 	}
@@ -690,6 +699,8 @@ func TestSSHKeyOperationsAreInjected(t *testing.T) {
 	_, _, fingerprint, err := model.FormatSSHKey(credential)
 	require.NoError(t, err)
 	require.Equal(t, generated.Fingerprint(), fingerprint)
+	require.Contains(t, promptText.String(), "Comment (optional)")
+	require.NotContains(t, promptText.String(), "Key comment")
 	require.Empty(t, stdout.String())
 	require.Equal(t, "The key fingerprint is:\n"+fingerprint+"\n", stderr.String())
 	failure := errors.New("file read failed")

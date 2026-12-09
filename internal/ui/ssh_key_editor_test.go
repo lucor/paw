@@ -52,7 +52,7 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 	for index, item := range editor.form.Items {
 		labels[index] = item.Text
 	}
-	require.Equal(t, []string{"Title", "Key comment", "Key passphrase"}, labels)
+	require.Equal(t, []string{"Title", "Comment", "Key passphrase"}, labels)
 	require.NotContains(t, auditTexts(editor.View), "Tags")
 	addField := findButtonByText(t, editor.customFields.View, "Add field")
 	require.NotNil(t, addField)
