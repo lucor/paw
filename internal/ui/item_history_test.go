@@ -198,6 +198,8 @@ func TestHistoricalItemDetailReusesSupportedItemPresentation(t *testing.T) {
 				require.NotNil(t, detailIconButton(view, "Show Password"))
 			} else if kind == "ssh" {
 				require.NotContains(t, strings.Join(texts, "\n"), "BEGIN OPENSSH PRIVATE KEY")
+				require.Contains(t, texts, "Key comment")
+				require.Contains(t, texts, "Deploy key")
 				require.NotNil(t, detailIconButton(view, "Show private key"))
 			}
 			test.Tap(detailIconButton(view, "Back"))

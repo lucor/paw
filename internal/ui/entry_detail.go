@@ -326,6 +326,13 @@ func detailSSHKey(window fyne.Window, title string, credential cxf.SSHKey, passp
 	fingerprintValue.Wrapping = fyne.TextWrapBreak
 	copyFingerprint := newIconButton("Copy fingerprint", icons.Copy, func() { detailCopy("Fingerprint", fingerprint) })
 	appendDetailSection(&details, newDetailField("Fingerprint", fingerprintValue, copyFingerprint))
+	if credential.KeyComment != "" {
+		comment := newText(credential.KeyComment, bodyStyle)
+		comment.Wrapping = fyne.TextWrapBreak
+		comment.Selectable = true
+		copyComment := newIconButton("Copy key comment", icons.Copy, func() { detailCopy("Key comment", credential.KeyComment) })
+		appendDetailSection(&details, newDetailField("Key comment", comment, copyComment))
+	}
 
 	publicKey := newText(publicText, bodyStyle)
 	publicKey.TextStyle.Monospace = true

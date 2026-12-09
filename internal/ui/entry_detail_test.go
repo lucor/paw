@@ -224,6 +224,37 @@ func TestEntryDetailSSHKeyGolden(t *testing.T) {
 	}
 }
 
+func TestEntryDetailSSHKeyCommentCanBeCopied(t *testing.T) {
+	test.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	item, _ := sshDetailFixture(t)
+	comment := strings.Repeat("部署用鍵", 24)
+	decoded, err := model.DecodeCredentials(item.Credentials)
+	require.NoError(t, err)
+	require.NoError(t, item.SetSSHKeyComment(decoded.SSHKeyIndex, comment))
+	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
+		Back: func() {}, Edit: func() {}, Delete: func() {},
+	})
+	require.NoError(t, err)
+	window.SetContent(view)
+	window.Resize(fyne.NewSize(320, 640))
+	require.Contains(t, auditTexts(view), "Key comment")
+	require.Contains(t, auditTexts(view), comment)
+	var commentValue *widget.Label
+	for _, object := range test.LaidOutObjects(view) {
+		if label, ok := object.(*widget.Label); ok && label.Text == comment {
+			commentValue = label
+		}
+	}
+	require.NotNil(t, commentValue)
+	require.Equal(t, fyne.TextWrapBreak, commentValue.Wrapping)
+	require.LessOrEqual(t, commentValue.Size().Width, window.Canvas().Size().Width)
+	buttons := detailIconButtons(t, view)
+	require.Contains(t, buttons, "Copy key comment")
+	test.Tap(buttons["Copy key comment"])
+	require.Equal(t, comment, fyne.CurrentApp().Clipboard().Content())
+}
+
 func TestEntryDetailCredentialsAndActions(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)

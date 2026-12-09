@@ -26,7 +26,6 @@ func newItemTemplate(itemType model.ItemType) (*model.Item, error) {
 		if err != nil {
 			return nil, err
 		}
-		credential.KeyComment = "SSH key"
 		return model.NewSSHKey("", credential, "", settings)
 	case model.APIKeyItemType:
 		return model.NewAPIKey("", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})

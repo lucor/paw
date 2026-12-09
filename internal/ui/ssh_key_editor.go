@@ -34,6 +34,7 @@ type SSHKeyEditor struct {
 	CopyPrivateButton        *iconButton
 	ExportPrivateButton      *iconButton
 	Title                    *widget.Entry
+	KeyComment               *widget.Entry
 	Passphrase               *widget.Entry
 	AddToAgent               *widget.Check
 	PasswordSpec             *paw.PasswordSpec
@@ -44,6 +45,7 @@ type SSHKeyEditor struct {
 	sshKeyIndex      int
 	basicAuthIndex   int
 	initialTitle     string
+	initialComment   string
 	initialPass      string
 	initialAgent     bool
 	keyReplaced      bool
@@ -55,6 +57,7 @@ type SSHKeyEditor struct {
 	privateBox       *fyne.Container
 	privateLabel     *widget.Label
 	titleError       *widget.Label
+	commentError     *widget.Label
 	headerTitle      *widget.Label
 	form             *widget.Form
 	customFields     *customFieldsEditor
@@ -95,19 +98,27 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 	if decoded.BasicAuth.Password != nil {
 		passphrase = decoded.BasicAuth.Password.Value
 	}
+	keyComment := decoded.SSHKey.KeyComment
 	editor := &SSHKeyEditor{
 		item: item, sshKey: decoded.SSHKey, basicAuth: decoded.BasicAuth,
 		sshKeyIndex: decoded.SSHKeyIndex, basicAuthIndex: decoded.BasicAuthIndex,
-		Title: widget.NewEntry(), Passphrase: widget.NewPasswordEntry(),
+		Title: widget.NewEntry(), KeyComment: widget.NewEntry(), Passphrase: widget.NewPasswordEntry(),
 		AddToAgent:   widget.NewCheck("Add to SSH agent", nil),
 		PasswordSpec: passwordSpecFromField(decoded.BasicAuth.Password),
-		initialTitle: "", initialPass: passphrase, initialAgent: item.Metadata.AddToAgent,
+		initialTitle: "", initialComment: keyComment, initialPass: passphrase, initialAgent: item.Metadata.AddToAgent,
 		publicText: public, fingerprint: fingerprint,
 		fingerprintLabel: newText(fingerprint, bodyStyle),
 		keyType:          newText(strings.ToUpper(strings.TrimPrefix(decoded.SSHKey.KeyType, "ssh-")), bodyStyle),
 		publicPreview:    newText(compactSSHPreview(public), bodyStyle),
-		privateBox:       container.NewVBox(), titleError: newErrorText(""), customFields: customFields,
+		privateBox:       container.NewVBox(), titleError: newErrorText(""), commentError: newErrorText(""), customFields: customFields,
 		customDisclosure: customDisclosure, tags: tags,
+	}
+	editor.KeyComment.SetText(keyComment)
+	editor.commentError.Hide()
+	editor.KeyComment.OnChanged = func(string) {
+		setFieldError(editor.commentError, editor.validateComment())
+		editor.HidePrivateKey()
+		editor.refreshKeyRepresentations()
 	}
 	if !isNew {
 		editor.Title.SetText(item.Title)
@@ -134,6 +145,7 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 		newIconButton("Copy passphrase", icons.Copy, func() { fyne.CurrentApp().Clipboard().SetContent(editor.Passphrase.Text) }),
 	)
 	passphraseRow := container.NewBorder(nil, nil, nil, passwordActions, editor.Passphrase)
+	commentRow := container.NewVBox(editor.KeyComment, editor.commentError)
 	iconPreview := newEntryIcon(icons.SSH)
 	titleRow := container.NewBorder(nil, nil, iconPreview, nil, editor.Title)
 	keyHeading := container.NewBorder(nil, nil, newText("SSH key", captionStyle), editor.keyType, nil)
@@ -151,6 +163,7 @@ func NewSSHKeyEditor(item *model.Item, isNew bool) (*SSHKeyEditor, error) {
 	help := newText("Stored securely in this vault", captionStyle)
 	editor.form = widget.NewForm(
 		widget.NewFormItem("Title", container.NewVBox(titleRow, editor.titleError)),
+		widget.NewFormItem("Key comment", commentRow),
 		widget.NewFormItem("Key passphrase", passphraseRow),
 	)
 	editor.form.Orientation = widget.Vertical
@@ -221,21 +234,51 @@ func (e *SSHKeyEditor) togglePassphrase() {
 
 // SetCredential stages an explicit replacement and updates the displayed key and passphrase.
 func (e *SSHKeyEditor) SetCredential(credential cxf.SSHKey, passphrase string) error {
-	_, public, fingerprint, err := model.FormatSSHKey(credential)
+	credential.KeyComment = e.KeyComment.Text
+	_, _, fingerprint, err := model.FormatSSHKey(credential)
 	if err != nil {
 		return err
 	}
 	e.HidePrivateKey()
 	e.sshKey = &credential
 	e.keyReplaced = true
-	e.publicText = public
 	e.fingerprint = fingerprint
 	e.fingerprintLabel.SetText(fingerprint)
-	e.publicPreview.SetText(compactSSHPreview(public))
 	e.keyType.SetText(strings.ToUpper(strings.TrimPrefix(credential.KeyType, "ssh-")))
 	e.Passphrase.SetText(passphrase)
 	e.PasswordSpec.Value = passphrase
+	e.refreshKeyRepresentations()
 	return nil
+}
+
+func (e *SSHKeyEditor) effectiveCredential() cxf.SSHKey {
+	credential := *e.sshKey
+	credential.KeyComment = e.KeyComment.Text
+	return credential
+}
+
+func (e *SSHKeyEditor) validateComment() error {
+	if e.KeyComment.Text == e.initialComment {
+		return nil
+	}
+	return model.ValidateSSHKeyComment(e.KeyComment.Text)
+}
+
+func (e *SSHKeyEditor) refreshKeyRepresentations() {
+	if e.sshKey == nil || e.validateComment() != nil {
+		e.publicText = ""
+		e.publicPreview.SetText("")
+		return
+	}
+	_, public, fingerprint, err := model.FormatSSHKey(e.effectiveCredential())
+	if err != nil {
+		e.publicText = ""
+		e.publicPreview.SetText("")
+		return
+	}
+	e.publicText = public
+	e.fingerprint = fingerprint
+	e.publicPreview.SetText(compactSSHPreview(public))
 }
 
 // RevealPrivateKey displays the complete key as read-only text.
@@ -243,7 +286,10 @@ func (e *SSHKeyEditor) RevealPrivateKey() error {
 	if e.sshKey == nil {
 		return errors.New("SSH key is no longer available")
 	}
-	private, _, _, err := model.FormatSSHKey(*e.sshKey)
+	if err := e.validateComment(); err != nil {
+		return err
+	}
+	private, _, _, err := model.FormatSSHKey(e.effectiveCredential())
 	if err != nil {
 		return err
 	}
@@ -285,7 +331,10 @@ func (e *SSHKeyEditor) PrivateKeyText() (string, error) {
 	if e.sshKey == nil {
 		return "", errors.New("SSH key is no longer available")
 	}
-	private, _, _, err := model.FormatSSHKey(*e.sshKey)
+	if err := e.validateComment(); err != nil {
+		return "", err
+	}
+	private, _, _, err := model.FormatSSHKey(e.effectiveCredential())
 	return private, err
 }
 
@@ -296,27 +345,40 @@ func (e *SSHKeyEditor) KeyReplaced() bool {
 
 // IsDirty reports whether any editable SSH-key value changed.
 func (e *SSHKeyEditor) IsDirty() bool {
-	return e.Title.Text != e.initialTitle || e.Passphrase.Text != e.initialPass || e.customFields.IsDirty() || e.tags.IsDirty() ||
+	return e.Title.Text != e.initialTitle || e.KeyComment.Text != e.initialComment || e.Passphrase.Text != e.initialPass || e.customFields.IsDirty() || e.tags.IsDirty() ||
 		e.AddToAgent.Checked != e.initialAgent || e.KeyReplaced()
 }
 
 // HasValidationErrors reports whether the editor displays a field error.
-func (e *SSHKeyEditor) HasValidationErrors() bool { return e.titleError.Visible() }
+func (e *SSHKeyEditor) HasValidationErrors() bool {
+	return e.titleError.Visible() || e.commentError.Visible()
+}
 
-// UpdatedItem validates the fields and returns an updated item copy. It preserves
-// the original SSH credential JSON unless a replacement has been staged.
+// UpdatedItem validates the fields and returns an updated item copy. It updates
+// the comment in the existing credential unless a replacement has been staged.
 func (e *SSHKeyEditor) UpdatedItem() (*model.Item, error) {
 	if err := model.ValidateItemTitle(e.Title.Text); err != nil {
 		setFieldError(e.titleError, err)
 		return nil, err
 	}
 	setFieldError(e.titleError, nil)
+	if err := e.validateComment(); err != nil {
+		setFieldError(e.commentError, err)
+		return nil, err
+	}
+	setFieldError(e.commentError, nil)
+	commentChanged := e.KeyComment.Text != e.initialComment
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
 	updated.Metadata.AddToAgent = e.AddToAgent.Checked
-	// Leave the original JSON untouched unless the user explicitly replaces the credential.
+	// Preserve original credential JSON unless its comment changes or the key is replaced.
 	if e.keyReplaced {
-		if err := updated.ReplaceSSHKey(e.sshKeyIndex, *e.sshKey); err != nil {
+		credential := e.effectiveCredential()
+		if err := updated.ReplaceSSHKey(e.sshKeyIndex, credential); err != nil {
+			return nil, err
+		}
+	} else if commentChanged {
+		if err := updated.SetSSHKeyComment(e.sshKeyIndex, e.KeyComment.Text); err != nil {
 			return nil, err
 		}
 	}
@@ -357,6 +419,11 @@ func (e *SSHKeyEditor) ClearSensitive() {
 	e.sshKey = nil
 	e.basicAuth = nil
 	e.initialPass = ""
+	e.initialComment = ""
+	e.KeyComment.OnChanged = nil
+	e.KeyComment.SetText("")
+	e.commentError.SetText("")
+	e.commentError.Hide()
 	e.keyReplaced = false
 	e.publicText = ""
 	e.fingerprint = ""

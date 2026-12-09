@@ -28,8 +28,16 @@ func (e *SSHKeyEditor) ConnectWindow(window fyne.Window) {
 	}
 	e.ImportButton.OnTapped = func() { e.importKey(window) }
 	e.CopyFingerprintButton.OnTapped = func() { detailCopy("Fingerprint", e.fingerprint) }
-	e.CopyPublicButton.OnTapped = func() { detailCopy("Public key", e.publicText) }
-	e.ExportPublicButton.OnTapped = func() { detailDownload(window, sshKeyFilename(e.Title.Text)+".pub", e.publicText) }
+	e.CopyPublicButton.OnTapped = func() {
+		if e.publicText != "" {
+			detailCopy("Public key", e.publicText)
+		}
+	}
+	e.ExportPublicButton.OnTapped = func() {
+		if e.publicText != "" {
+			detailDownload(window, sshKeyFilename(e.Title.Text)+".pub", e.publicText)
+		}
+	}
 	e.CopyPrivateButton.OnTapped = func() {
 		private, err := e.PrivateKeyText()
 		if err != nil {
@@ -49,7 +57,7 @@ func (e *SSHKeyEditor) ConnectWindow(window fyne.Window) {
 }
 
 func (e *SSHKeyEditor) usePrivateKey(private crypto.PrivateKey, keyType, passphrase string, window fyne.Window) {
-	credential, err := model.EncodeSSHKey(private, keyType, e.Title.Text)
+	credential, err := model.EncodeSSHKey(private, keyType, e.KeyComment.Text)
 	if err == nil {
 		err = e.SetCredential(credential, passphrase)
 	}

@@ -70,6 +70,7 @@ func TestAddSSHItemSavesGeneratedKey(t *testing.T) {
 	item := loadFunctionalItem(t, store, vault, summary.ID)
 	credential, err := item.SSHKey()
 	require.NoError(t, err)
+	require.Empty(t, credential.KeyComment, "new SSH key comments must be independent of the item title")
 	require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, credential.KeyType)
 	private, public, err := model.ParseSSHKey(credential)
 	require.NoError(t, err)

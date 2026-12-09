@@ -4,8 +4,10 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"encoding/pem"
 	"strings"
 	"testing"
 
@@ -50,7 +52,7 @@ func TestSSHKeyEditorControlsAndPrivateKeyDisclosure(t *testing.T) {
 	for index, item := range editor.form.Items {
 		labels[index] = item.Text
 	}
-	require.Equal(t, []string{"Title", "Key passphrase"}, labels)
+	require.Equal(t, []string{"Title", "Key comment", "Key passphrase"}, labels)
 	require.NotContains(t, auditTexts(editor.View), "Tags")
 	addField := findButtonByText(t, editor.customFields.View, "Add field")
 	require.NotNil(t, addField)
@@ -212,6 +214,10 @@ func TestSSHKeyEditorUpdatesCredentialsAndClearsSensitiveValues(t *testing.T) {
 	require.Nil(t, editor.sshKey)
 	require.False(t, editor.KeyReplaced())
 	require.Empty(t, editor.initialPass)
+	require.Empty(t, editor.KeyComment.Text)
+	require.Empty(t, editor.initialComment)
+	require.Nil(t, editor.KeyComment.OnChanged)
+	require.False(t, editor.commentError.Visible())
 	require.Empty(t, editor.publicText)
 	require.Empty(t, editor.publicPreview.Text)
 	require.Nil(t, editor.item)
@@ -219,6 +225,105 @@ func TestSSHKeyEditorUpdatesCredentialsAndClearsSensitiveValues(t *testing.T) {
 	afterClear, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	require.JSONEq(t, string(original), string(afterClear), "clearing the editor must not mutate its input item")
+}
+
+func TestSSHKeyEditorCommentValidationPreservationAndRepresentations(t *testing.T) {
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	item, key := sshDetailFixture(t)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	original := append(jsontext.Value(nil), item.Credentials[0]...)
+	editor, err := NewSSHKeyEditor(item, false)
+	require.NoError(t, err)
+	editor.ConnectWindow(window)
+	require.Equal(t, "Deploy key", editor.KeyComment.Text)
+	require.False(t, editor.IsDirty())
+	unchanged, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, unchanged.Credentials[0])
+
+	comment := "  Déploiement 雪  "
+	editor.KeyComment.SetText(comment)
+	require.True(t, editor.IsDirty())
+	require.False(t, editor.KeyReplaced())
+	require.Contains(t, editor.PublicKey(), " "+comment+"\n")
+	privateText, err := editor.PrivateKeyText()
+	require.NoError(t, err)
+	originalCredential, err := item.SSHKey()
+	require.NoError(t, err)
+	originalPrivate, _, _, err := model.FormatSSHKey(originalCredential)
+	require.NoError(t, err)
+	require.NotEqual(t, originalPrivate, privateText, "the OpenSSH private-key encoding must include the current comment")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	decoded, err := model.DecodeCredentials(updated.Credentials)
+	require.NoError(t, err)
+	require.Equal(t, comment, decoded.SSHKey.KeyComment)
+	require.Equal(t, key.PrivateKey, decoded.SSHKey.PrivateKey)
+	require.Equal(t, original, item.Credentials[0], "comment edits must not mutate the source item")
+	var originalProperties, updatedProperties map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(original, &originalProperties))
+	require.NoError(t, json.Unmarshal(updated.Credentials[0], &updatedProperties))
+	delete(originalProperties, "keyComment")
+	delete(updatedProperties, "keyComment")
+	require.Equal(t, originalProperties, updatedProperties, "comment edits must preserve every other credential property")
+
+	editor.KeyComment.SetText("Deploy key")
+	require.False(t, editor.IsDirty(), "reverting the comment should restore the unchanged state")
+	unchanged, err = editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, unchanged.Credentials[0])
+
+	editor.KeyComment.SetText("")
+	require.True(t, editor.IsDirty(), "clearing a comment should mark the editor dirty")
+	require.False(t, editor.KeyReplaced(), "clearing a comment must not stage a key replacement")
+	require.NotContains(t, editor.PublicKey(), "Deploy key")
+	cleared, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	clearedCredential, err := cleared.SSHKey()
+	require.NoError(t, err)
+	require.Empty(t, clearedCredential.KeyComment)
+
+	require.NoError(t, editor.RevealPrivateKey())
+	require.NotNil(t, editor.privateLabel)
+	editor.KeyComment.SetText("invalid\ncomment")
+	require.Nil(t, editor.privateLabel, "changing a comment must hide a revealed private key")
+	require.True(t, editor.HasValidationErrors())
+	require.Empty(t, editor.PublicKey(), "invalid edited comments must not leave a stale public key")
+	_, err = editor.PrivateKeyText()
+	require.EqualError(t, err, "invalid SSH key comment")
+	require.EqualError(t, editor.RevealPrivateKey(), "invalid SSH key comment")
+	fyne.CurrentApp().Clipboard().SetContent("previous clipboard")
+	fynetest.Tap(editor.CopyPublicButton)
+	require.Equal(t, "previous clipboard", fyne.CurrentApp().Clipboard().Content())
+	fynetest.Tap(editor.ExportPublicButton)
+	require.Nil(t, window.Canvas().Overlays().Top(), "invalid comments must not export a stale public key")
+	_, err = editor.UpdatedItem()
+	require.EqualError(t, err, "invalid SSH key comment")
+	require.True(t, editor.HasValidationErrors())
+	editor.KeyComment.SetText("corrected")
+	require.False(t, editor.HasValidationErrors())
+	require.Contains(t, editor.PublicKey(), " corrected\n")
+}
+
+func TestSSHKeyEditorPreservesUnchangedInvalidLegacyComment(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item, key := sshDetailFixture(t)
+	key.KeyComment = "legacy\ncomment"
+	raw, err := json.Marshal(key, json.Deterministic(true))
+	require.NoError(t, err)
+	item.Credentials[0] = raw
+	original := append(jsontext.Value(nil), raw...)
+	editor, err := NewSSHKeyEditor(item, false)
+	require.NoError(t, err)
+	require.Equal(t, "legacy\ncomment", editor.KeyComment.Text)
+	unchanged, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, unchanged.Credentials[0])
+	editor.Title.SetText("Renamed")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err, "unrelated edits must preserve an unchanged invalid legacy comment")
+	require.Equal(t, original, updated.Credentials[0])
 }
 
 func TestSSHKeyEditorValidatesTitleAndTracksNewHeader(t *testing.T) {
@@ -259,11 +364,25 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	editor.ConnectWindow(window)
 	window.SetContent(editor.View)
 	editor.Passphrase.SetText("keep this passphrase")
+	editor.KeyComment.SetText("comment before generation")
 	editor.PasswordSpec.Mode = paw.PassphrasePassword
 	editor.PasswordSpec.Length = 5
 	before := editor.Fingerprint()
 	fynetest.Tap(editor.GenerateButton)
 	require.True(t, editor.KeyReplaced())
+	require.Equal(t, "comment before generation", editor.sshKey.KeyComment)
+	editor.KeyComment.SetText("comment after generation")
+	fynetest.Tap(editor.CopyPublicButton)
+	require.Equal(t, editor.PublicKey(), fyne.CurrentApp().Clipboard().Content())
+	privateOutput, err := editor.PrivateKeyText()
+	require.NoError(t, err)
+	fynetest.Tap(editor.CopyPrivateButton)
+	clipboardPrivate := fyne.CurrentApp().Clipboard().Content()
+	privateBlock, rest := pem.Decode([]byte(clipboardPrivate))
+	require.NotNil(t, privateBlock)
+	require.Empty(t, rest)
+	require.True(t, bytes.Contains(privateBlock.Bytes, []byte("comment after generation")), "copied private key must use the current comment")
+	require.True(t, bytes.Contains([]byte(privateOutput), []byte("BEGIN OPENSSH PRIVATE KEY")))
 	require.NotEqual(t, before, editor.Fingerprint())
 	require.Equal(t, editor.Fingerprint(), editor.fingerprintLabel.Text)
 	fynetest.Tap(editor.CopyFingerprintButton)
@@ -277,6 +396,7 @@ func TestSSHKeyEditorGenerationUpdatesDisplayedAndSavedKey(t *testing.T) {
 	require.Equal(t, editor.PublicKey(), public)
 	require.Equal(t, editor.Fingerprint(), fingerprint)
 	require.Equal(t, "keep this passphrase", decoded.BasicAuth.Password.Value)
+	require.Equal(t, "comment after generation", decoded.SSHKey.KeyComment)
 	settings := passwordSpecFromField(decoded.BasicAuth.Password)
 	require.Equal(t, paw.PassphrasePassword, settings.Mode)
 	require.Equal(t, 5, settings.Length)

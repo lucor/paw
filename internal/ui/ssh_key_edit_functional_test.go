@@ -4,13 +4,19 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/test"
 	"golang.org/x/crypto/ssh"
 )
@@ -40,6 +46,141 @@ func TestSSHKeyPassphraseEditSavePreservesCredentialAndAgent(t *testing.T) {
 	require.Nil(t, overlay, "passphrase-only edits must not ask for replacement confirmation")
 	require.Contains(t, test.WindowText(t, window), loaded.Title, "the saved item detail should be shown")
 	require.NotNil(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"), "the saved item detail should be accessible")
+}
+
+func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
+	item, key := sshDetailFixture(t)
+	item.Metadata.AddToAgent = true
+	credentialAuth, authIndex, err := item.BasicAuth()
+	require.NoError(t, err)
+	credentialAuth.Password, err = model.PasswordField("saved passphrase", model.PasswordSettings{Mode: paw.CustomPassword}, credentialAuth.Password)
+	require.NoError(t, err)
+	require.NoError(t, item.SetBasicAuth(authIndex, credentialAuth))
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	unrelated, err := model.NewNote("Unrelated", "Preserve this credential")
+	require.NoError(t, err)
+	item.Credentials = append(item.Credentials, unrelated.Credentials[0])
+	original := append(jsontext.Value(nil), item.Credentials[0]...)
+	originalUnrelated := append([]jsontext.Value(nil), item.Credentials[2:]...)
+	fingerprint := fingerprintSSHItem(t, item)
+	a, store, vault, window := openFunctionalEditor(t, item)
+	client := &lifecycleAgent{}
+	configureFunctionalSSHAgent(a, client)
+	dir := test.TempDir(t)
+	setFilePickerStartDirectory(t, dir)
+	form := test.FindForm(t, test.WindowContent(t, window))
+	test.SetFormEntry(t, form, "Key comment", "  Déploiement 雪  ")
+	test.TapUI(t, a.sshEditor.ExportPublicButton)
+	tapFilePickerButton(t, window, "Save")
+	publicExport, err := os.ReadFile(filepath.Join(dir, sshKeyFilename(item.Title)+".pub"))
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(string(publicExport), "  Déploiement 雪  \n"))
+	test.TapUI(t, a.sshEditor.ExportPrivateButton)
+	tapFilePickerButton(t, window, "Save")
+	privateExport, err := os.ReadFile(filepath.Join(dir, sshKeyFilename(item.Title)+".key"))
+	require.NoError(t, err)
+	privateBlock, rest := pem.Decode(privateExport)
+	require.NotNil(t, privateBlock)
+	require.Empty(t, rest)
+	require.True(t, bytes.Contains(privateBlock.Bytes, []byte("  Déploiement 雪  ")))
+	test.TapUI(t, a.sshEditor.SaveButton)
+
+	persisted := loadFunctionalItem(t, store, vault, item.ID)
+	credential, err := persisted.SSHKey()
+	require.NoError(t, err)
+	require.Equal(t, "  Déploiement 雪  ", credential.KeyComment)
+	require.Equal(t, key.PrivateKey, credential.PrivateKey)
+	require.Equal(t, key.KeyType, credential.KeyType)
+	require.Equal(t, "saved passphrase", credentialPassphrase(t, persisted), "the existing passphrase must survive encrypted-storage reload")
+	require.True(t, persisted.Metadata.AddToAgent)
+	require.Equal(t, originalUnrelated, persisted.Credentials[2:], "unrelated credentials must remain unchanged")
+	require.Equal(t, fingerprint, fingerprintSSHItem(t, persisted))
+	require.NotEqual(t, original, persisted.Credentials[0])
+	var originalProperties, updatedProperties map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(original, &originalProperties))
+	require.NoError(t, json.Unmarshal(persisted.Credentials[0], &updatedProperties))
+	delete(originalProperties, "keyComment")
+	delete(updatedProperties, "keyComment")
+	require.Equal(t, originalProperties, updatedProperties, "the comment edit must preserve every other SSH credential property")
+	history, err := persisted.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 1)
+	previousItem := &model.Item{Item: history.Entries[0].Item}
+	previous, err := previousItem.SSHKey()
+	require.NoError(t, err)
+	require.Equal(t, key.KeyComment, previous.KeyComment)
+	var overlay fyne.CanvasObject
+	fyne.DoAndWait(func() { overlay = window.Canvas().Overlays().Top() })
+	require.Nil(t, overlay, "comment-only edits must not ask for key replacement confirmation")
+	require.Empty(t, client.removed)
+	require.Empty(t, client.added)
+
+	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"))
+	test.TapMenuItem(t, window, "Edit entry")
+	editor := a.sshEditor
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "")
+	var dirty, replaced bool
+	var clearedPublic string
+	fyne.DoAndWait(func() {
+		dirty = editor.IsDirty()
+		replaced = editor.KeyReplaced()
+		clearedPublic = editor.PublicKey()
+	})
+	require.True(t, dirty, "clearing a comment should mark the editor dirty")
+	require.False(t, replaced, "clearing a comment must not stage key replacement")
+	require.NotContains(t, clearedPublic, "  Déploiement 雪  ")
+	test.TapUI(t, editor.SaveButton)
+	persisted = loadFunctionalItem(t, store, vault, item.ID)
+	credential, err = persisted.SSHKey()
+	require.NoError(t, err)
+	require.Empty(t, credential.KeyComment)
+	require.NotContains(t, test.WindowText(t, window), "Key comment", "empty comments must be omitted from item detail")
+	history, err = persisted.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 2)
+	var historicalComments []string
+	for _, entry := range history.Entries {
+		previousItem = &model.Item{Item: entry.Item}
+		previous, err = previousItem.SSHKey()
+		require.NoError(t, err)
+		historicalComments = append(historicalComments, previous.KeyComment)
+	}
+	require.Contains(t, historicalComments, "  Déploiement 雪  ", "the cleared comment must remain available in history")
+}
+
+func TestSSHKeyCommentEditCanBeDiscarded(t *testing.T) {
+	item, key := sshDetailFixture(t)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	a, store, vault, window := openFunctionalEditor(t, item)
+	original := loadFunctionalItem(t, store, vault, item.ID)
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "discard this")
+	test.TapUI(t, a.sshEditor.BackButton)
+	confirmation := test.TopOverlay(t, window)
+	require.Contains(t, test.ObjectText(t, confirmation), "Discard changes?")
+	test.TapUI(t, test.FindButton(t, confirmation, "Discard"))
+	persisted := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, original.Credentials[0], persisted.Credentials[0])
+	require.Equal(t, key.KeyComment, credentialComment(t, persisted))
+}
+
+func TestSSHKeyUnchangedCommentSaveDoesNotCreateHistory(t *testing.T) {
+	item, key := sshDetailFixture(t)
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	a, store, vault, window := openFunctionalEditor(t, item)
+	test.TapUI(t, a.sshEditor.SaveButton)
+	persisted := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, item.Credentials[0], persisted.Credentials[0])
+	history, err := persisted.History()
+	require.NoError(t, err)
+	require.Empty(t, history.Entries, "an unchanged comment must not create a history revision")
+	require.Contains(t, test.WindowText(t, window), "Key comment")
+}
+
+func credentialComment(t *testing.T, item *model.Item) string {
+	t.Helper()
+	credential, err := item.SSHKey()
+	require.NoError(t, err)
+	return credential.KeyComment
 }
 
 func TestSSHKeyGenerateSaveConfirmsAndReconcilesAgent(t *testing.T) {
