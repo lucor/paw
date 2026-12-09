@@ -282,6 +282,9 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 		if err := cmd.Printf("Fingerprint: %s\n", safeTerminalText(fingerprint)); err != nil {
 			return err
 		}
+		if err := cmd.Printf("Key comment: %s\n", safeSingleLineTerminalText(credential.KeyComment)); err != nil {
+			return err
+		}
 		if credential.CreationDate != nil {
 			if err := cmd.Printf("Key creation date: %s\n", safeTerminalText(editableDisplayValue(credential.CreationDate, cmd.reveal))); err != nil {
 				return err
@@ -476,6 +479,15 @@ func safeTerminalText(value string) string {
 	return safe.String()
 }
 
+// safeSingleLineTerminalText escapes characters that could break a field line.
+func safeSingleLineTerminalText(value string) string {
+	value = safeTerminalText(value)
+	value = strings.ReplaceAll(value, "\t", "\\u0009")
+	value = strings.ReplaceAll(value, "\n", "\\u000a")
+	value = strings.ReplaceAll(value, "\u2028", "\\u2028")
+	return strings.ReplaceAll(value, "\u2029", "\\u2029")
+}
+
 // itemDefaultSecret returns the default secret and its display label.
 func itemDefaultSecret(item *model.Item, itemType model.ItemType) (string, string, error) {
 	switch itemType {
@@ -566,6 +578,7 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		}
 		add("private key", privateKey)
 		add("public key", publicKey)
+		add("key comment", key.KeyComment)
 		if key.CreationDate != nil {
 			add("key creation date", key.CreationDate.Value)
 		}

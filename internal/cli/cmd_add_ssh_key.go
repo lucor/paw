@@ -20,6 +20,7 @@ import (
 // addSSHKeyOptions stores SSH key creation flags.
 type addSSHKeyOptions struct {
 	importPath    string
+	comment       *string
 	addToAgent    bool
 	addToAgentSet bool
 }
@@ -34,6 +35,7 @@ func newAddSSHKeyCommand(base *command) *urfave.Command {
 		Description: vaultReferenceHelp,
 		Action:      cmd.Run,
 		Flags: []urfave.Flag{
+			&urfave.StringFlag{Name: "comment", Usage: "Set the optional SSH key comment"},
 			&urfave.StringFlag{
 				Name:  "input",
 				Usage: "Import an SSH private key from FILE",
@@ -58,6 +60,7 @@ func (cmd *AddCmd) validateSSHKey(ctx context.Context, c *urfave.Command) (conte
 		return ctx, err
 	}
 	cmd.sshKey.importPath = c.String("input")
+	cmd.sshKey.comment = optionalStringFlag(c, "comment")
 	cmd.sshKey.addToAgent = c.Bool("add-to-agent")
 	cmd.sshKey.addToAgentSet = c.IsSet("add-to-agent")
 	return ctx, nil
@@ -65,6 +68,19 @@ func (cmd *AddCmd) validateSSHKey(ctx context.Context, c *urfave.Command) (conte
 
 // newSSHKey imports or generates an SSH key and builds a CXF item.
 func (cmd *AddCmd) newSSHKey() (*model.Item, error) {
+	comment := ""
+	if cmd.sshKey.comment != nil {
+		comment = *cmd.sshKey.comment
+	} else if cmd.prompter != nil && cmd.prompter.interactive {
+		var err error
+		comment, err = cmd.prompter.askInput("Key comment (optional)", "", model.ValidateSSHKeyComment)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := model.ValidateSSHKeyComment(comment); err != nil {
+		return nil, fmt.Errorf("invalid key comment: %w", err)
+	}
 	var privateKey crypto.PrivateKey
 	var publicKey ssh.PublicKey
 	var passphrase string
@@ -113,7 +129,7 @@ func (cmd *AddCmd) newSSHKey() (*model.Item, error) {
 			return nil, err
 		}
 	}
-	credential, err := model.EncodeSSHKey(privateKey, publicKey.Type(), cmd.itemName)
+	credential, err := model.EncodeSSHKey(privateKey, publicKey.Type(), comment)
 	if err != nil {
 		return nil, fmt.Errorf("cannot encode SSH private key")
 	}

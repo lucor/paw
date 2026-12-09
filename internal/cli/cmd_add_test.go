@@ -302,7 +302,7 @@ func TestAddSSHKeyRegistersEnabledKeyForSession(t *testing.T) {
 				return addTestAgent{key: vault.Key(), calls: calls, err: testCase.addErr}, nil
 			}
 			if testCase.sessionID == "" {
-				base.prompter = testInteractivePrompter(t, "")
+				base.prompter = testInteractivePrompter(t, "\n")
 				base.prompter.readPassword = func() ([]byte, error) {
 					return []byte("test vault password"), nil
 				}
@@ -312,6 +312,7 @@ func TestAddSSHKeyRegistersEnabledKeyForSession(t *testing.T) {
 				args = append(args, "--session", testCase.sessionID)
 			}
 			args = append(args, "ssh-key")
+			args = append(args, "--comment=")
 			if testCase.importKey {
 				args = append(args, "--input", "imported.key")
 			}
@@ -376,8 +377,8 @@ func TestAddSSHKeyExplicitFalseAgentFlagSkipsPrompt(t *testing.T) {
 		input       string
 		wantEnabled bool
 	}{
-		{name: "omitted flag prompts", input: "y\n", wantEnabled: true},
-		{name: "explicit false skips prompt", flag: "--add-to-agent=false"},
+		{name: "omitted flag prompts", input: "\ny\n", wantEnabled: true},
+		{name: "explicit false skips prompt", flag: "--add-to-agent=false", input: "\n"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			base, vault := addTestCommand(t)

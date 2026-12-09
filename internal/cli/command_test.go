@@ -470,7 +470,7 @@ func TestEditSSHKeyCanChangePassphraseWithoutReplacingKey(t *testing.T) {
 	item, err := model.NewSSHKey("Deployment", credential, "old passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	originalCredential := item.Credentials[0]
-	p := testInteractivePrompter(t, "n\ny\n")
+	p := testInteractivePrompter(t, "n\nn\ny\n")
 	p.readPassword = func() ([]byte, error) { return []byte("new passphrase"), nil }
 	cmd := &EditCmd{command: &command{prompter: p}}
 	require.NoError(t, cmd.editSSHKey(item))
@@ -483,6 +483,53 @@ func TestEditSSHKeyCanChangePassphraseWithoutReplacingKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, key.Fingerprint(), fingerprint)
 	require.Equal(t, originalCredential, item.Credentials[0], "passphrase-only edits must preserve SSH credential JSON")
+}
+
+func TestEditSSHKeyCommentInteractive(t *testing.T) {
+	key, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "decline", input: "n\nn\nn\n", want: "old"},
+		{name: "change", input: "n\ny\nnew café\nn\n", want: "new café"},
+		{name: "clear", input: "n\ny\n\nn\n", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credential, err := model.EncodeSSHKey(key.PrivateKey(), key.PublicKey().Type(), "old")
+			require.NoError(t, err)
+			item, err := model.NewSSHKey("Deploy", credential, "passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			cmd := &EditCmd{command: &command{prompter: testInteractivePrompter(t, tc.input)}}
+			require.NoError(t, cmd.editSSHKey(item))
+			updated, err := item.SSHKey()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, updated.KeyComment)
+			require.Equal(t, credential.PrivateKey, updated.PrivateKey)
+		})
+	}
+}
+
+func TestReplaceSSHKeyPreservesLegacyComment(t *testing.T) {
+	oldKey, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	credential, err := model.EncodeSSHKey(oldKey.PrivateKey(), oldKey.PublicKey().Type(), "legacy\ncomment")
+	require.NoError(t, err)
+	item, err := model.NewSSHKey("Deploy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	newKey, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	cmd := &EditCmd{command: &command{
+		prompter: newPrompter(strings.NewReader(""), io.Discard),
+		readFile: func(string) ([]byte, error) { return newKey.MarshalPrivateKey(), nil },
+		errOut:   io.Discard,
+	}, sshKey: editSSHKeyOptions{importPath: "key"}}
+	require.NoError(t, cmd.replaceSSHKey(item))
+	updated, err := item.SSHKey()
+	require.NoError(t, err)
+	require.Equal(t, "legacy\ncomment", updated.KeyComment)
 }
 
 func TestInteractiveEditCanFinishWithoutOpeningStandardFields(t *testing.T) {
@@ -631,7 +678,7 @@ func TestSSHKeyOperationsAreInjected(t *testing.T) {
 	generated, err := sshkey.GenerateKey()
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
-	base := &command{prompter: testInteractivePrompter(t, "n\n"), out: &stdout, errOut: &stderr}
+	base := &command{prompter: testInteractivePrompter(t, "\nn\nn\n"), out: &stdout, errOut: &stderr}
 	base.generateSSHKey = func() (*generatedSSHKey, error) {
 		return &generatedSSHKey{PrivateKey: string(generated.MarshalPrivateKey()), PublicKey: string(generated.MarshalPublicKey()), Fingerprint: generated.Fingerprint()}, nil
 	}
@@ -651,6 +698,7 @@ func TestSSHKeyOperationsAreInjected(t *testing.T) {
 		return nil, failure
 	}
 	cmd.sshKey.importPath = "virtual-key"
+	cmd.sshKey.comment = nil
 	item, err = cmd.newSSHKey()
 	require.ErrorIs(t, err, failure)
 	require.Nil(t, item)

@@ -236,12 +236,12 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			case "generate":
 				args = append(args, "--generate-key")
 			case "disable":
-				base.prompter = testInteractivePrompter(t, "1\n\nn\nn\n4\n")
+				base.prompter = testInteractivePrompter(t, "1\n\nn\nn\nn\n4\n")
 				base.prompter.readPassword = func() ([]byte, error) {
 					return []byte("test vault password"), nil
 				}
 			case "enable":
-				base.prompter = testInteractivePrompter(t, "1\n\ny\nn\n4\n")
+				base.prompter = testInteractivePrompter(t, "1\n\ny\nn\nn\n4\n")
 				base.prompter.readPassword = func() ([]byte, error) {
 					return []byte("test vault password"), nil
 				}
@@ -285,7 +285,6 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			switch testCase.action {
 			case "replace":
 				expectedPublic = replacementKey.PublicKey()
-				expectedComment = "Deploy"
 			case "generate":
 				credential, err := updated.SSHKey()
 				require.NoError(t, err)
@@ -294,7 +293,6 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, ssh.KeyAlgoMLDSA44Ed25519, expectedPublic.Type())
 				require.Contains(t, stderr, "Replacement key fingerprint: "+ssh.FingerprintSHA256(expectedPublic))
-				expectedComment = "Deploy"
 				history, err := updated.History()
 				require.NoError(t, err)
 				require.Len(t, history.Entries, 1)

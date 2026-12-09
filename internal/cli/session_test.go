@@ -200,7 +200,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.NoError(t, store.StoreItem(loaded, item))
 	}
 	t.Run("generated SSH key", func(t *testing.T) {
-		out, diagnostics, err := executeWithInput(t, []string{"add", "--session", session, "ssh-key", "--add-to-agent", vaultPath, "deploy"}, s, "")
+		out, diagnostics, err := executeWithInput(t, []string{"add", "--session", session, "ssh-key", "--add-to-agent", "--comment", "deploy", vaultPath, "deploy"}, s, "")
 		require.NoError(t, err)
 		reloadedVault, err := store.LoadVault(vaultID, key)
 		require.NoError(t, err)
@@ -229,7 +229,7 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		path := vaultPath + "/ssh_key/deploy"
 		out, err = execute(t, []string{"show", "--session", session, "--field", "public key", path}, s)
 		require.NoError(t, err)
-		require.Equal(t, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), strings.TrimSpace(out))
+		require.Equal(t, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))+" deploy", strings.TrimSpace(out))
 		out, err = execute(t, []string{"show", "--session", session, "--field", "private key", path}, s)
 		require.NoError(t, err)
 		exported, err := sshkey.ParseKey([]byte(out))

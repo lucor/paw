@@ -10,6 +10,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -314,11 +315,41 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Contains(t, output.String(), "Private key: ********")
 	require.Contains(t, output.String(), "Passphrase: ********")
+	require.Contains(t, output.String(), "Key comment: synthetic-key")
+	output.Reset()
+	cmd.field = "key comment"
+	cmd.json = true
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Equal(t, "\"synthetic-key\"\n", output.String())
+	var copied string
+	cmd.json = false
+	cmd.clipboard = true
+	cmd.command.errOut = io.Discard
+	cmd.command.clipboard = func(_ context.Context, value []byte) error {
+		copied = string(value)
+		return nil
+	}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Equal(t, "synthetic-key", copied)
 	require.NotContains(t, output.String(), "synthetic-passphrase")
 	value, err := itemField(item, model.SSHKeyItemType, "private key")
 	require.NoError(t, err)
 	require.Contains(t, value, "BEGIN OPENSSH PRIVATE KEY")
 	require.NotContains(t, value, "********")
+}
+
+func TestShowSSHKeyLegacyCommentIsSafe(t *testing.T) {
+	generated, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "bad\n\x1b[31m\u2028line")
+	require.NoError(t, err)
+	item, err := model.NewSSHKey("Deployment", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	var output bytes.Buffer
+	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.SSHKeyItemType}}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Contains(t, output.String(), "Key comment: bad\\u000a\\u001b[31m\\u2028line\n")
+	require.NotContains(t, output.String(), "\x1b")
 }
 
 func TestItemFieldRejectsDuplicateNames(t *testing.T) {

@@ -45,6 +45,7 @@ type EditCmd struct {
 type editSSHKeyOptions struct {
 	importPath  string
 	generateKey bool
+	comment     *string
 }
 
 // newEditCommand constructs the item-edit command.
@@ -54,9 +55,10 @@ func newEditCommand(base *command) *urfave.Command {
 		Name:        "edit",
 		Usage:       "Edit an item",
 		ArgsUsage:   "VAULT/TYPE/ITEM",
-		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --input and --generate-key. API keys support --key-stdin and API key field flags. --password-stdin and --totp-stdin read secrets from stdin.",
+		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags. --password-stdin and --totp-stdin read secrets from stdin.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
+			&urfave.StringFlag{Name: "comment", Usage: "Set or clear the SSH key comment"},
 			&urfave.StringFlag{
 				Name:  "field",
 				Usage: "Set or remove a custom field using Field or Section/Field",
@@ -162,6 +164,13 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 		return ctx, invalidArgumentsError("--name cannot be combined with --remove")
 	}
 	importPath := c.String("input")
+	comment := optionalStringFlag(c, "comment")
+	if comment != nil && path.itemType != model.SSHKeyItemType {
+		return ctx, invalidArgumentsError("--comment is only supported for SSH key items")
+	}
+	if comment != nil && remove {
+		return ctx, invalidArgumentsError("--comment cannot be combined with --remove")
+	}
 	if importPath != "" && path.itemType != model.SSHKeyItemType {
 		return ctx, invalidArgumentsError("--input is only supported for SSH key items")
 	}
@@ -218,6 +227,7 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.name = name
 	cmd.sshKey.importPath = importPath
 	cmd.sshKey.generateKey = generateKey
+	cmd.sshKey.comment = comment
 	cmd.totpStdin = totpStdin
 	cmd.passwordStdin = passwordStdin
 	cmd.username = username
@@ -278,8 +288,10 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err == nil && cmd.itemType == model.APIKeyItemType && (cmd.username != nil || !cmd.apiKey.isZero()) {
 		err = cmd.editAPIKeyFlags(item)
 	}
-	if err == nil && !cmd.sshKey.isZero() {
+	if err == nil && (cmd.sshKey.importPath != "" || cmd.sshKey.generateKey) {
 		err = cmd.replaceSSHKey(item)
+	} else if err == nil && cmd.sshKey.comment != nil {
+		err = cmd.setSSHKeyComment(item, *cmd.sshKey.comment)
 	}
 	if err == nil && cmd.totpStdin {
 		err = cmd.editTOTPFromStdin(item)
@@ -402,9 +414,18 @@ func (cmd *EditCmd) hasScriptedEdits() bool {
 	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
 }
 
-// isZero reports whether no SSH key replacement was requested.
+// isZero reports whether no SSH-specific edit was requested.
 func (options editSSHKeyOptions) isZero() bool {
 	return options == (editSSHKeyOptions{})
+}
+
+// setSSHKeyComment updates the existing credential without replacing the key.
+func (cmd *EditCmd) setSSHKeyComment(item *model.Item, comment string) error {
+	credentials, err := model.DecodeCredentials(item.Credentials)
+	if err != nil {
+		return err
+	}
+	return item.SetSSHKeyComment(credentials.SSHKeyIndex, comment)
 }
 
 // renameItem updates the item title and records the change in its vault.
@@ -455,6 +476,20 @@ func (cmd *EditCmd) editPasswordFromStdin(item *model.Item) error {
 
 // replaceSSHKey imports or generates a replacement SSH key.
 func (cmd *EditCmd) replaceSSHKey(item *model.Item) error {
+	credentials, err := model.DecodeCredentials(item.Credentials)
+	if err != nil {
+		return err
+	}
+	if credentials.SSHKey == nil {
+		return fmt.Errorf("SSH key credential is missing")
+	}
+	comment := credentials.SSHKey.KeyComment
+	if cmd.sshKey.comment != nil {
+		comment = *cmd.sshKey.comment
+		if err := model.ValidateSSHKeyComment(comment); err != nil {
+			return err
+		}
+	}
 	var passphrase string
 	var privateKey crypto.PrivateKey
 	var publicKey ssh.PublicKey
@@ -489,11 +524,7 @@ func (cmd *EditCmd) replaceSSHKey(item *model.Item) error {
 		}
 		privateKey, publicKey = parsed.PrivateKey(), parsed.PublicKey()
 	}
-	credential, err := model.EncodeSSHKey(privateKey, publicKey.Type(), item.Title)
-	if err != nil {
-		return err
-	}
-	credentials, err := model.DecodeCredentials(item.Credentials)
+	credential, err := model.EncodeSSHKey(privateKey, publicKey.Type(), comment)
 	if err != nil {
 		return err
 	}
@@ -1188,6 +1219,21 @@ func (cmd *EditCmd) editSSHKey(item *model.Item) error {
 		return err
 	}
 	item.Metadata.AddToAgent = addToAgent
+	if cmd.prompter.interactive {
+		changeComment, err := cmd.prompter.askYesNo("Change key comment?", false)
+		if err != nil {
+			return err
+		}
+		if changeComment {
+			comment, err := cmd.prompter.askInput("New key comment (empty clears it)", "", model.ValidateSSHKeyComment)
+			if err != nil {
+				return err
+			}
+			if err := cmd.setSSHKeyComment(item, comment); err != nil {
+				return err
+			}
+		}
+	}
 	changePassphrase, err := cmd.prompter.askYesNo("Change key passphrase?", false)
 	if err != nil || !changePassphrase {
 		return err
