@@ -308,12 +308,26 @@ func (a *app) saveEditedItem(item *model.Item, isNew bool) {
 	a.showItemView(item)
 }
 
-// reconcileSSHKeyAgent applies a saved SSH item edit to the current vault session.
+// reconcileSSHKeyAgent applies a saved or restored SSH item to the current vault's agent identity.
 func (a *app) reconcileSSHKeyAgent(previous, updated *model.Item) error {
 	previousSSHKey := previous != nil && previous.Metadata.Type == model.SSHKeyItemType
 	updatedSSHKey := updated.Metadata.Type == model.SSHKeyItemType
 	if !previousSSHKey && !updatedSSHKey {
 		return nil
+	}
+	publicKey, comment, commentErr := model.SSHKeyCommentChanged(previous, updated)
+	var reconcileErr error
+	if commentErr != nil {
+		reconcileErr = errors.Join(reconcileErr, commentErr)
+	}
+	if publicKey != nil {
+		client := a.agentClient()
+		if client == nil {
+			return reconcileErr
+		}
+		err := client.UpdateSSHKeyComment(publicKey, comment, a.vaultID)
+		a.invalidateAgentClient(err)
+		return errors.Join(reconcileErr, err)
 	}
 
 	samePublicKey := false
@@ -329,7 +343,6 @@ func (a *app) reconcileSSHKeyAgent(previous, updated *model.Item) error {
 		}
 	}
 
-	var reconcileErr error
 	if previousSSHKey && (!samePublicKey || previous.Metadata.AddToAgent && !updated.Metadata.AddToAgent) {
 		reconcileErr = errors.Join(reconcileErr, a.removeSSHKeyFromAgent(previous))
 	}

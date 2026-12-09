@@ -111,6 +111,10 @@ func TestCompositeSSHKeyCLIImportAndReplacement(t *testing.T) {
 
 func TestSSHKeyCommentCLI(t *testing.T) {
 	base, vault := addTestCommand(t)
+	calls := &addTestAgentCalls{}
+	base.agentClient = func(string) (agent.PawAgent, error) {
+		return addTestAgent{key: vault.Key(), calls: calls}, nil
+	}
 	private, public := test.NewCompositeSSHKey(t)
 	block, err := ssh.MarshalPrivateKey(private, "embedded comment")
 	require.NoError(t, err)
@@ -164,6 +168,12 @@ func TestSSHKeyCommentCLI(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, public.Marshal(), updatedPublic.Marshal())
 	require.Equal(t, "new comment", updatedKey.KeyComment)
+	require.Len(t, calls.commentUpdates, 1)
+	require.Equal(t, public.Marshal(), calls.commentUpdates[0].publicKey.Marshal())
+	require.Equal(t, vault.Accounts[0].ID, calls.commentUpdates[0].vaultID)
+	require.Equal(t, "new comment", calls.commentUpdates[0].comment)
+	require.Empty(t, calls.sshKeys)
+	require.Empty(t, calls.removedSSHKeys)
 	var before, after map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(initial.Credentials[0], &before))
 	require.NoError(t, json.Unmarshal(updated.Credentials[0], &after))
@@ -177,14 +187,22 @@ func TestSSHKeyCommentCLI(t *testing.T) {
 	require.Len(t, history.Entries, 1)
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "new comment", path}, newEditCommand, base, "")
 	require.NoError(t, err)
+	require.Len(t, calls.commentUpdates, 1, "unchanged comments must not update the agent")
 	history, err = load().History()
 	require.NoError(t, err)
 	require.Len(t, history.Entries, 1)
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "bad\ncomment", path}, newEditCommand, base, "")
 	require.Error(t, err)
 	require.Equal(t, updated.Credentials, load().Credentials)
+	require.Len(t, calls.commentUpdates, 1, "a rejected edit must not update the agent")
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "", path}, newEditCommand, base, "")
 	require.NoError(t, err)
+	require.Len(t, calls.commentUpdates, 2)
+	require.Equal(t, public.Marshal(), calls.commentUpdates[1].publicKey.Marshal())
+	require.Equal(t, vault.Accounts[0].ID, calls.commentUpdates[1].vaultID)
+	require.Empty(t, calls.commentUpdates[1].comment)
+	require.Empty(t, calls.sshKeys)
+	require.Empty(t, calls.removedSSHKeys)
 	output, _, err = executeSubcommand(t, []string{"show", "--session", "active", "--field", "key comment", path}, newShowCommand, base, "")
 	require.NoError(t, err)
 	require.Empty(t, strings.TrimSpace(output))
@@ -375,13 +393,29 @@ func TestSSHKeyCommentInteractiveEditAndRename(t *testing.T) {
 	base, vault := addTestCommand(t)
 	_, _, err := executeSubcommand(t, []string{"add", "--session", "active", "ssh-key", "--comment", "original", "Personal", "Deploy"}, newAddCommand, base, "")
 	require.NoError(t, err)
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := loaded.FindItem("Deploy", model.SSHKeyItemType)
+	require.NoError(t, err)
+	item, err := base.storage.LoadItem(loaded, summary.ID)
+	require.NoError(t, err)
+	item.Metadata.AddToAgent = true
+	require.NoError(t, base.storage.StoreItem(loaded, item))
+	credential, err := item.SSHKey()
+	require.NoError(t, err)
+	_, publicKey, err := model.ParseSSHKey(credential)
+	require.NoError(t, err)
+	calls := &addTestAgentCalls{}
+	base.agentClient = func(string) (agent.PawAgent, error) {
+		return addTestAgent{key: vault.Key(), calls: calls}, nil
+	}
 	for _, tc := range []struct {
 		input string
 		want  string
 	}{
-		{input: "1\n\nn\ny\nchanged\nn\n4\n", want: "changed"},
-		{input: "1\n\nn\nn\nn\n4\n", want: "changed"},
-		{input: "1\n\nn\ny\n\nn\n4\n", want: ""},
+		{input: "1\n\ny\ny\nchanged\nn\n4\n", want: "changed"},
+		{input: "1\n\ny\nn\nn\n4\n", want: "changed"},
+		{input: "1\n\ny\ny\n\nn\n4\n", want: ""},
 	} {
 		base.prompter = testInteractivePrompter(t, tc.input)
 		_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "Personal/ssh_key/Deploy"}, newEditCommand, base, "")
@@ -396,11 +430,37 @@ func TestSSHKeyCommentInteractiveEditAndRename(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, key.KeyComment)
 	}
+	require.Equal(t, []string{"changed", ""}, updatedComments(calls.commentUpdates))
+	require.Empty(t, calls.sshKeys)
+	require.Empty(t, calls.removedSSHKeys)
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "retained", "Personal/ssh_key/Deploy"}, newEditCommand, base, "")
 	require.NoError(t, err)
+	require.Equal(t, []string{"changed", "", "retained"}, updatedComments(calls.commentUpdates))
+	for _, call := range calls.commentUpdates {
+		require.Equal(t, publicKey.Marshal(), call.publicKey.Marshal())
+		require.Equal(t, vault.Accounts[0].ID, call.vaultID)
+	}
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--name", "Renamed", "Personal/ssh_key/Deploy"}, newEditCommand, base, "")
 	require.NoError(t, err)
+	require.Equal(t, []string{"changed", "", "retained"}, updatedComments(calls.commentUpdates), "rename-only edits must not update the agent")
+	require.Empty(t, calls.sshKeys)
+	require.Empty(t, calls.removedSSHKeys)
 	output, _, err := executeSubcommand(t, []string{"show", "--session", "active", "--field", "key comment", "Personal/ssh_key/Renamed"}, newShowCommand, base, "")
 	require.NoError(t, err)
 	require.Equal(t, "retained", output)
+	base.prompter = testInteractivePrompter(t, "1\n\ny\nn\ny\n4\n")
+	base.prompter.readPassword = func() ([]byte, error) { return []byte("passphrase only"), nil }
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/ssh_key/Renamed"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	require.Equal(t, []string{"changed", "", "retained"}, updatedComments(calls.commentUpdates), "passphrase-only edits must not update the agent comment")
+	require.Empty(t, calls.sshKeys)
+	require.Empty(t, calls.removedSSHKeys)
+}
+
+func updatedComments(calls []updateSSHKeyCommentCall) []string {
+	comments := make([]string, len(calls))
+	for i, call := range calls {
+		comments[i] = call.comment
+	}
+	return comments
 }

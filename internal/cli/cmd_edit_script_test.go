@@ -33,6 +33,8 @@ type editSSHKeyAgentStub struct {
 	vaultKey    *paw.Key
 	err         error
 	addErr      error
+	updated     []string
+	updateErr   error
 }
 
 func (stub *editSSHKeyAgentStub) Key(string, string) (*paw.Key, error) { return stub.vaultKey, nil }
@@ -49,6 +51,11 @@ func (stub *editSSHKeyAgentStub) AddSSHKey(privateKey crypto.PrivateKey, comment
 	stub.vaultIDs = append(stub.vaultIDs, vaultID)
 	stub.sessionIDs = append(stub.sessionIDs, sessionID)
 	return stub.addErr
+}
+
+func (stub *editSSHKeyAgentStub) UpdateSSHKeyComment(publicKey ssh.PublicKey, comment, vaultID string) error {
+	stub.updated = append(stub.updated, vaultID+":"+ssh.FingerprintSHA256(publicKey)+":"+comment)
+	return stub.updateErr
 }
 
 func (*editSSHKeyAgentStub) Close() error { return nil }
@@ -191,6 +198,9 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 		sessionID   string
 		wantAdd     bool
 		addErr      error
+		updateErr   error
+		wantComment string
+		wantUpdate  bool
 	}{
 		{name: "replace key", action: "replace", wantRemove: true, wantTitle: "Deploy"},
 		{name: "replace key with agent enabled", addToAgent: true, action: "replace", wantRemove: true, wantEnabled: true, wantTitle: "Deploy"},
@@ -201,6 +211,11 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 		{name: "enable agent without CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy"},
 		{name: "expired CLI session", action: "enable", wantEnabled: true, wantTitle: "Deploy", sessionID: "expired", wantAdd: true, addErr: errors.New("session expired"), wantWarning: "could not add SSH key to the agent: session expired"},
 		{name: "same public key with changed comment", addToAgent: true, action: "reimport", wantEnabled: true, wantTitle: "Deploy", sessionID: "active"},
+		{name: "comment only password operation", addToAgent: true, action: "comment", wantEnabled: true, wantTitle: "Deploy", wantComment: "  nouveau 🔑  ", wantUpdate: true},
+		{name: "comment only session operation", addToAgent: true, action: "comment", wantEnabled: true, wantTitle: "Deploy", wantComment: "session comment", sessionID: "active", wantUpdate: true},
+		{name: "cleared comment", addToAgent: true, action: "comment", wantEnabled: true, wantTitle: "Deploy", wantComment: "", wantUpdate: true},
+		{name: "disabled comment edit", action: "comment", wantTitle: "Deploy", wantComment: "disabled item"},
+		{name: "comment update warning", addToAgent: true, action: "comment", wantEnabled: true, wantTitle: "Deploy", wantComment: "updated", wantUpdate: true, updateErr: errors.New("agent unavailable"), wantWarning: "could not update SSH key comment in the agent: agent unavailable"},
 		{name: "unrelated rename", addToAgent: true, action: "rename", wantEnabled: true, wantTitle: "Renamed", sessionID: "active"},
 		{name: "reports removal failure", action: "replace", removeErr: errors.New("agent refused removal"), wantRemove: true, wantTitle: "Deploy", wantWarning: "could not remove SSH key from the agent: agent refused removal"},
 	} {
@@ -215,7 +230,7 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 
 			replacementKey, err := sshkey.GenerateKey()
 			require.NoError(t, err)
-			stub := &editSSHKeyAgentStub{err: testCase.removeErr, addErr: testCase.addErr, vaultKey: vault.Key()}
+			stub := &editSSHKeyAgentStub{err: testCase.removeErr, addErr: testCase.addErr, updateErr: testCase.updateErr, vaultKey: vault.Key()}
 			agentClientCalls := 0
 			base.agentClient = func(string) (agent.PawAgent, error) {
 				agentClientCalls++
@@ -250,6 +265,8 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 				args = append(args, "--input", "same.key")
 			case "rename":
 				args = append(args, "--name", "Renamed")
+			case "comment":
+				args = append(args, "--comment", testCase.wantComment)
 			}
 			args = append(args, "Personal/ssh_key/Deploy")
 			out, stderr, err := executeSubcommand(t, args, newEditCommand, base, "")
@@ -279,6 +296,20 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 			updated, err := base.storage.LoadItem(loaded, summary.ID)
 			require.NoError(t, err)
 			require.Equal(t, testCase.wantEnabled, updated.Metadata.AddToAgent)
+			if testCase.wantUpdate {
+				credential, err := updated.SSHKey()
+				require.NoError(t, err)
+				require.Equal(t, testCase.wantComment, credential.KeyComment)
+				require.Empty(t, stub.publicKeys)
+				require.Empty(t, stub.privateKeys)
+				require.Empty(t, stub.sessionIDs)
+				require.Len(t, stub.updated, 1)
+				_, expectedPublic, err := model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				require.Equal(t, vault.Accounts[0].ID+":"+ssh.FingerprintSHA256(expectedPublic)+":"+testCase.wantComment, stub.updated[0])
+			} else {
+				require.Empty(t, stub.updated)
+			}
 
 			expectedPublic := legacyPublic
 			expectedComment := "previous-comment"
@@ -317,6 +348,9 @@ func TestEditSSHKeyRevokesPreviousManagedIdentity(t *testing.T) {
 				wantAgentClientCalls++
 			}
 			if testCase.wantAdd {
+				wantAgentClientCalls++
+			}
+			if testCase.wantUpdate {
 				wantAgentClientCalls++
 			}
 			require.Equal(t, wantAgentClientCalls, agentClientCalls)

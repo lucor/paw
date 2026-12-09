@@ -20,8 +20,41 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
 )
+
+func TestSSHAgentIdentitiesIncludeCommentAndIgnoreDisabledKeys(t *testing.T) {
+	store, vault := pairingVault(t)
+	defer store.Close()
+	key, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	credential, err := model.EncodeSSHKey(key.PrivateKey(), key.PublicKey().Type(), "original comment")
+	require.NoError(t, err)
+	item, err := model.NewSSHKey("First title", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, item))
+	publicKey := key.PublicKey()
+
+	identities, err := SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.Equal(t, SSHAgentIdentity{ItemID: item.ID, Comment: "original comment"}, identities[string(publicKey.Marshal())])
+
+	item.Title = "Renamed title"
+	require.NoError(t, item.SetSSHKeyComment(0, ""))
+	require.NoError(t, store.StoreItem(vault, item))
+	identities, err = SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.Equal(t, SSHAgentIdentity{ItemID: item.ID, Comment: ""}, identities[string(publicKey.Marshal())])
+
+	item.Metadata.AddToAgent = false
+	require.NoError(t, store.StoreItem(vault, item))
+	identities, err = SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.Empty(t, identities)
+}
 
 func TestTransferItemValidationAndExpectedState(t *testing.T) {
 	store, vault := pairingVault(t)

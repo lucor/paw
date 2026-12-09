@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,7 @@ func TestSSHKeyPassphraseEditSavePreservesCredentialAndAgent(t *testing.T) {
 	require.Equal(t, originalFingerprint, fingerprintSSHItem(t, loaded))
 	require.Empty(t, client.removed)
 	require.Empty(t, client.added)
+	require.Empty(t, client.updatedComments)
 	var overlay fyne.CanvasObject
 	fyne.DoAndWait(func() { overlay = window.Canvas().Overlays().Top() })
 	require.Nil(t, overlay, "passphrase-only edits must not ask for replacement confirmation")
@@ -114,6 +116,10 @@ func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
 	require.Nil(t, overlay, "comment-only edits must not ask for key replacement confirmation")
 	require.Empty(t, client.removed)
 	require.Empty(t, client.added)
+	require.Equal(t, []string{vault.Accounts[0].ID + ":" + fingerprint + ":  Déploiement 雪  "}, client.updatedComments)
+	require.Empty(t, client.opened)
+	require.Empty(t, client.revoked)
+	require.Empty(t, client.locked)
 
 	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"))
 	test.TapMenuItem(t, window, "Edit entry")
@@ -134,6 +140,15 @@ func TestSSHKeyCommentEditSavesWithoutReplacementConfirmation(t *testing.T) {
 	credential, err = persisted.SSHKey()
 	require.NoError(t, err)
 	require.Empty(t, credential.KeyComment)
+	require.Equal(t, []string{
+		vault.Accounts[0].ID + ":" + fingerprint + ":  Déploiement 雪  ",
+		vault.Accounts[0].ID + ":" + fingerprint + ":",
+	}, client.updatedComments)
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
+	require.Empty(t, client.opened)
+	require.Empty(t, client.revoked)
+	require.Empty(t, client.locked)
 	require.NotContains(t, test.WindowText(t, window), "Key comment", "empty comments must be omitted from item detail")
 	history, err = persisted.History()
 	require.NoError(t, err)
@@ -165,8 +180,11 @@ func TestSSHKeyCommentEditCanBeDiscarded(t *testing.T) {
 
 func TestSSHKeyUnchangedCommentSaveDoesNotCreateHistory(t *testing.T) {
 	item, key := sshDetailFixture(t)
+	item.Metadata.AddToAgent = true
 	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
 	a, store, vault, window := openFunctionalEditor(t, item)
+	client := &lifecycleAgent{}
+	configureFunctionalSSHAgent(a, client)
 	test.TapUI(t, a.sshEditor.SaveButton)
 	persisted := loadFunctionalItem(t, store, vault, item.ID)
 	require.Equal(t, item.Credentials[0], persisted.Credentials[0])
@@ -174,6 +192,31 @@ func TestSSHKeyUnchangedCommentSaveDoesNotCreateHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, history.Entries, "an unchanged comment must not create a history revision")
 	require.Contains(t, test.WindowText(t, window), "Key comment")
+	require.Empty(t, client.updatedComments)
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
+}
+
+func TestSSHKeyCommentEditPersistsWhenAgentUpdateFails(t *testing.T) {
+	item, key := sshDetailFixture(t)
+	item.Metadata.AddToAgent = true
+	item.Credentials[0] = test.SSHKeyCredentialFixture(t, key)
+	a, store, vault, window := openFunctionalEditor(t, item)
+	client := &lifecycleAgent{updateErr: errors.New("agent unavailable")}
+	configureFunctionalSSHAgent(a, client)
+
+	test.SetFormEntry(t, test.FindForm(t, test.WindowContent(t, window)), "Key comment", "persist despite agent failure")
+	test.TapUI(t, a.sshEditor.SaveButton)
+
+	persisted := loadFunctionalItem(t, store, vault, item.ID)
+	credential, err := persisted.SSHKey()
+	require.NoError(t, err)
+	require.Equal(t, "persist despite agent failure", credential.KeyComment)
+	_, publicKey, err := model.ParseSSHKey(credential)
+	require.NoError(t, err)
+	require.Equal(t, []string{vault.Accounts[0].ID + ":" + ssh.FingerprintSHA256(publicKey) + ":persist despite agent failure"}, client.updatedComments)
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
 }
 
 func credentialComment(t *testing.T, item *model.Item) string {

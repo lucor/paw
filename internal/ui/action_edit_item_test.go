@@ -129,9 +129,13 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 		replaceKey      bool
 		wantAdded       bool
 		wantRemoved     bool
+		commentOnly     bool
+		wantUpdate      bool
 	}{
 		{name: "unchanged enabled key", previousEnabled: true, updatedEnabled: true},
+		{name: "comment only update", previousEnabled: true, updatedEnabled: true, commentOnly: true, wantUpdate: true},
 		{name: "unchanged disabled key"},
+		{name: "comment change while disabled", commentOnly: true},
 		{name: "replaced enabled key", previousEnabled: true, updatedEnabled: true, replaceKey: true, wantAdded: true, wantRemoved: true},
 		{name: "changed disabled key", replaceKey: true, wantRemoved: true},
 		{name: "disabled key", previousEnabled: true, wantRemoved: true},
@@ -157,6 +161,9 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 				} else {
 					updated.Title = "Edited title"
 					updated.Metadata.AddToAgent = testCase.updatedEnabled
+					if testCase.commentOnly {
+						require.NoError(t, updated.SetSSHKeyComment(0, "updated comment 🔑"))
+					}
 				}
 			}
 
@@ -172,8 +179,51 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 			} else {
 				require.Empty(t, client.removed)
 			}
+			if testCase.wantUpdate {
+				require.Empty(t, client.added)
+				require.Empty(t, client.removed)
+				credential, err := updated.SSHKey()
+				require.NoError(t, err)
+				_, publicKey, err := model.ParseSSHKey(credential)
+				require.NoError(t, err)
+				require.Equal(t, []string{a.vaultID + ":" + ssh.FingerprintSHA256(publicKey) + ":" + credential.KeyComment}, client.updatedComments)
+			} else {
+				require.Empty(t, client.updatedComments)
+			}
 		})
 	}
+}
+
+func TestSSHKeyAgentReconciliationRegistersUpdatedKeyWhenPreviousCredentialIsMissing(t *testing.T) {
+	fynetest.NewTempApp(t)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	key, err := GenerateSSHKey()
+	require.NoError(t, err)
+	credential := key
+	credential.KeyComment = "updated"
+	updated, err := model.NewSSHKey("Key", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	updated.Metadata.AddToAgent = true
+	previous := *updated
+	previous.Credentials = nil
+	client := &lifecycleAgent{}
+	a := &app{
+		storage:       store,
+		vault:         vault,
+		vaultID:       vault.Accounts[0].ID,
+		agentSessions: map[string]string{vault.Accounts[0].ID: "gui-session"},
+		client:        client,
+	}
+
+	err = a.reconcileSSHKeyAgent(&previous, updated)
+
+	require.Error(t, err, "the malformed previous item should remain observable")
+	require.Len(t, client.added, 1, "a valid updated identity should still be registered")
+	require.Empty(t, client.removed, "an invalid old credential cannot produce a removal request")
+	require.Empty(t, client.updatedComments)
 }
 
 func TestSSHKeyReplacementConfirmationIncludesSameKey(t *testing.T) {

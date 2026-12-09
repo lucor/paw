@@ -5,6 +5,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 	"testing"
@@ -289,10 +290,12 @@ func TestItemHistoryRestoreReconcilesSSHKeyAgent(t *testing.T) {
 		replaceKey         bool
 		noOp               bool
 		stale              bool
+		commentOnly        bool
 		wantAdded          int
 		wantRemoved        int
 	}{
 		{name: "unchanged identity", currentAddToAgent: true, restoredAddToAgent: true, wantAdded: 1},
+		{name: "restore comment", currentAddToAgent: true, restoredAddToAgent: true, commentOnly: true, wantAdded: 1},
 		{name: "replace key", currentAddToAgent: true, restoredAddToAgent: true, replaceKey: true, wantAdded: 2, wantRemoved: 1},
 		{name: "enable agent", restoredAddToAgent: true, wantAdded: 1},
 		{name: "disable agent", currentAddToAgent: true, wantAdded: 1, wantRemoved: 1},
@@ -308,6 +311,7 @@ func TestItemHistoryRestoreReconcilesSSHKeyAgent(t *testing.T) {
 			currentItem.Metadata.AddToAgent = testCase.currentAddToAgent
 
 			restoredItem := *currentItem
+			restoredItem.Credentials = append([]jsontext.Value(nil), currentItem.Credentials...)
 			restoredItem.Title = "Restored"
 			if testCase.replaceKey {
 				restoredKey, err := GenerateSSHKey()
@@ -318,6 +322,9 @@ func TestItemHistoryRestoreReconcilesSSHKeyAgent(t *testing.T) {
 				restoredItem.ID = currentItem.ID
 			}
 			restoredItem.Metadata.AddToAgent = testCase.restoredAddToAgent
+			if testCase.commentOnly {
+				require.NoError(t, restoredItem.SetSSHKeyComment(0, "historical comment"))
+			}
 			if testCase.noOp {
 				restoredItem = *currentItem
 			}
@@ -349,6 +356,14 @@ func TestItemHistoryRestoreReconcilesSSHKeyAgent(t *testing.T) {
 
 			require.Len(t, client.added, testCase.wantAdded)
 			require.Len(t, client.removed, testCase.wantRemoved)
+			if testCase.commentOnly {
+				require.Equal(t, addedBefore, client.added)
+				require.Equal(t, removedBefore, client.removed)
+				require.Len(t, client.updatedComments, 1)
+				require.Contains(t, client.updatedComments[0], ":historical comment")
+			} else {
+				require.Empty(t, client.updatedComments)
+			}
 			if testCase.stale {
 				require.Equal(t, addedBefore, client.added)
 				require.Equal(t, removedBefore, client.removed)

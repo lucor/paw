@@ -118,12 +118,14 @@ func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {
 		wantRemove      bool
 		wantAdd         bool
 		wantWarning     string
+		commentOnly     bool
 	}{
 		{name: "replace enabled key", currentEnabled: true, restoredEnabled: true, replaceKey: true, sessionID: "active", wantRestore: true, wantRemove: true, wantAdd: true},
 		{name: "enable AddToAgent", restoredEnabled: true, sessionID: "active", wantRestore: true, wantAdd: true},
 		{name: "without session only revokes", currentEnabled: true, restoredEnabled: true, replaceKey: true, wantRestore: true, wantRemove: true},
 		{name: "expired session is reported", restoredEnabled: true, sessionID: "expired", addErr: errors.New("session expired"), wantRestore: true, wantAdd: true, wantWarning: "could not add SSH key to the agent: session expired"},
 		{name: "unchanged restore leaves agent alone", currentEnabled: true, restoredEnabled: true},
+		{name: "restore comment only", currentEnabled: true, restoredEnabled: true, commentOnly: true, wantRestore: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			store, vault, _, base := historyCLIFixture(t)
@@ -136,6 +138,10 @@ func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {
 			restored.Metadata.AddToAgent = testCase.restoredEnabled
 
 			currentCredential := restoredCredential
+			if testCase.commentOnly {
+				currentCredential, err = model.EncodeSSHKey(restoredKey.PrivateKey(), restoredKey.PublicKey().Type(), "current-comment")
+				require.NoError(t, err)
+			}
 			if testCase.replaceKey {
 				currentKey, err := sshkey.GenerateKey()
 				require.NoError(t, err)
@@ -175,6 +181,12 @@ func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {
 			}
 			require.Equal(t, testCase.wantRemove, len(stub.publicKeys) == 1)
 			require.Equal(t, testCase.wantAdd, len(stub.privateKeys) == 1)
+			if testCase.commentOnly {
+				require.Empty(t, stub.publicKeys)
+				require.Empty(t, stub.privateKeys)
+				require.Len(t, stub.updated, 1)
+				require.Contains(t, stub.updated[0], ":restored-comment")
+			}
 			if testCase.wantRemove {
 				_, currentPublicKey, err := model.ParseSSHKey(currentCredential)
 				require.NoError(t, err)
@@ -200,6 +212,9 @@ func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {
 				wantAgentClientCalls++
 			}
 			if testCase.wantAdd {
+				wantAgentClientCalls++
+			}
+			if testCase.commentOnly {
 				wantAgentClientCalls++
 			}
 			require.Equal(t, wantAgentClientCalls, agentClientCalls)

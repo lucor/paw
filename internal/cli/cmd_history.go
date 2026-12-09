@@ -260,8 +260,12 @@ func (cmd *historyCmd) restore(index int, yes bool) error {
 	if !changed {
 		return nil
 	}
+	commentErr := cmd.command.reconcileSSHKeyComment(item, restored, vault.Accounts[0].ID)
 	agentRemovalErr := cmd.command.revokePreviousSSHKey(cmd.itemType, item, restored, vault.Accounts[0].ID)
 	var warningErr error
+	if commentErr != nil {
+		warningErr = cmd.Warnf("could not update SSH key comment in the agent: %v\n", commentErr)
+	}
 	if agentRemovalErr != nil {
 		warningErr = cmd.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
 	}

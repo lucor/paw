@@ -243,6 +243,86 @@ func prepareInactiveManagedKey(t *testing.T, server *Agent, publicKey ssh.Public
 	require.Empty(t, managed.sessions)
 }
 
+func TestManagedCommentUpdatePreservesAuthorizationsAndRetainedIdentity(t *testing.T) {
+	server := NewCLI()
+	defer server.Close()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	sessionID := "comment-session"
+	server.sessions[sessionID] = session{id: sessionID, vaultName: "vault-id"}
+	require.NoError(t, server.addManagedKey(private, "initial", "vault-id", sessionID))
+	secondSessionID := "second-comment-session"
+	server.sessions[secondSessionID] = session{id: secondSessionID, vaultName: "vault-id"}
+	require.NoError(t, server.addManagedKey(private, "initial", "vault-id", secondSessionID))
+	previous, err := server.List()
+	require.NoError(t, err)
+	require.NoError(t, server.updateManagedKeyComment(publicKey, "  Δοκιμή 🔑\t", "vault-id"))
+	require.Equal(t, "initial", previous[0].Comment, "comment updates must not mutate returned identity objects")
+	listed, err := server.List()
+	require.NoError(t, err)
+	require.Equal(t, "  Δοκιμή 🔑\t", listed[0].Comment)
+	_, err = server.Sign(publicKey, []byte("still authorized"))
+	require.NoError(t, err)
+	require.ErrorContains(t, server.updateManagedKeyComment(publicKey, "wrong", "other-vault"), "another vault")
+
+	server.mu.Lock()
+	server.revokeSessionLocked(sessionID)
+	server.mu.Unlock()
+	_, err = server.Sign(publicKey, []byte("other authorization remains"))
+	require.NoError(t, err)
+	server.mu.Lock()
+	server.revokeSessionLocked(secondSessionID)
+	server.mu.Unlock()
+	listed, err = server.List()
+	require.NoError(t, err)
+	require.Equal(t, "  Δοκιμή 🔑\t", listed[0].Comment)
+	_, err = server.Sign(publicKey, []byte("revoked"))
+	require.Error(t, err)
+	loadedKeys, err := server.keyring.List()
+	require.NoError(t, err)
+	require.Empty(t, loadedKeys, "final revocation must remove private key material")
+
+	sessionID = "reregistered-session"
+	server.sessions[sessionID] = session{id: sessionID, vaultName: "vault-id"}
+	require.NoError(t, server.addManagedKey(private, "cleared", "vault-id", sessionID))
+	listed, err = server.List()
+	require.NoError(t, err)
+	require.Equal(t, "cleared", listed[0].Comment)
+}
+
+func TestManagedCommentUpdateIgnoresAbsentAndExternalIdentities(t *testing.T) {
+	server := NewCLI()
+	defer server.Close()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	require.NoError(t, server.updateManagedKeyComment(publicKey, "absent", "vault-id"))
+	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: private, Comment: "external"}))
+	require.NoError(t, server.updateManagedKeyComment(publicKey, "ignored", "vault-id"))
+	listed, err := server.List()
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, "external", listed[0].Comment)
+}
+
+func TestFailedManagedKeyRegistrationKeepsRetainedComment(t *testing.T) {
+	server := NewCLI()
+	defer server.Close()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	publicKey, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	prepareInactiveManagedKey(t, server, publicKey, private, "vault-id")
+	require.Error(t, server.addManagedKey(private, "must not persist", "vault-id", "missing-session"))
+	listed, err := server.List()
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, "managed", listed[0].Comment)
+}
+
 func TestExternalAndManagedDuplicateKeysCannotChangeOwnership(t *testing.T) {
 	server := NewCLI()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -531,7 +611,7 @@ func TestCLILockRevokesOnlyCLIAuthorizationsForVault(t *testing.T) {
 
 	guiSessionID, err := server.createSessionOwned(Session{Vault: "vault"}, "gui-connection")
 	require.NoError(t, err)
-	firstCLISessionID, err := server.createSession(&Session{Vault: "vault"})
+	firstCLISessionID, err := server.createSession(&Session{Vault: "vault", Lifetime: time.Minute})
 	require.NoError(t, err)
 	secondCLISessionID, err := server.createSession(&Session{Vault: "vault"})
 	require.NoError(t, err)
@@ -542,6 +622,23 @@ func TestCLILockRevokesOnlyCLIAuthorizationsForVault(t *testing.T) {
 	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(secondCLISessionID)))
 	require.NoError(t, server.addManagedKey(otherPrivate, "other", "other-vault", string(otherVaultSessionID)))
 	require.NoError(t, server.Add(sshagent.AddedKey{PrivateKey: externalPrivate, Comment: "external"}))
+	server.mu.Lock()
+	guiSessionBefore := server.sessions[string(guiSessionID)]
+	firstCLISessionBefore := server.sessions[string(firstCLISessionID)]
+	server.mu.Unlock()
+	require.NoError(t, server.updateManagedKeyComment(key, "updated while GUI and CLI are authorized", "vault"))
+	server.mu.Lock()
+	guiSessionAfter := server.sessions[string(guiSessionID)]
+	firstCLISessionAfter := server.sessions[string(firstCLISessionID)]
+	server.mu.Unlock()
+	require.Equal(t, guiSessionBefore.owner, guiSessionAfter.owner)
+	require.Equal(t, firstCLISessionBefore.owner, firstCLISessionAfter.owner)
+	require.Equal(t, *firstCLISessionBefore.expire, *firstCLISessionAfter.expire)
+	listed, err := server.List()
+	require.NoError(t, err)
+	require.Equal(t, "updated while GUI and CLI are authorized", listed[0].Comment)
+	_, err = server.Sign(key, []byte("comment update preserves signing"))
+	require.NoError(t, err)
 
 	_, err = server.Extension(SessionExtension, append([]byte{SessionActionLock}, []byte("vault")...))
 	require.NoError(t, err)
@@ -589,11 +686,23 @@ func TestSessionExpirationRemovesPrivateKeyWithoutAgentRequest(t *testing.T) {
 	require.NoError(t, err)
 	key, err := ssh.NewPublicKey(public)
 	require.NoError(t, err)
-	sessionID, err := server.createSession(&Session{Vault: "vault", Lifetime: 50 * time.Millisecond})
+	sessionID, err := server.createSession(&Session{Vault: "vault", Lifetime: time.Second})
 	require.NoError(t, err)
 	require.NoError(t, server.addManagedKey(private, "managed", "vault", string(sessionID)))
+	_, err = server.Sign(key, []byte("before expiration"))
+	require.NoError(t, err)
+	require.NoError(t, server.updateManagedKeyComment(key, "updated before expiration", "vault"))
+	server.mu.Lock()
+	sessionBefore := server.sessions[string(sessionID)]
+	server.mu.Unlock()
+	require.NoError(t, server.updateManagedKeyComment(key, "retained after expiration", "vault"))
+	server.mu.Lock()
+	sessionAfter := server.sessions[string(sessionID)]
+	server.mu.Unlock()
+	require.Equal(t, sessionBefore.owner, sessionAfter.owner)
+	require.Equal(t, *sessionBefore.expire, *sessionAfter.expire)
 
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(time.Second + 100*time.Millisecond)
 	keys, err := server.keyring.List()
 	require.NoError(t, err)
 	require.Empty(t, keys, "expiration timer must remove the private key without another agent request")
@@ -602,6 +711,33 @@ func TestSessionExpirationRemovesPrivateKeyWithoutAgentRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, keys, 1)
 	require.Equal(t, key.Marshal(), keys[0].Blob)
+	require.Equal(t, "retained after expiration", keys[0].Comment)
+	_, err = server.Sign(key, []byte("after expiration"))
+	require.Error(t, err, "an expired session must no longer authorize signing")
 	err = server.addManagedKey(private, "delayed", "vault", string(sessionID))
 	require.Error(t, err, "an expired session must not authorize a delayed add")
+}
+
+func TestManagedCommentUpdateWhileStandardAgentIsLocked(t *testing.T) {
+	server := NewCLI()
+	defer server.Close()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	key, err := ssh.NewPublicKey(public)
+	require.NoError(t, err)
+	server.sessions["session"] = session{id: "session", vaultName: "vault"}
+	require.NoError(t, server.addManagedKey(private, "before", "vault", "session"))
+	passphrase := []byte("agent lock passphrase")
+	require.NoError(t, server.Lock(passphrase))
+	require.NoError(t, server.updateManagedKeyComment(key, "updated while standard agent is locked", "vault"))
+	keys, err := server.List()
+	require.NoError(t, err)
+	require.Empty(t, keys, "List remains unavailable while locked")
+	require.NoError(t, server.Unlock(passphrase))
+	keys, err = server.List()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, "updated while standard agent is locked", keys[0].Comment)
+	_, err = server.Sign(key, []byte("authorized after unlock"))
+	require.NoError(t, err)
 }

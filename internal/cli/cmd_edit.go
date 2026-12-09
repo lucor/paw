@@ -321,8 +321,12 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err := s.StoreItem(vault, updated); err != nil {
 		return err
 	}
+	commentErr := cmd.command.reconcileSSHKeyComment(previous, updated, vault.Accounts[0].ID)
 	agentRemovalErr := cmd.command.revokePreviousSSHKey(cmd.itemType, previous, updated, vault.Accounts[0].ID)
 	var warningErr error
+	if commentErr != nil {
+		warningErr = cmd.Warnf("could not update SSH key comment in the agent: %v\n", commentErr)
+	}
 	if agentRemovalErr != nil {
 		warningErr = cmd.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
 	}
@@ -338,6 +342,21 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		return err
 	}
 	return warningErr
+}
+
+// reconcileSSHKeyComment updates the agent comment after a persisted SSH key comment change.
+func (cmd *command) reconcileSSHKeyComment(previous, updated *model.Item, vaultID string) error {
+	publicKey, comment, err := model.SSHKeyCommentChanged(previous, updated)
+	if err != nil || publicKey == nil {
+		return err
+	}
+	client, err := cmd.agentClient(cmd.storage.SocketPawPath())
+	if err != nil {
+		return err
+	}
+	err = client.UpdateSSHKeyComment(publicKey, comment, vaultID)
+	_ = client.Close()
+	return err
 }
 
 // revokePreviousSSHKey removes the prior agent identity when its key or setting changes.

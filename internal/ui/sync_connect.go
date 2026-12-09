@@ -112,27 +112,28 @@ type syncConnectRun struct {
 
 // refreshSSHAgentIdentities reconciles one synchronized vault's SSH identities on the UI thread.
 // It must be called from a background goroutine, not the Fyne UI thread.
-func (a *app) refreshSSHAgentIdentities(vault *model.Vault, previous map[string]string) (refreshErr error) {
+func (a *app) refreshSSHAgentIdentities(vault *model.Vault, previous map[string]pawsync.SSHAgentIdentity) (refreshErr error) {
 	fyne.DoAndWait(func() {
 		vaultID := vault.Accounts[0].ID
-		var current map[string]string
+		var current map[string]pawsync.SSHAgentIdentity
 		refreshedVault, err := a.storage.LoadVault(vaultID, vault.Key())
 		if err != nil {
 			refreshErr = fmt.Errorf("reload vault after Sync: %w", err)
 		} else {
+			vaultID = refreshedVault.Accounts[0].ID
 			current, err = pawsync.SSHAgentIdentities(a.storage, refreshedVault)
 			if err != nil {
 				refreshErr = fmt.Errorf("load SSH keys after Sync: %w", err)
 			}
 		}
 
-		for blob, itemID := range previous {
+		for blob, identity := range previous {
 			if _, exists := current[blob]; exists {
 				continue
 			}
 			publicKey, err := ssh.ParsePublicKey([]byte(blob))
 			if err != nil {
-				refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", itemID, err))
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", identity.ItemID, err))
 				continue
 			}
 			client := a.agentClient()
@@ -142,24 +143,40 @@ func (a *app) refreshSSHAgentIdentities(vault *model.Vault, previous map[string]
 			err = client.RemoveSSHKey(publicKey, vaultID)
 			a.invalidateAgentClient(err)
 			if err != nil {
-				refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", itemID, err))
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", identity.ItemID, err))
 			}
 		}
 
 		if current == nil {
 			return
 		}
-		for blob, itemID := range current {
-			if _, exists := previous[blob]; exists {
+		for blob, identity := range current {
+			if old, exists := previous[blob]; exists {
+				if old.Comment != identity.Comment {
+					publicKey, err := ssh.ParsePublicKey([]byte(blob))
+					if err != nil {
+						refreshErr = errors.Join(refreshErr, fmt.Errorf("parse SSH key %q: %w", identity.ItemID, err))
+						continue
+					}
+					client := a.agentClient()
+					if client == nil {
+						continue
+					}
+					err = client.UpdateSSHKeyComment(publicKey, identity.Comment, vaultID)
+					a.invalidateAgentClient(err)
+					if err != nil {
+						refreshErr = errors.Join(refreshErr, fmt.Errorf("update SSH key comment %q in agent: %w", identity.ItemID, err))
+					}
+				}
 				continue
 			}
 			sessionID := a.agentSessions[vaultID]
 			if sessionID == "" {
-				return
+				continue
 			}
-			item, err := a.storage.LoadItem(refreshedVault, itemID)
+			item, err := a.storage.LoadItem(refreshedVault, identity.ItemID)
 			if err != nil {
-				refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", itemID, err))
+				refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", identity.ItemID, err))
 				continue
 			}
 			credential, err := item.SSHKey()
@@ -562,7 +579,7 @@ func (a *app) runSyncConnect(run *syncConnectRun) {
 	if run.ctx.Err() != nil {
 		return
 	}
-	var initialSSHKeys map[string]string
+	var initialSSHKeys map[string]pawsync.SSHAgentIdentity
 	if !run.clone {
 		var err error
 		initialSSHKeys, err = pawsync.SSHAgentIdentities(a.storage, run.vault)
@@ -1549,7 +1566,7 @@ func (a *app) executeSyncTransfer(run *syncConnectRun) {
 			}
 		})
 	}
-	var initialSSHKeys map[string]string
+	var initialSSHKeys map[string]pawsync.SSHAgentIdentity
 	if !run.clone {
 		var snapshotErr error
 		initialSSHKeys, snapshotErr = pawsync.SSHAgentIdentities(a.storage, run.vault)

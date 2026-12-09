@@ -209,9 +209,9 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 	return cmd.waitForSyncConnection(ctx, session, vault, trusted, items, link)
 }
 
-// refreshSSHAgentIdentities reconciles agent keys with the synchronized vault.
-func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID string, previous map[string]string) error {
-	var current map[string]string
+// refreshSSHAgentIdentities reconciles the agent with the synchronized vault's SSH identities.
+func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID string, previous map[string]pawsync.SSHAgentIdentity) error {
+	var current map[string]pawsync.SSHAgentIdentity
 	var refreshErr error
 	vault, err := cmd.storage.LoadVault(vaultID, key)
 	if err != nil {
@@ -224,13 +224,13 @@ func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID s
 	}
 
 	var removalClient agent.PawAgent
-	for blob, itemID := range previous {
+	for blob, identity := range previous {
 		if _, exists := current[blob]; exists {
 			continue
 		}
 		publicKey, err := ssh.ParsePublicKey([]byte(blob))
 		if err != nil {
-			refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", itemID, err))
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("parse removed SSH key %q: %w", identity.ItemID, err))
 			continue
 		}
 		if removalClient == nil {
@@ -241,20 +241,37 @@ func (cmd *SyncCmd) refreshSSHAgentIdentities(key *paw.Key, vaultID, sessionID s
 			}
 		}
 		if err := removalClient.RemoveSSHKey(publicKey, vaultID); err != nil {
-			refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", itemID, err))
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("remove SSH key %q from agent: %w", identity.ItemID, err))
 		}
 	}
 	if removalClient != nil {
 		refreshErr = errors.Join(refreshErr, removalClient.Close())
 	}
 
-	for blob, itemID := range current {
-		if _, exists := previous[blob]; exists {
+	for blob, identity := range current {
+		if old, exists := previous[blob]; exists {
+			if old.Comment != identity.Comment {
+				publicKey, err := ssh.ParsePublicKey([]byte(blob))
+				if err != nil {
+					refreshErr = errors.Join(refreshErr, fmt.Errorf("parse SSH key %q: %w", identity.ItemID, err))
+					continue
+				}
+				client, err := cmd.agentClient(cmd.storage.SocketPawPath())
+				if err != nil {
+					refreshErr = errors.Join(refreshErr, fmt.Errorf("connect to agent to update SSH key comment: %w", err))
+					continue
+				}
+				err = client.UpdateSSHKeyComment(publicKey, identity.Comment, vaultID)
+				_ = client.Close()
+				if err != nil {
+					refreshErr = errors.Join(refreshErr, fmt.Errorf("update SSH key comment %q in agent: %w", identity.ItemID, err))
+				}
+			}
 			continue
 		}
-		item, err := cmd.storage.LoadItem(vault, itemID)
+		item, err := cmd.storage.LoadItem(vault, identity.ItemID)
 		if err != nil {
-			refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", itemID, err))
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("load SSH key %q: %w", identity.ItemID, err))
 			continue
 		}
 		if err := cmd.command.registerSSHKey(model.SSHKeyItemType, sessionID, nil, item, vaultID); err != nil {

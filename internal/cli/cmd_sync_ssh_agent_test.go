@@ -30,6 +30,7 @@ func TestSyncRefreshesChangedSSHAgentIdentities(t *testing.T) {
 	removed := storeSyncSSHKey(t, store, vault, "Removed")
 	disabled := storeSyncSSHKey(t, store, vault, "Disabled")
 	unchanged := storeSyncSSHKey(t, store, vault, "Unchanged")
+	renamed := storeSyncSSHKey(t, store, vault, "Rename only")
 	enabled := storeSyncSSHKey(t, store, vault, "Enabled")
 	enabled.Metadata.AddToAgent = false
 	require.NoError(t, store.StoreItem(vault, enabled))
@@ -47,18 +48,22 @@ func TestSyncRefreshesChangedSSHAgentIdentities(t *testing.T) {
 	removedPublic := syncSSHItemPublicKey(t, removed)
 	disabledPublic := syncSSHItemPublicKey(t, disabled)
 	unchangedPublic := syncSSHItemPublicKey(t, unchanged)
+	renamedPublic := syncSSHItemPublicKey(t, renamed)
 	enabledPublic := syncSSHItemPublicKey(t, enabled)
-	require.Equal(t, map[string]string{
-		string(removedPublic.Marshal()):   removed.ID,
-		string(disabledPublic.Marshal()):  disabled.ID,
-		string(unchangedPublic.Marshal()): unchanged.ID,
+	require.Equal(t, map[string]pawsync.SSHAgentIdentity{
+		string(removedPublic.Marshal()):   {ItemID: removed.ID, Comment: "Removed"},
+		string(disabledPublic.Marshal()):  {ItemID: disabled.ID, Comment: "Disabled"},
+		string(unchangedPublic.Marshal()): {ItemID: unchanged.ID, Comment: "Unchanged"},
+		string(renamedPublic.Marshal()):   {ItemID: renamed.ID, Comment: "Rename only"},
 	}, previous)
 
 	require.NoError(t, store.DeleteItem(vault, removed.ID))
 	disabled.Metadata.AddToAgent = false
 	require.NoError(t, store.StoreItem(vault, disabled))
-	unchanged.Title = "Renamed unchanged key"
+	require.NoError(t, unchanged.SetSSHKeyComment(0, ""))
 	require.NoError(t, store.StoreItem(vault, unchanged))
+	renamed.Title = "Renamed only"
+	require.NoError(t, store.StoreItem(vault, renamed))
 	enabled.Metadata.AddToAgent = true
 	require.NoError(t, store.StoreItem(vault, enabled))
 	newItem := storeSyncSSHKey(t, store, vault, "New")
@@ -80,6 +85,8 @@ func TestSyncRefreshesChangedSSHAgentIdentities(t *testing.T) {
 	require.ElementsMatch(t, []string{"active-session", "active-session"}, client.sessionIDs)
 	require.Equal(t, []string{vault.Accounts[0].ID, vault.Accounts[0].ID, vault.Accounts[0].ID, vault.Accounts[0].ID}, client.vaultIDs)
 	require.NotContains(t, client.comments, "Renamed unchanged key")
+	require.Len(t, client.updated, 1)
+	require.Equal(t, vault.Accounts[0].ID+":"+ssh.FingerprintSHA256(unchangedPublic)+":", client.updated[0])
 }
 
 func TestSyncRemovesSSHAgentIdentityWithoutSession(t *testing.T) {
@@ -104,6 +111,33 @@ func TestSyncRemovesSSHAgentIdentityWithoutSession(t *testing.T) {
 
 	require.Equal(t, [][]byte{removedPublic.Marshal()}, syncSSHAgentPublicKeyBlobs(client.publicKeys))
 	require.Empty(t, client.privateKeys)
+}
+
+func TestSyncRefreshUpdatesSSHAgentCommentWithoutSession(t *testing.T) {
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	item := storeSyncSSHKey(t, store, vault, "Before")
+	publicKey := syncSSHItemPublicKey(t, item)
+	client := &editSSHKeyAgentStub{vaultKey: vault.Key()}
+	cmd := &SyncCmd{command: &command{
+		storage: store,
+		agentClient: func(string) (agent.PawAgent, error) {
+			return client, nil
+		},
+	}}
+	previous, err := pawsync.SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.NoError(t, item.SetSSHKeyComment(0, ""))
+	require.NoError(t, store.StoreItem(vault, item))
+
+	require.NoError(t, cmd.refreshSSHAgentIdentities(vault.Key(), vault.Accounts[0].ID, "", previous))
+
+	require.Equal(t, []string{vault.Accounts[0].ID + ":" + ssh.FingerprintSHA256(publicKey) + ":"}, client.updated)
+	require.Empty(t, client.privateKeys)
+	require.Empty(t, client.publicKeys)
+	require.Empty(t, client.sessionIDs)
 }
 
 func TestSyncRefreshRemovesInitialIdentitiesWhenVaultReloadFails(t *testing.T) {

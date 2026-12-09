@@ -29,16 +29,18 @@ import (
 
 type lifecycleAgent struct {
 	agent.PawAgent
-	revoked   []string
-	opened    []string
-	locked    []string
-	added     []string
-	beforeAdd func()
-	removed   []string
-	revokeErr error
-	deleted   []string
-	deleteErr error
-	closed    int
+	revoked         []string
+	opened          []string
+	locked          []string
+	added           []string
+	beforeAdd       func()
+	removed         []string
+	updatedComments []string
+	updateErr       error
+	revokeErr       error
+	deleted         []string
+	deleteErr       error
+	closed          int
 }
 
 func (a *lifecycleAgent) Revoke(vaultID, sessionID string) error {
@@ -87,6 +89,11 @@ func (a *lifecycleAgent) AddSSHKey(privateKey crypto.PrivateKey, comment, vaultI
 func (a *lifecycleAgent) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) error {
 	a.removed = append(a.removed, vaultID+":"+ssh.FingerprintSHA256(publicKey))
 	return nil
+}
+
+func (a *lifecycleAgent) UpdateSSHKeyComment(publicKey ssh.PublicKey, comment, vaultID string) error {
+	a.updatedComments = append(a.updatedComments, vaultID+":"+ssh.FingerprintSHA256(publicKey)+":"+comment)
+	return a.updateErr
 }
 
 func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {

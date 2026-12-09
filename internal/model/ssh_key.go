@@ -4,6 +4,7 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
+	"golang.org/x/crypto/ssh"
 )
 
 // NewSSHKey creates a Paw SSH-key item with a new ID and current dates.
@@ -62,4 +64,35 @@ func NewSSHKey(title string, key cxf.SSHKey, passphrase string, settings Passwor
 		return nil, fmt.Errorf("cannot create SSH key: %w", err)
 	}
 	return item, nil
+}
+
+// SSHKeyCommentChanged returns the updated comment and public key when enabled items have the same public identity and different comments.
+// Other item properties may differ without affecting this decision.
+func SSHKeyCommentChanged(previous, updated *Item) (ssh.PublicKey, string, error) {
+	if previous == nil || updated == nil || previous.Metadata.Type != SSHKeyItemType || updated.Metadata.Type != SSHKeyItemType || !previous.Metadata.AddToAgent || !updated.Metadata.AddToAgent {
+		return nil, "", nil
+	}
+	previousCredential, err := previous.SSHKey()
+	if err != nil {
+		return nil, "", err
+	}
+	updatedCredential, err := updated.SSHKey()
+	if err != nil {
+		return nil, "", err
+	}
+	if previousCredential.KeyComment == updatedCredential.KeyComment {
+		return nil, "", nil
+	}
+	_, previousKey, err := ParseSSHKey(previousCredential)
+	if err != nil {
+		return nil, "", err
+	}
+	_, updatedKey, err := ParseSSHKey(updatedCredential)
+	if err != nil {
+		return nil, "", err
+	}
+	if !bytes.Equal(previousKey.Marshal(), updatedKey.Marshal()) {
+		return nil, "", nil
+	}
+	return updatedKey, updatedCredential.KeyComment, nil
 }

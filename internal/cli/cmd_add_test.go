@@ -550,7 +550,9 @@ type addTestAgent struct {
 }
 
 type addTestAgentCalls struct {
-	sshKeys []addSSHKeyCall
+	sshKeys        []addSSHKeyCall
+	removedSSHKeys []removeSSHKeyCall
+	commentUpdates []updateSSHKeyCommentCall
 }
 
 type addSSHKeyCall struct {
@@ -558,6 +560,17 @@ type addSSHKeyCall struct {
 	comment    string
 	vaultID    string
 	sessionID  string
+}
+
+type removeSSHKeyCall struct {
+	publicKey ssh.PublicKey
+	vaultID   string
+}
+
+type updateSSHKeyCommentCall struct {
+	publicKey ssh.PublicKey
+	comment   string
+	vaultID   string
 }
 
 // Key returns the test vault key for the active session.
@@ -581,6 +594,27 @@ func (a addTestAgent) AddSSHKey(privateKey crypto.PrivateKey, comment, vaultID, 
 		})
 	}
 	return a.err
+}
+
+func (a addTestAgent) RemoveSSHKey(publicKey ssh.PublicKey, vaultID string) error {
+	if a.calls != nil {
+		a.calls.removedSSHKeys = append(a.calls.removedSSHKeys, removeSSHKeyCall{
+			publicKey: publicKey,
+			vaultID:   vaultID,
+		})
+	}
+	return nil
+}
+
+func (a addTestAgent) UpdateSSHKeyComment(publicKey ssh.PublicKey, comment, vaultID string) error {
+	if a.calls != nil {
+		a.calls.commentUpdates = append(a.calls.commentUpdates, updateSSHKeyCommentCall{
+			publicKey: publicKey,
+			comment:   comment,
+			vaultID:   vaultID,
+		})
+	}
+	return nil
 }
 
 func (addTestAgent) Close() error { return nil }

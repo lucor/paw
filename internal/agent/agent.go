@@ -34,7 +34,7 @@ func (t Type) IsZero() bool {
 }
 
 const (
-	// ManagedKeyExtension registers or removes a vault-owned SSH key.
+	// ManagedKeyExtension performs vault-scoped operations on managed SSH keys.
 	ManagedKeyExtension = "ssh-key@paw"
 	// CLI identifies an agent started in CLI mode.
 	CLI = "CLI"
@@ -194,8 +194,25 @@ func (a *Agent) addManagedKey(key crypto.PrivateKey, comment, vaultID, sessionID
 			sessions: make(map[string]bool),
 		}
 	}
+	managed.key.Comment = comment
 	managed.sessions[sessionID] = true
 	a.managedKeys[blob] = managed
+	return nil
+}
+
+// updateManagedKeyComment changes metadata without changing key material or authorizations.
+func (a *Agent) updateManagedKeyComment(key ssh.PublicKey, comment, vaultID string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	managed, ok := a.managedKeys[string(key.Marshal())]
+	if !ok {
+		return nil
+	}
+	if managed.vaultID != vaultID {
+		return errors.New("ssh key belongs to another vault")
+	}
+	managed.key.Comment = comment
+	a.managedKeys[string(key.Marshal())] = managed
 	return nil
 }
 
@@ -229,12 +246,19 @@ func (a *Agent) List() ([]*sshagent.Key, error) {
 		return keys, err
 	}
 	seen := make(map[string]bool)
-	for _, key := range keys {
-		seen[string(key.Marshal())] = true
+	for i, key := range keys {
+		blob := string(key.Marshal())
+		seen[blob] = true
+		if managed, ok := a.managedKeys[blob]; ok {
+			updated := *key
+			updated.Comment = managed.key.Comment
+			keys[i] = &updated
+		}
 	}
 	for blob, managed := range a.managedKeys {
 		if !seen[blob] {
-			keys = append(keys, managed.key)
+			updated := *managed.key
+			keys = append(keys, &updated)
 			seen[blob] = true
 		}
 	}

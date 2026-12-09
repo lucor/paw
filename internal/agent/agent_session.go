@@ -198,7 +198,7 @@ func (a *Agent) createOwnedUnlock(data []byte, owner string) ([]byte, error) {
 	return a.createSessionOwned(*request, owner)
 }
 
-// processManagedKeyRequest handles a key registration or removal request.
+// processManagedKeyRequest handles managed-key registration, removal, and comment updates.
 func (a *Agent) processManagedKeyRequest(contents []byte) ([]byte, error) {
 	var request managedKeyRequest
 	if err := json.Unmarshal(contents, &request); err != nil {
@@ -217,6 +217,12 @@ func (a *Agent) processManagedKeyRequest(contents []byte) ([]byte, error) {
 			return nil, err
 		}
 		return nil, a.removeManagedKey(key, request.Vault)
+	case "update-comment":
+		key, err := ssh.ParsePublicKey(request.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.updateManagedKeyComment(key, request.Comment, request.Vault)
 	default:
 		return nil, fmt.Errorf("invalid managed key action")
 	}

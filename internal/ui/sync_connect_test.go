@@ -53,6 +53,8 @@ func TestRefreshSSHAgentIdentitiesUsesCanonicalVaultAndExistingSession(t *testin
 	removed := createSSHKey("Removed", true)
 	disabled := createSSHKey("Disabled", true)
 	unchanged := createSSHKey("Unchanged", true)
+	renamed := createSSHKey("Rename only", true)
+	cleared := createSSHKey("Cleared", true)
 	enabled := createSSHKey("Enabled", false)
 	previous, err := pawsync.SSHAgentIdentities(store, vault)
 	require.NoError(t, err)
@@ -67,8 +69,12 @@ func TestRefreshSSHAgentIdentitiesUsesCanonicalVaultAndExistingSession(t *testin
 	require.NoError(t, store.DeleteItem(vault, removed.ID))
 	disabled.Metadata.AddToAgent = false
 	require.NoError(t, store.StoreItem(vault, disabled))
-	unchanged.Title = "Renamed unchanged key"
+	require.NoError(t, unchanged.SetSSHKeyComment(0, ""))
 	require.NoError(t, store.StoreItem(vault, unchanged))
+	renamed.Title = "Renamed only"
+	require.NoError(t, store.StoreItem(vault, renamed))
+	require.NoError(t, cleared.SetSSHKeyComment(0, ""))
+	require.NoError(t, store.StoreItem(vault, cleared))
 	enabled.Metadata.AddToAgent = true
 	require.NoError(t, store.StoreItem(vault, enabled))
 	added := createSSHKey("Added", true)
@@ -83,7 +89,11 @@ func TestRefreshSSHAgentIdentitiesUsesCanonicalVaultAndExistingSession(t *testin
 		vaultID + ":gui-session:Enabled:" + publicFingerprint(enabled),
 		vaultID + ":gui-session:Added:" + publicFingerprint(added),
 	}, client.added)
-	require.NotContains(t, client.added, vaultID+":gui-session:Renamed unchanged key:"+publicFingerprint(unchanged))
+	require.NotContains(t, client.added, vaultID+":gui-session:Renamed only:"+publicFingerprint(renamed))
+	require.ElementsMatch(t, []string{
+		vaultID + ":" + publicFingerprint(unchanged) + ":",
+		vaultID + ":" + publicFingerprint(cleared) + ":",
+	}, client.updatedComments)
 	require.Empty(t, client.opened, "reconciliation must not create a GUI authorization")
 }
 
@@ -137,6 +147,38 @@ func TestRefreshSSHAgentIdentitiesRemovesInitialKeysWhenFinalSnapshotFails(t *te
 	}, client.removed)
 	require.Empty(t, client.added)
 	require.Empty(t, client.opened)
+}
+
+func TestRefreshSSHAgentCommentsWithoutSession(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Synchronized")
+	credential, err := GenerateSSHKey()
+	require.NoError(t, err)
+	credential.KeyComment = "before"
+	item, err := model.NewSSHKey("Key", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, item))
+	previous, err := pawsync.SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.NoError(t, item.SetSSHKeyComment(0, "after"))
+	require.NoError(t, store.StoreItem(vault, item))
+	client := &lifecycleAgent{}
+	a := &app{storage: store, client: client, vaultID: vault.Accounts[0].ID}
+
+	require.NoError(t, a.refreshSSHAgentIdentities(vault, previous))
+
+	credential, err = item.SSHKey()
+	require.NoError(t, err)
+	_, publicKey, err := model.ParseSSHKey(credential)
+	require.NoError(t, err)
+	require.Equal(t, []string{vault.Accounts[0].ID + ":" + ssh.FingerprintSHA256(publicKey) + ":after"}, client.updatedComments)
+	require.Empty(t, client.added)
+	require.Empty(t, client.removed)
 }
 
 func TestExecuteSyncTransferRefreshesAgentAfterFailureBeforeDone(t *testing.T) {

@@ -70,6 +70,39 @@ func TestNewSSHKeyRejectsInvalidData(t *testing.T) {
 	}
 }
 
+func TestSSHKeyCommentChangedUsesPublicIdentityAndAgentPreference(t *testing.T) {
+	credential := validTestSSHKey(t)
+	credential.KeyComment = "old"
+	previous, err := NewSSHKey("old title", credential, "one", PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	previous.Metadata.AddToAgent = true
+	credential.KeyComment = "  新しい 🔑  "
+	updated, err := NewSSHKey("new title", credential, "two", PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	updated.Metadata.AddToAgent = true
+
+	publicKey, comment, err := SSHKeyCommentChanged(previous, updated)
+	require.NoError(t, err)
+	require.NotNil(t, publicKey)
+	require.Equal(t, "  新しい 🔑  ", comment)
+
+	updated.Metadata.AddToAgent = false
+	publicKey, comment, err = SSHKeyCommentChanged(previous, updated)
+	require.NoError(t, err)
+	require.Nil(t, publicKey)
+	require.Empty(t, comment)
+
+	unchangedCredential := validTestSSHKey(t)
+	unchangedCredential.KeyComment = "old"
+	unchangedComment, err := NewSSHKey("different title", unchangedCredential, "different passphrase", PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	unchangedComment.Metadata.AddToAgent = true
+	publicKey, comment, err = SSHKeyCommentChanged(previous, unchangedComment)
+	require.NoError(t, err, "unchanged comments do not require key parsing")
+	require.Nil(t, publicKey)
+	require.Empty(t, comment)
+}
+
 // validTestSSHKey returns a synthetic CXF SSH credential.
 func validTestSSHKey(t *testing.T) cxf.SSHKey {
 	t.Helper()

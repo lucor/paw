@@ -45,8 +45,12 @@ type PawAgent interface {
 
 // SSHAgent provides Paw's vault-scoped SSH key operations.
 type SSHAgent interface {
+	// AddSSHKey registers a private key for an authorized vault session.
 	AddSSHKey(key crypto.PrivateKey, comment, vaultID, sessionID string) error
+	// RemoveSSHKey removes a managed SSH identity owned by the vault.
 	RemoveSSHKey(key ssh.PublicKey, vaultID string) error
+	// UpdateSSHKeyComment updates a managed SSH identity's comment for the vault.
+	UpdateSSHKeyComment(key ssh.PublicKey, comment, vaultID string) error
 }
 
 // PawSessionExtendedAgent provides Paw's vault session operations.
@@ -132,6 +136,11 @@ func (c *client) AddSSHKey(key crypto.PrivateKey, comment, vaultID, sessionID st
 // RemoveSSHKey removes a vault-owned public key.
 func (c *client) RemoveSSHKey(key ssh.PublicKey, vaultID string) error {
 	return c.managedKeyRequest(managedKeyRequest{Action: "remove", Vault: vaultID, PublicKey: key.Marshal()})
+}
+
+// UpdateSSHKeyComment updates the comment on a vault-owned managed identity.
+func (c *client) UpdateSSHKeyComment(key ssh.PublicKey, comment, vaultID string) error {
+	return c.managedKeyRequest(managedKeyRequest{Action: "update-comment", Vault: vaultID, Comment: comment, PublicKey: key.Marshal()})
 }
 
 // managedKeyRequest sends a vault-scoped key operation to the agent.

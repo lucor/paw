@@ -30,13 +30,19 @@ const (
 	attachmentMinRate = 1 << 20
 )
 
-// SSHAgentIdentities maps enabled SSH public-key blobs to their item IDs.
-func SSHAgentIdentities(store *storage.FileStorage, vault *model.Vault) (map[string]string, error) {
+// SSHAgentIdentity describes one enabled SSH key stored in a vault.
+type SSHAgentIdentity struct {
+	ItemID  string
+	Comment string
+}
+
+// SSHAgentIdentities maps enabled SSH public-key blobs to their stored identities.
+func SSHAgentIdentities(store *storage.FileStorage, vault *model.Vault) (map[string]SSHAgentIdentity, error) {
 	summaries, err := vault.FilterItems("", model.SSHKeyItemType)
 	if err != nil {
 		return nil, err
 	}
-	identities := make(map[string]string)
+	identities := make(map[string]SSHAgentIdentity)
 	for _, summary := range summaries {
 		item, err := store.LoadItem(vault, summary.ID)
 		if err != nil {
@@ -53,7 +59,7 @@ func SSHAgentIdentities(store *storage.FileStorage, vault *model.Vault) (map[str
 		if err != nil {
 			return nil, fmt.Errorf("parse SSH key %q: %w", summary.Title, err)
 		}
-		identities[string(publicKey.Marshal())] = item.ID
+		identities[string(publicKey.Marshal())] = SSHAgentIdentity{ItemID: item.ID, Comment: credential.KeyComment}
 	}
 	return identities, nil
 }

@@ -62,9 +62,12 @@ func Test_Client(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, key, keySession)
 		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))
+		comment := "  déploy 🔐  "
+		require.NoError(t, client.UpdateSSHKeyComment(publicKey, comment, vaultID))
 		listed, err := sshClient.List()
 		require.NoError(t, err)
 		require.Len(t, listed, 1)
+		require.Equal(t, comment, listed[0].Comment)
 		_, err = sshClient.Sign(publicKey, []byte("unlocked"))
 		require.NoError(t, err)
 		signers, err := server.Signers()
@@ -73,6 +76,7 @@ func Test_Client(t *testing.T) {
 
 		err = client.Lock(vaultID)
 		require.NoError(t, err)
+		require.NoError(t, client.UpdateSSHKeyComment(publicKey, "", vaultID))
 		_, err = signers[0].Sign(rand.Reader, []byte("locked"))
 		require.Error(t, err)
 		require.Error(t, client.AddSSHKey(private, "delayed", vaultID, sid))
@@ -85,6 +89,9 @@ func Test_Client(t *testing.T) {
 
 		sid, err = client.Unlock(vaultID, key, 0)
 		require.NoError(t, err)
+		listed, err = sshClient.List()
+		require.NoError(t, err)
+		require.Equal(t, "", listed[0].Comment)
 		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))
 		_, err = sshClient.Sign(publicKey, []byte("unlocked again"))
 		require.NoError(t, err)
