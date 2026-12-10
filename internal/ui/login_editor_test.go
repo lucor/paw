@@ -335,6 +335,32 @@ func TestTOTPSecretNormalizationPreservesInvalidCharacters(t *testing.T) {
 	require.NoError(t, editor.validateTOTPSecret("JBSW-Y3DPEHPK3PXP"), "hyphens are removed as formatting separators")
 }
 
+func TestLoginEditorValidatesTOTPSecretInput(t *testing.T) {
+	fynetest.NewTempApp(t)
+	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
+	for _, testCase := range []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{name: "explicitly empty", input: "", wantErr: false},
+		{name: "hyphens only", input: "---", wantErr: true},
+		{name: "whitespace only", input: " \t\n", wantErr: true},
+		{name: "removable separators only", input: "- \t-\n", wantErr: true},
+		{name: "valid secret with hyphens", input: "jbsw-y3dp-ehpk3pxp", wantErr: false},
+		{name: "valid secret with whitespace", input: "jbsw y3dp\tehpk3pxp", wantErr: false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := editor.validateTOTPSecret(testCase.input)
+			if testCase.wantErr {
+				require.EqualError(t, err, "enter a valid secret")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestTOTPSettingsDialogUsesStandardDefaultsAndAppliesOnlyOnApply(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
@@ -627,6 +653,52 @@ func TestLoginEditorUpdatesAndRemovesTOTP(t *testing.T) {
 	decoded, err = model.DecodeCredentials(updated.Credentials)
 	require.NoError(t, err)
 	require.Nil(t, decoded.TOTP, "clearing the optional secret removes the TOTP credential")
+}
+
+func TestLoginEditorPutTOTPInputOutcomes(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		input      string
+		withTOTP   bool
+		wantErr    bool
+		wantTOTP   bool
+		wantSecret string
+	}{
+		{name: "empty removes existing credential", input: "", withTOTP: true, wantTOTP: false},
+		{name: "empty leaves absent credential absent", input: "", withTOTP: false, wantTOTP: false},
+		{name: "hyphens only rejected", input: "---", withTOTP: true, wantErr: true, wantTOTP: true},
+		{name: "whitespace only rejected", input: " \t\n", withTOTP: true, wantErr: true, wantTOTP: true},
+		{name: "combined separators rejected", input: "- \t-\n", withTOTP: true, wantErr: true, wantTOTP: true},
+		{name: "invalid input leaves absent credential absent", input: "---", withTOTP: false, wantErr: true, wantTOTP: false},
+		{name: "valid separated secret is normalized", input: "jbsw-y3dp ehpk3pxp", withTOTP: true, wantTOTP: true, wantSecret: "JBSWY3DPEHPK3PXP"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fynetest.NewTempApp(t)
+			item := loginEditorFixture(t)
+			if !testCase.withTOTP {
+				item.Credentials = item.Credentials[:2]
+			}
+			original := cloneItem(item)
+			editor := newTestLoginEditor(t, item, false)
+			editor.TOTPSecret.SetText(testCase.input)
+
+			err := editor.putTOTP(item)
+			if testCase.wantErr {
+				require.EqualError(t, err, "enter a valid secret")
+				require.Equal(t, original, item, "invalid input leaves the item and TOTP credential unchanged")
+				return
+			}
+			require.NoError(t, err)
+			decoded, err := model.DecodeCredentials(item.Credentials)
+			require.NoError(t, err)
+			if testCase.wantTOTP {
+				require.NotNil(t, decoded.TOTP)
+				require.Equal(t, testCase.wantSecret, decoded.TOTP.Secret)
+			} else {
+				require.Nil(t, decoded.TOTP)
+			}
+		})
+	}
 }
 
 func TestLoginEditorValidatesTitleAndWebsite(t *testing.T) {

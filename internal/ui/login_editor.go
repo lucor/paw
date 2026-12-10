@@ -325,7 +325,11 @@ func (e *LoginEditor) setTOTPError(err error) {
 }
 
 func (e *LoginEditor) validateTOTPSecret(secret string) error {
-	secret = model.NormalizeTOTPSecret(secret)
+	normalized := model.NormalizeTOTPSecret(secret)
+	if secret != "" && normalized == "" {
+		return errors.New("enter a valid secret")
+	}
+	secret = normalized
 	if secret == "" {
 		return nil
 	}
@@ -344,7 +348,11 @@ func (e *LoginEditor) totpCredential(secret string) cxf.TOTP {
 
 // putTOTP validates and persists the authenticator, or removes it when cleared.
 func (e *LoginEditor) putTOTP(item *model.Item) error {
-	secret := model.NormalizeTOTPSecret(e.TOTPSecret.Text)
+	input := e.TOTPSecret.Text
+	secret := model.NormalizeTOTPSecret(input)
+	if input != "" && secret == "" {
+		return errors.New("enter a valid secret")
+	}
 	if secret == "" {
 		if e.totpIndex < 0 {
 			return nil
