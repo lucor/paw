@@ -119,8 +119,8 @@ func TestAPIKeyApplicationCreateEditHistoryAndRestore(t *testing.T) {
 	test.SetFormEntry(t, form, "Expiry date", "2027-03-04")
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Additional fields"))
 	require.NotContains(t, test.WindowText(t, window), "Username")
-	addAPIKeyCustomField(t, window, form, "Account ID", " acct-42 \n")
-	addAPIKeyTag(t, form, "production")
+	addFunctionalCustomField(t, window, form, "Account ID", " acct-42 \n")
+	addFunctionalTag(t, form, "production")
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
 
 	created := loadFunctionalItem(t, store, vault, findAPIKeyID(t, vault, "Example service"))
@@ -407,7 +407,7 @@ func openAPIKeyEditFromDetail(t *testing.T, window fyne.Window, title string) {
 	require.Contains(t, test.WindowText(t, window), "Edit API key")
 }
 
-func addAPIKeyCustomField(t *testing.T, window fyne.Window, form *widget.Form, name, value string) {
+func addFunctionalCustomField(t *testing.T, window fyne.Window, form *widget.Form, name, value string) {
 	t.Helper()
 	add := test.FindButton(t, form, "Add field")
 	require.NotNil(t, add)
@@ -421,7 +421,7 @@ func addAPIKeyCustomField(t *testing.T, window fyne.Window, form *widget.Form, n
 	test.TapUI(t, addField)
 }
 
-func addAPIKeyTag(t *testing.T, form *widget.Form, value string) {
+func addFunctionalTag(t *testing.T, form *widget.Form, value string) {
 	t.Helper()
 	add := test.FindButton(t, form, "Add tag")
 	require.NotNil(t, add)
