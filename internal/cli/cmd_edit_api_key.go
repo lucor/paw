@@ -21,22 +21,22 @@ func (cmd *EditCmd) editAPIKeyFlags(item *model.Item) error {
 		if err != nil {
 			return fmt.Errorf("read API key from stdin: %w", err)
 		}
-		credential.Key = editAPIKeyField(value, credential.Key, cxf.FieldTypeConcealedString)
+		credential.Key = updateOptionalField(value, credential.Key, cxf.FieldTypeConcealedString)
 	}
 	if cmd.username != nil {
-		credential.Username = editAPIKeyField(*cmd.username, credential.Username, cxf.FieldTypeString)
+		credential.Username = updateOptionalField(*cmd.username, credential.Username, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.keyType != nil {
-		credential.KeyType = editAPIKeyField(*cmd.apiKey.keyType, credential.KeyType, cxf.FieldTypeString)
+		credential.KeyType = updateOptionalField(*cmd.apiKey.keyType, credential.KeyType, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.url != nil {
-		credential.URL = editAPIKeyField(*cmd.apiKey.url, credential.URL, cxf.FieldTypeString)
+		credential.URL = updateOptionalField(*cmd.apiKey.url, credential.URL, cxf.FieldTypeString)
 	}
 	if cmd.apiKey.validFrom != nil {
-		credential.ValidFrom = editAPIKeyField(*cmd.apiKey.validFrom, credential.ValidFrom, cxf.FieldTypeDate)
+		credential.ValidFrom = updateOptionalField(*cmd.apiKey.validFrom, credential.ValidFrom, cxf.FieldTypeDate)
 	}
 	if cmd.apiKey.expiryDate != nil {
-		credential.ExpiryDate = editAPIKeyField(*cmd.apiKey.expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
+		credential.ExpiryDate = updateOptionalField(*cmd.apiKey.expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
 	}
 	return item.SetAPIKey(index, credential)
 }
@@ -56,7 +56,7 @@ func (cmd *EditCmd) editAPIKey(item *model.Item) error {
 		if err != nil {
 			return err
 		}
-		credential.Key = editAPIKeyField(value, credential.Key, cxf.FieldTypeConcealedString)
+		credential.Key = updateOptionalField(value, credential.Key, cxf.FieldTypeConcealedString)
 	}
 	editAdditional, err := cmd.prompter.askYesNo("Edit additional fields?", false)
 	if err != nil {
@@ -65,77 +65,40 @@ func (cmd *EditCmd) editAPIKey(item *model.Item) error {
 	if !editAdditional {
 		return item.SetAPIKey(index, credential)
 	}
-	username, changed, err := cmd.editAPIKeyValue("Username", credential.Username, nil)
+	username, changed, err := cmd.editOptionalFieldValue("Username", credential.Username, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
-		credential.Username = editAPIKeyField(username, credential.Username, cxf.FieldTypeString)
+		credential.Username = updateOptionalField(username, credential.Username, cxf.FieldTypeString)
 	}
-	keyType, changed, err := cmd.editAPIKeyValue("Key type (e.g. Bearer, JWT)", credential.KeyType, nil)
+	keyType, changed, err := cmd.editOptionalFieldValue("Key type (e.g. Bearer, JWT)", credential.KeyType, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
-		credential.KeyType = editAPIKeyField(keyType, credential.KeyType, cxf.FieldTypeString)
+		credential.KeyType = updateOptionalField(keyType, credential.KeyType, cxf.FieldTypeString)
 	}
-	url, changed, err := cmd.editAPIKeyValue("URL", credential.URL, nil)
+	url, changed, err := cmd.editOptionalFieldValue("URL", credential.URL, nil)
 	if err != nil {
 		return err
 	}
 	if changed {
-		credential.URL = editAPIKeyField(url, credential.URL, cxf.FieldTypeString)
+		credential.URL = updateOptionalField(url, credential.URL, cxf.FieldTypeString)
 	}
-	validFrom, changed, err := cmd.editAPIKeyValue("Valid from (YYYY-MM-DD)", credential.ValidFrom, model.ValidateOptionalDate)
+	validFrom, changed, err := cmd.editOptionalFieldValue("Valid from (YYYY-MM-DD)", credential.ValidFrom, model.ValidateOptionalDate)
 	if err != nil {
 		return err
 	}
 	if changed {
-		credential.ValidFrom = editAPIKeyField(validFrom, credential.ValidFrom, cxf.FieldTypeDate)
+		credential.ValidFrom = updateOptionalField(validFrom, credential.ValidFrom, cxf.FieldTypeDate)
 	}
-	expiryDate, changed, err := cmd.editAPIKeyValue("Expiry date (YYYY-MM-DD)", credential.ExpiryDate, model.ValidateOptionalDate)
+	expiryDate, changed, err := cmd.editOptionalFieldValue("Expiry date (YYYY-MM-DD)", credential.ExpiryDate, model.ValidateOptionalDate)
 	if err != nil {
 		return err
 	}
 	if changed {
-		credential.ExpiryDate = editAPIKeyField(expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
+		credential.ExpiryDate = updateOptionalField(expiryDate, credential.ExpiryDate, cxf.FieldTypeDate)
 	}
 	return item.SetAPIKey(index, credential)
-}
-
-// editAPIKeyValue reports whether the user changed or explicitly cleared a field.
-func (cmd *EditCmd) editAPIKeyValue(label string, field *cxf.EditableField, validator func(string) error) (string, bool, error) {
-	old := ""
-	if field != nil {
-		old = field.Value
-	}
-	if validator != nil {
-		validate := validator
-		validator = func(value string) error {
-			if value == ":clear" {
-				return nil
-			}
-			return validate(value)
-		}
-	}
-	value, err := cmd.prompter.askInput(label+" (:clear removes it)", old, validator)
-	if err != nil {
-		return "", false, err
-	}
-	if value == old {
-		return old, false, nil
-	}
-	if value == ":clear" {
-		return "", true, nil
-	}
-	return value, true, nil
-}
-
-// editAPIKeyField applies an explicit field update,
-// removing the field when the supplied value is empty.
-func editAPIKeyField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
-	if value == "" {
-		return nil
-	}
-	return model.UpdateOptionalEditableField(value, previous, fieldType)
 }
