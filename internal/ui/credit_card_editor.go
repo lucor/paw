@@ -67,17 +67,18 @@ func NewCreditCardEditor(item *model.Item, isNew bool) (*CreditCardEditor, error
 		credentialIndex:    index,
 		Title:              widget.NewEntry(),
 		Number:             widget.NewPasswordEntry(),
-		FullName:           newCreditCardEditableEntry(credential.FullName),
-		CardType:           newCreditCardEditableEntry(credential.CardType),
-		ExpiryDate:         newCreditCardEditableEntry(credential.ExpiryDate),
+		FullName:           widget.NewEntry(),
+		ExpiryDate:         widget.NewEntry(),
 		VerificationNumber: widget.NewPasswordEntry(),
 		PIN:                widget.NewPasswordEntry(),
-		ValidFrom:          newCreditCardEditableEntry(credential.ValidFrom),
+		ValidFrom:          widget.NewEntry(),
 		titleError:         newErrorText(""),
 		customFields:       customFields,
 		customDisclosure:   newCustomFieldsDisclosure(customFields),
 		tags:               newTagsEditor(item, nil),
 	}
+	cardTypeWidget := widget.NewSelectEntry(model.CreditCardTypeSuggestions())
+	editor.CardType = &cardTypeWidget.Entry
 	if !isNew {
 		editor.Title.SetText(item.Title)
 	}
@@ -115,7 +116,7 @@ func NewCreditCardEditor(item *model.Item, isNew bool) (*CreditCardEditor, error
 		widget.NewFormItem("Title", container.NewVBox(editor.Title, editor.titleError)),
 		widget.NewFormItem("Card number", editor.Number),
 		widget.NewFormItem("Full name", editor.FullName),
-		widget.NewFormItem("Card type", editor.CardType),
+		widget.NewFormItem("Card type", cardTypeWidget),
 		widget.NewFormItem("Expiry date", editor.ExpiryDate),
 		widget.NewFormItem("Verification number", editor.VerificationNumber),
 		widget.NewFormItem("", editor.additional.View),
@@ -135,13 +136,6 @@ func NewCreditCardEditor(item *model.Item, isNew bool) (*CreditCardEditor, error
 	body := container.New(layout.NewCustomPaddedVBoxLayout(pawSize(pawSizeNameFormSpacing)), editor.form)
 	editor.View = newSecondaryPage(header, nil, container.NewVScroll(body))
 	return editor, nil
-}
-
-func newCreditCardEditableEntry(field *cxf.EditableField) *widget.Entry {
-	if field != nil && field.FieldType == cxf.FieldTypeConcealedString {
-		return widget.NewPasswordEntry()
-	}
-	return widget.NewEntry()
 }
 
 func (e *CreditCardEditor) titleChanged(value string) {

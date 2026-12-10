@@ -24,6 +24,24 @@ func TestCreditCardApplicationCreateEditHistoryAndRestore(t *testing.T) {
 	test.TapMenuItem(t, window, "Credit card")
 	require.Contains(t, test.WindowText(t, window), "New credit card")
 	form := test.FindForm(t, test.WindowContent(t, window))
+	var cardType *widget.SelectEntry
+	fyne.DoAndWait(func() {
+		for _, field := range form.Items {
+			if field.Text == "Card type" {
+				cardType, _ = field.Widget.(*widget.SelectEntry)
+			}
+		}
+	})
+	require.NotNil(t, cardType)
+	test.TapUI(t, cardType.ActionItem.(fyne.Tappable))
+	test.TapMenuItem(t, window, "Visa")
+	var selectedType string
+	fyne.DoAndWait(func() { selectedType = cardType.Text })
+	require.Equal(t, "Visa", selectedType)
+	itemsBeforeSave, err := vault.FilterItems("", model.CreditCardItemType)
+	require.NoError(t, err)
+	require.Empty(t, itemsBeforeSave)
+	require.Contains(t, test.WindowText(t, window), "New credit card")
 	test.TapUI(t, test.FindButton(t, form, "Additional fields"))
 	for _, field := range []struct{ label, value string }{
 		{"Title", "Travel card"}, {"Card number", "00 12-3456 7890"},

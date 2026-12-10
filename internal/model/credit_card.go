@@ -14,6 +14,22 @@ import (
 	"go.lucor.dev/cxf"
 )
 
+// CreditCardTypeSuggestions returns common card types, not a list of valid values.
+func CreditCardTypeSuggestions() []string {
+	return []string{
+		"American Express",
+		"Bancomat",
+		"Diners Club",
+		"Discover",
+		"JCB",
+		"Maestro",
+		"Mastercard",
+		"RuPay",
+		"UnionPay",
+		"Visa",
+	}
+}
+
 // NewCreditCard creates a credit card item with a new ID and current dates.
 func NewCreditCard(title string, credential cxf.CreditCard) (*Item, error) {
 	credential, err := prepareCreditCard(credential, cxf.CreditCard{})

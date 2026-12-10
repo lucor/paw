@@ -106,7 +106,7 @@ func TestCreditCardTemplateAndEditorRouting(t *testing.T) {
 			test.Tap(add)
 			var input *widget.SelectEntry
 			for _, object := range test.LaidOutObjects(editorView) {
-				if candidate, ok := object.(*widget.SelectEntry); ok {
+				if candidate, ok := object.(*widget.SelectEntry); ok && candidate.PlaceHolder == "Tag" {
 					input = candidate
 					break
 				}

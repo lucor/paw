@@ -12,6 +12,14 @@ import (
 	"go.lucor.dev/cxf"
 )
 
+func TestCreditCardTypeSuggestions(t *testing.T) {
+	want := []string{"American Express", "Bancomat", "Diners Club", "Discover", "JCB", "Maestro", "Mastercard", "RuPay", "UnionPay", "Visa"}
+	suggestions := CreditCardTypeSuggestions()
+	require.Equal(t, want, suggestions)
+	suggestions[0] = "Changed"
+	require.Equal(t, want, CreditCardTypeSuggestions())
+}
+
 func TestCreditCardRoundTrip(t *testing.T) {
 	card := cxf.CreditCard{
 		Type:               cxf.CredentialTypeCreditCard,

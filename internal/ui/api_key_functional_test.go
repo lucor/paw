@@ -429,7 +429,7 @@ func addFunctionalTag(t *testing.T, form *widget.Form, value string) {
 	var input *widget.SelectEntry
 	fyne.DoAndWait(func() {
 		for _, object := range fynetest.LaidOutObjects(form) {
-			if candidate, ok := object.(*widget.SelectEntry); ok {
+			if candidate, ok := object.(*widget.SelectEntry); ok && candidate.PlaceHolder == "Tag" {
 				input = candidate
 				break
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func creditCardEditorFixture(t *testing.T) *model.Item {
@@ -20,6 +21,127 @@ func creditCardEditorFixture(t *testing.T) *model.Item {
 	item, err := model.NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
 	require.NoError(t, err)
 	return item
+}
+
+func TestCreditCardEditorTypeSuggestions(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := creditCardEditorFixture(t)
+	editor, err := NewCreditCardEditor(item, false)
+	require.NoError(t, err)
+	window := fynetest.NewTempWindow(t, editor.View)
+	window.Resize(fyne.NewSize(430, 926))
+	var selectEntry *widget.SelectEntry
+	fyne.DoAndWait(func() {
+		for _, field := range editor.form.Items {
+			if field.Text == "Card type" {
+				selectEntry, _ = field.Widget.(*widget.SelectEntry)
+				break
+			}
+		}
+	})
+	require.NotNil(t, selectEntry)
+	require.Empty(t, selectEntry.Text)
+	for _, suggestion := range model.CreditCardTypeSuggestions() {
+		fynetest.Tap(selectEntry.ActionItem.(fyne.Tappable))
+		test.TapMenuItem(t, window, suggestion)
+		require.Equal(t, suggestion, selectEntry.Text)
+		selectEntry.SetText("")
+	}
+	fynetest.Tap(selectEntry.ActionItem.(fyne.Tappable))
+	require.False(t, editor.IsDirty())
+	fyne.DoAndWait(func() { window.Canvas().Overlays().Top().Hide() })
+	require.False(t, editor.IsDirty())
+	fynetest.Tap(selectEntry.ActionItem.(fyne.Tappable))
+	test.TapMenuItem(t, window, "Visa")
+	require.Equal(t, "Visa", editor.CardType.Text)
+	require.True(t, editor.IsDirty())
+	card, _, err := item.CreditCard()
+	require.NoError(t, err)
+	require.Nil(t, card.CardType)
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	card, _, err = updated.CreditCard()
+	require.NoError(t, err)
+	require.Equal(t, "Visa", card.CardType.Value)
+}
+
+func TestCreditCardEditorTypePreservesMetadata(t *testing.T) {
+	fynetest.NewTempApp(t)
+	for _, tc := range []struct {
+		name      string
+		value     string
+		wantDirty bool
+	}{
+		{name: "unchanged", value: "  custom Brand  ", wantDirty: false},
+		{name: "changed", value: "  another Brand  ", wantDirty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := creditCardEditorFixture(t)
+			item.Credentials[0] = jsontext.Value(`{"type":"credit-card","cardType":{"fieldType":"string","value":"  custom Brand  ","label":"Issuer","futureField":{"keep":true}},"futureCredential":{"keep":true}}`)
+			editor, err := NewCreditCardEditor(item, false)
+			require.NoError(t, err)
+			require.Equal(t, "  custom Brand  ", editor.CardType.Text)
+			require.False(t, editor.IsDirty())
+			editor.CardType.SetText(tc.value)
+			require.Equal(t, tc.wantDirty, editor.IsDirty())
+			updated, err := editor.UpdatedItem()
+			require.NoError(t, err)
+			card, _, err := updated.CreditCard()
+			require.NoError(t, err)
+			require.Equal(t, tc.value, card.CardType.Value)
+			require.Equal(t, "Issuer", card.CardType.Label)
+			require.Equal(t, cxf.FieldTypeString, card.CardType.FieldType)
+			require.Contains(t, string(updated.Credentials[0]), `"futureField":{"keep":true}`)
+			require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
+		})
+	}
+}
+
+func TestCreditCardEditorPresentationIgnoresFieldType(t *testing.T) {
+	fynetest.NewTempApp(t)
+	for _, tc := range []struct {
+		name      string
+		fieldType string
+	}{
+		{name: "ordinary", fieldType: "string"},
+		{name: "concealed", fieldType: "concealed-string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := creditCardEditorFixture(t)
+			item.Credentials[0] = jsontext.Value(`{"type":"credit-card","number":{"fieldType":"` + tc.fieldType + `","value":"123"},"fullName":{"fieldType":"` + tc.fieldType + `","value":"Alice"},"cardType":{"fieldType":"` + tc.fieldType + `","value":"Visa","label":"Issuer","futureField":{"keep":true}},"expiryDate":{"fieldType":"` + tc.fieldType + `","value":"2030-01"},"verificationNumber":{"fieldType":"` + tc.fieldType + `","value":"123"},"pin":{"fieldType":"` + tc.fieldType + `","value":"1234"},"validFrom":{"fieldType":"` + tc.fieldType + `","value":"2024-01"},"futureCredential":{"keep":true}}`)
+			editor, err := NewCreditCardEditor(item, false)
+			require.NoError(t, err)
+			window := fynetest.NewTempWindow(t, editor.View)
+			window.Resize(fyne.NewSize(430, 926))
+			for _, entry := range []*widget.Entry{editor.Number, editor.VerificationNumber, editor.PIN} {
+				require.True(t, entry.Password)
+			}
+			for _, entry := range []*widget.Entry{editor.FullName, editor.CardType, editor.ExpiryDate, editor.ValidFrom} {
+				require.False(t, entry.Password)
+			}
+			var selectEntry *widget.SelectEntry
+			fyne.DoAndWait(func() {
+				for _, field := range editor.form.Items {
+					if field.Text == "Card type" {
+						selectEntry, _ = field.Widget.(*widget.SelectEntry)
+						break
+					}
+				}
+			})
+			require.NotNil(t, selectEntry)
+			fynetest.Tap(selectEntry.ActionItem.(fyne.Tappable))
+			test.TapMenuItem(t, window, "Mastercard")
+			updated, err := editor.UpdatedItem()
+			require.NoError(t, err)
+			card, _, err := updated.CreditCard()
+			require.NoError(t, err)
+			require.Equal(t, "Mastercard", card.CardType.Value)
+			require.Equal(t, tc.fieldType, card.CardType.FieldType)
+			require.Equal(t, "Issuer", card.CardType.Label)
+			require.Contains(t, string(updated.Credentials[0]), `"futureField":{"keep":true}`)
+			require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
+		})
+	}
 }
 
 func TestCreditCardEditorFieldsAndDisclosure(t *testing.T) {
@@ -95,14 +217,15 @@ func TestCreditCardEditorValuesMaskingAndPreservation(t *testing.T) {
 	require.Contains(t, auditTexts(editor.View), "Edit credit card")
 	require.True(t, editor.additional.expanded)
 	for _, tc := range []struct {
-		entry *widget.Entry
-		value string
+		entry    *widget.Entry
+		value    string
+		password bool
 	}{
-		{editor.Number, "00-12"}, {editor.FullName, "  A Person "}, {editor.CardType, "Custom"},
-		{editor.ExpiryDate, "2030-01"}, {editor.VerificationNumber, "007"}, {editor.PIN, "0012"}, {editor.ValidFrom, "2024-02"},
+		{editor.Number, "00-12", true}, {editor.FullName, "  A Person ", false}, {editor.CardType, "Custom", false},
+		{editor.ExpiryDate, "2030-01", false}, {editor.VerificationNumber, "007", true}, {editor.PIN, "0012", true}, {editor.ValidFrom, "2024-02", false},
 	} {
 		require.Equal(t, tc.value, tc.entry.Text)
-		require.True(t, tc.entry.Password)
+		require.Equal(t, tc.password, tc.entry.Password)
 	}
 	editor.Title.SetText("Renamed")
 	updated, err := editor.UpdatedItem()

@@ -150,6 +150,9 @@ func findFormItem(form *widget.Form, label string) fyne.CanvasObject {
 }
 
 func firstFormEntry(object fyne.CanvasObject) *widget.Entry {
+	if entry, ok := object.(*widget.SelectEntry); ok {
+		return &entry.Entry
+	}
 	if entry, ok := object.(*widget.Entry); ok {
 		return entry
 	}
