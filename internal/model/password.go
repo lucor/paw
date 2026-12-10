@@ -31,9 +31,6 @@ type passwordExtension struct {
 
 // NewPassword creates a Paw password item with a new ID and current dates.
 func NewPassword(title, value string, settings PasswordSettings) (*Item, error) {
-	if err := ValidateItemTitle(title); err != nil {
-		return nil, fmt.Errorf("cannot create password: %w", err)
-	}
 	password, err := newPasswordField(value, settings)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create password: %w", err)

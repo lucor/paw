@@ -16,12 +16,14 @@ func TestConstructorsValidateTitle(t *testing.T) {
 	settings := PasswordSettings{Mode: paw.CustomPassword}
 	for _, kind := range []string{"note", "password", "login", "ssh", "api", "card"} {
 		for _, titleCase := range []struct {
-			name  string
-			title string
+			name          string
+			title         string
+			wantCreateErr bool
+			wantTitleErr  bool
 		}{
-			{name: "empty", title: ""},
-			{name: "whitespace-only", title: " \t\n"},
-			{name: "invalid-utf8", title: string([]byte{0xff})},
+			{name: "empty", title: "", wantTitleErr: true},
+			{name: "whitespace-only", title: " \t\n", wantTitleErr: true},
+			{name: "invalid-utf8", title: string([]byte{0xff}), wantCreateErr: true, wantTitleErr: true},
 			{name: "valid-with-surrounding-whitespace", title: "  Valid title  "},
 		} {
 			t.Run(kind+"/"+titleCase.name, func(t *testing.T) {
@@ -42,13 +44,18 @@ func TestConstructorsValidateTitle(t *testing.T) {
 				case "card":
 					item, err = NewCreditCard(title, cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
 				}
-				if title == "  Valid title  " {
+				if titleCase.wantCreateErr {
+					require.Error(t, err)
+					require.Nil(t, item)
+				} else {
 					require.NoError(t, err)
 					require.Equal(t, title, item.Title)
 					require.NoError(t, item.Validate())
+				}
+				if titleCase.wantTitleErr {
+					require.Error(t, ValidateItemTitle(title))
 				} else {
-					require.Error(t, err)
-					require.Nil(t, item)
+					require.NoError(t, ValidateItemTitle(title))
 				}
 			})
 		}

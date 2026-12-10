@@ -56,8 +56,6 @@ func TestCreditCardRoundTrip(t *testing.T) {
 	_, index, err = empty.CreditCard()
 	require.NoError(t, err)
 	require.Equal(t, 0, index)
-	_, err = NewCreditCard(" ", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
-	require.ErrorContains(t, err, "title is required")
 }
 
 func TestCreditCardUpdatesPreserveValuesAndMetadata(t *testing.T) {

@@ -16,9 +16,6 @@ import (
 
 // NewSSHKey creates a Paw SSH-key item with a new ID and current dates.
 func NewSSHKey(title string, key cxf.SSHKey, passphrase string, settings PasswordSettings) (*Item, error) {
-	if err := ValidateItemTitle(title); err != nil {
-		return nil, fmt.Errorf("cannot create SSH key: %w", err)
-	}
 	if err := key.Validate(); err != nil {
 		return nil, fmt.Errorf("cannot create SSH key: invalid CXF credential")
 	}

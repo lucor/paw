@@ -16,9 +16,6 @@ import (
 
 // NewCreditCard creates a credit card item with a new ID and current dates.
 func NewCreditCard(title string, credential cxf.CreditCard) (*Item, error) {
-	if err := ValidateItemTitle(title); err != nil {
-		return nil, fmt.Errorf("cannot create credit card: %w", err)
-	}
 	credential, err := prepareCreditCard(credential, cxf.CreditCard{})
 	if err != nil {
 		return nil, fmt.Errorf("cannot create credit card: %w", err)

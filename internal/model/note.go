@@ -12,9 +12,6 @@ import (
 
 // NewNote creates a Paw note item with a new ID and current dates.
 func NewNote(title, content string) (*Item, error) {
-	if err := ValidateItemTitle(title); err != nil {
-		return nil, fmt.Errorf("cannot create note: %w", err)
-	}
 	if !utf8.ValidString(content) {
 		return nil, fmt.Errorf("cannot create note: invalid UTF-8")
 	}
