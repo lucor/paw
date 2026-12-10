@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.36.0 - 10 Dec 2026
+
 ### Added
 
 - feat(cli,ui): add credit card item support #18
@@ -32,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - all: align TOTP parameter limits across CLI and GUI.
 - all: unify item title validation and support titles containing slashes in the CLI.
 - ui: prevent duplicate item titles when renaming entries.
+
+### Dependencies
+
+- Updated:
+  - `golang.org/x/crypto` v0.59.0 → v0.60.0
 
 ## 0.35.1 - 04 Dec 2026
 
