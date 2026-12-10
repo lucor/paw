@@ -108,7 +108,7 @@ func (item *Item) SetCreditCard(index int, credential cxf.CreditCard) error {
 	return nil
 }
 
-// prepareCreditCard validates changed values without modifying the caller's fields.
+// prepareCreditCard validates date fields and normalizes changed card numbers.
 func prepareCreditCard(card, previous cxf.CreditCard) (cxf.CreditCard, error) {
 	if card.Number != nil && (previous.Number == nil || card.Number.Value != previous.Number.Value) {
 		number := *card.Number
@@ -119,12 +119,12 @@ func prepareCreditCard(card, previous cxf.CreditCard) (cxf.CreditCard, error) {
 			card.Number = &number
 		}
 	}
-	if card.ExpiryDate != nil && (previous.ExpiryDate == nil || card.ExpiryDate.Value != previous.ExpiryDate.Value) {
+	if card.ExpiryDate != nil {
 		if err := ValidateOptionalYearMonth(card.ExpiryDate.Value); err != nil {
 			return card, err
 		}
 	}
-	if card.ValidFrom != nil && (previous.ValidFrom == nil || card.ValidFrom.Value != previous.ValidFrom.Value) {
+	if card.ValidFrom != nil {
 		if err := ValidateOptionalYearMonth(card.ValidFrom.Value); err != nil {
 			return card, err
 		}
