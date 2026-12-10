@@ -37,7 +37,7 @@ type APIKeyEditor struct {
 	form             *widget.Form
 	customFields     *customFieldsEditor
 	customDisclosure *customFieldsDisclosure
-	additional       *apiKeyAdditionalDisclosure
+	additional       *additionalFieldsDisclosure
 	tags             *tagsEditor
 }
 
@@ -116,7 +116,7 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 		widget.NewFormItem("Expiry date", editor.ExpiryDate),
 	)
 	additionalFields.Orientation = widget.Vertical
-	editor.additional = newAPIKeyAdditionalDisclosure(additionalFields, hasAPIKeyAdditionalFields(credential))
+	editor.additional = newAdditionalFieldsDisclosure(additionalFields, hasAPIKeyAdditionalFields(credential))
 	editor.form = widget.NewForm(
 		widget.NewFormItem("Title", container.NewVBox(editor.Title, editor.titleError)),
 		widget.NewFormItem("API key", editor.APIKey),
@@ -189,6 +189,14 @@ func (e *APIKeyEditor) IsDirty() bool {
 // HasValidationErrors reports whether the editor displays a field error.
 func (e *APIKeyEditor) HasValidationErrors() bool {
 	return e.titleError.Visible()
+}
+
+func hasAPIKeyAdditionalFields(credential cxf.APIKey) bool {
+	return editableValue(credential.Username) != "" ||
+		editableValue(credential.KeyType) != "" ||
+		editableValue(credential.URL) != "" ||
+		editableValue(credential.ValidFrom) != "" ||
+		editableValue(credential.ExpiryDate) != ""
 }
 
 // editableValue returns an optional CXF field's exact stored value.

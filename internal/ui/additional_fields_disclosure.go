@@ -9,10 +9,9 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-	"go.lucor.dev/cxf"
 )
 
-type apiKeyAdditionalDisclosure struct {
+type additionalFieldsDisclosure struct {
 	View     *fyne.Container
 	content  *fyne.Container
 	heading  *widget.Button
@@ -20,8 +19,8 @@ type apiKeyAdditionalDisclosure struct {
 	expanded bool
 }
 
-func newAPIKeyAdditionalDisclosure(fields *widget.Form, expanded bool) *apiKeyAdditionalDisclosure {
-	disclosure := &apiKeyAdditionalDisclosure{
+func newAdditionalFieldsDisclosure(fields *widget.Form, expanded bool) *additionalFieldsDisclosure {
+	disclosure := &additionalFieldsDisclosure{
 		View:     container.NewVBox(),
 		content:  container.NewVBox(fields),
 		heading:  widget.NewButtonWithIcon("Additional fields", theme.Icon(theme.IconNameArrowDropDown), nil),
@@ -37,12 +36,12 @@ func newAPIKeyAdditionalDisclosure(fields *widget.Form, expanded bool) *apiKeyAd
 	return disclosure
 }
 
-func (d *apiKeyAdditionalDisclosure) toggle() {
+func (d *additionalFieldsDisclosure) toggle() {
 	d.expanded = !d.expanded
 	d.refresh()
 }
 
-func (d *apiKeyAdditionalDisclosure) refresh() {
+func (d *additionalFieldsDisclosure) refresh() {
 	icon := theme.Icon(theme.IconNameArrowDropDown)
 	if d.expanded {
 		icon = theme.Icon(theme.IconNameArrowDropUp)
@@ -53,12 +52,4 @@ func (d *apiKeyAdditionalDisclosure) refresh() {
 	d.heading.SetIcon(icon)
 	d.View.Objects = []fyne.CanvasObject{d.header, d.content}
 	d.View.Refresh()
-}
-
-func hasAPIKeyAdditionalFields(credential cxf.APIKey) bool {
-	return editableValue(credential.Username) != "" ||
-		editableValue(credential.KeyType) != "" ||
-		editableValue(credential.URL) != "" ||
-		editableValue(credential.ValidFrom) != "" ||
-		editableValue(credential.ExpiryDate) != ""
 }
