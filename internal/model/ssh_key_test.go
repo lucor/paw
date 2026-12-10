@@ -76,6 +76,41 @@ func TestNewSSHKeyRejectsInvalidData(t *testing.T) {
 	}
 }
 
+func TestNewSSHKeyValidatesComments(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		comment string
+		wantErr bool
+	}{
+		{name: "empty"},
+		{name: "unicode", comment: "部署 鍵 🔑"},
+		{name: "invalid UTF-8", comment: string([]byte{0xff}), wantErr: true},
+		{name: "tab", comment: "bad\tcomment", wantErr: true},
+		{name: "newline", comment: "bad\ncomment", wantErr: true},
+		{name: "control character", comment: "bad\x00comment", wantErr: true},
+		{name: "delete control", comment: "bad\x7fcomment", wantErr: true},
+		{name: "C1 control", comment: "bad\u0085comment", wantErr: true},
+		{name: "line separator", comment: "bad\u2028comment", wantErr: true},
+		{name: "paragraph separator", comment: "bad\u2029comment", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			credential := validTestSSHKey(t)
+			credential.KeyComment = test.comment
+			item, err := NewSSHKey("", credential, "", PasswordSettings{Mode: paw.CustomPassword})
+			if test.wantErr {
+				require.Error(t, err)
+				require.Nil(t, item)
+				return
+			}
+			require.NoError(t, err)
+			require.Empty(t, item.Title, "blank temporary item titles remain valid")
+			stored, err := item.SSHKey()
+			require.NoError(t, err)
+			require.Equal(t, test.comment, stored.KeyComment)
+		})
+	}
+}
+
 func TestSSHKeyCommentChangedUsesPublicIdentityAndAgentPreference(t *testing.T) {
 	credential := validTestSSHKey(t)
 	credential.KeyComment = "old"

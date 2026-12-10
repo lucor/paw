@@ -208,19 +208,19 @@ func TestSSHKeyCommentCLI(t *testing.T) {
 	require.Empty(t, strings.TrimSpace(output))
 }
 
-func TestEditInvalidLegacySSHComment(t *testing.T) {
+func TestEditRejectsInvalidSSHComment(t *testing.T) {
 	base, vault := addTestCommand(t)
 	key, err := sshkey.GenerateKey()
 	require.NoError(t, err)
-	credential, err := model.EncodeSSHKey(key.PrivateKey(), key.PublicKey().Type(), "legacy\ninvalid")
+	credential, err := model.EncodeSSHKey(key.PrivateKey(), key.PublicKey().Type(), "valid comment")
 	require.NoError(t, err)
 	item, err := model.NewSSHKey("Legacy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	require.NoError(t, base.storage.StoreItem(vault, item))
 	path := "Personal/ssh_key/Legacy"
 	before := slices.Clone(item.Credentials)
-	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "legacy\ninvalid", path}, newEditCommand, base, "")
-	require.NoError(t, err)
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--comment", "bad\ncomment", path}, newEditCommand, base, "")
+	require.Error(t, err)
 	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
 	summary, err := loaded.FindItem("Legacy", model.SSHKeyItemType)

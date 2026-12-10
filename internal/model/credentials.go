@@ -460,6 +460,9 @@ func (item *Item) ReplaceSSHKey(index int, credential cxf.SSHKey) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
+	if err := ValidateSSHKeyComment(credential.KeyComment); err != nil {
+		return err
+	}
 	if err := credential.Validate(); err != nil {
 		return fmt.Errorf("invalid SSH key credential: %w", err)
 	}
@@ -484,6 +487,9 @@ func (item *Item) ReplaceSSHKey(index int, credential cxf.SSHKey) error {
 
 // SetSSHKeyComment updates the comment on an existing SSH key credential.
 func (item *Item) SetSSHKeyComment(index int, comment string) error {
+	if err := ValidateSSHKeyComment(comment); err != nil {
+		return err
+	}
 	if index < 0 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
@@ -507,9 +513,6 @@ func (item *Item) SetSSHKeyComment(index int, comment string) error {
 	}
 	if previous == comment {
 		return nil
-	}
-	if err := ValidateSSHKeyComment(comment); err != nil {
-		return err
 	}
 	encodedComment, err := json.Marshal(comment)
 	if err != nil {

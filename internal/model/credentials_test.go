@@ -302,7 +302,7 @@ func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {
 	require.NoError(t, err)
 	credential, err := EncodeSSHKey(private, "ssh-ed25519", "updated")
 	require.NoError(t, err)
-	credential.KeyComment = "replacement"
+	credential.KeyComment = "replacement 🔑"
 	credential.CreationDate = &cxf.EditableField{
 		FieldType: cxf.FieldTypeDate,
 		Value:     "2026-01-02",
@@ -319,7 +319,7 @@ func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {
 	require.NotContains(t, saved, "futureCredential")
 	require.NotContains(t, saved, "expiryDate")
 	require.NotContains(t, saved, "keyGenerationSource")
-	require.Contains(t, string(saved["keyComment"]), "replacement")
+	require.Contains(t, string(saved["keyComment"]), "replacement 🔑")
 	require.Contains(t, string(saved["creationDate"]), "2026-01-02")
 	require.Equal(t, before, item.Credentials[0])
 	require.Equal(t, after, item.Credentials[2])
@@ -332,6 +332,33 @@ func TestSSHKeyReplacementDoesNotInheritCredentialProperties(t *testing.T) {
 	require.Len(t, appended.Credentials, 1)
 }
 
+func TestReplaceSSHKeyValidatesCommentsWithoutChangingItem(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		comment string
+	}{
+		{name: "invalid UTF-8", comment: string([]byte{0xff})},
+		{name: "tab", comment: "bad\tcomment"},
+		{name: "newline", comment: "bad\ncomment"},
+		{name: "NUL control", comment: "bad\x00comment"},
+		{name: "delete control", comment: "bad\x7fcomment"},
+		{name: "C1 control", comment: "bad\u0085comment"},
+		{name: "line separator", comment: "bad\u2028comment"},
+		{name: "paragraph separator", comment: "bad\u2029comment"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item, err := NewSSHKey("Key", validTestSSHKey(t), "", PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			before := append([]jsontext.Value(nil), item.Credentials...)
+			credential, err := item.SSHKey()
+			require.NoError(t, err)
+			credential.KeyComment = test.comment
+			require.Error(t, item.ReplaceSSHKey(0, credential))
+			require.Equal(t, before, item.Credentials)
+		})
+	}
+}
+
 func TestSetSSHKeyCommentPreservesCredential(t *testing.T) {
 	item := &Item{Credentials: []jsontext.Value{
 		jsontext.Value(`{"type":"note","content":"keep"}`),
@@ -340,7 +367,17 @@ func TestSetSSHKeyCommentPreservesCredential(t *testing.T) {
 	original := append(jsontext.Value(nil), item.Credentials[1]...)
 	require.NoError(t, item.SetSSHKeyComment(1, "old"))
 	require.Equal(t, original, item.Credentials[1])
-	for _, invalid := range []string{"bad\nline", "bad\r", "bad\x00", "bad\u2029", string([]byte{0xff})} {
+	for _, invalid := range []string{
+		"bad\tline",
+		"bad\nline",
+		"bad\r",
+		"bad\x00",
+		"bad\x7f",
+		"bad\u0085",
+		"bad\u2028",
+		"bad\u2029",
+		string([]byte{0xff}),
+	} {
 		err := item.SetSSHKeyComment(1, invalid)
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), invalid)
@@ -364,7 +401,7 @@ func TestSetSSHKeyCommentPreservesCredential(t *testing.T) {
 	}
 	item.Credentials[1] = jsontext.Value(`{"type":"ssh-key","keyComment":"legacy\ncomment"}`)
 	legacy := append(jsontext.Value(nil), item.Credentials[1]...)
-	require.NoError(t, item.SetSSHKeyComment(1, "legacy\ncomment"))
+	require.Error(t, item.SetSSHKeyComment(1, "legacy\ncomment"))
 	require.Equal(t, legacy, item.Credentials[1])
 	item.Credentials[1] = jsontext.Value(`{"type":"ssh-key","privateKey":"key"}`)
 	require.NoError(t, item.SetSSHKeyComment(1, "first"))

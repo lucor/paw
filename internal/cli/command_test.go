@@ -513,10 +513,10 @@ func TestEditSSHKeyCommentInteractive(t *testing.T) {
 	}
 }
 
-func TestReplaceSSHKeyPreservesLegacyComment(t *testing.T) {
+func TestReplaceSSHKeyPreservesValidComment(t *testing.T) {
 	oldKey, err := sshkey.GenerateKey()
 	require.NoError(t, err)
-	credential, err := model.EncodeSSHKey(oldKey.PrivateKey(), oldKey.PublicKey().Type(), "legacy\ncomment")
+	credential, err := model.EncodeSSHKey(oldKey.PrivateKey(), oldKey.PublicKey().Type(), "legacy comment 🔑")
 	require.NoError(t, err)
 	item, err := model.NewSSHKey("Deploy", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
@@ -530,7 +530,7 @@ func TestReplaceSSHKeyPreservesLegacyComment(t *testing.T) {
 	require.NoError(t, cmd.replaceSSHKey(item))
 	updated, err := item.SSHKey()
 	require.NoError(t, err)
-	require.Equal(t, "legacy\ncomment", updated.KeyComment)
+	require.Equal(t, "legacy comment 🔑", updated.KeyComment)
 }
 
 func TestInteractiveEditCanFinishWithoutOpeningStandardFields(t *testing.T) {

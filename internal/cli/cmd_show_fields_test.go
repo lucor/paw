@@ -338,13 +338,35 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.NotContains(t, value, "********")
 }
 
-func TestShowSSHKeyLegacyCommentIsSafe(t *testing.T) {
+func TestShowSSHKeyUnicodeComment(t *testing.T) {
 	generated, err := sshkey.GenerateKey()
 	require.NoError(t, err)
-	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "bad\n\x1b[31m\u2028line")
+	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "部署 🔑")
 	require.NoError(t, err)
 	item, err := model.NewSSHKey("Deployment", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
+	var output bytes.Buffer
+	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.SSHKeyItemType}}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Contains(t, output.String(), "Comment: 部署 🔑\n")
+}
+
+func TestShowSSHKeyUnsafeCommentIsEscaped(t *testing.T) {
+	generated, err := sshkey.GenerateKey()
+	require.NoError(t, err)
+	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "")
+	require.NoError(t, err)
+	item, err := model.NewSSHKey("Deployment", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+
+	var serializedCredential map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(item.Credentials[0], &serializedCredential))
+	unsafeComment, err := json.Marshal("bad\n\x1b[31m\u2028line")
+	require.NoError(t, err)
+	serializedCredential["keyComment"] = unsafeComment
+	item.Credentials[0], err = json.Marshal(serializedCredential, json.Deterministic(true))
+	require.NoError(t, err)
+
 	var output bytes.Buffer
 	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.SSHKeyItemType}}
 	require.NoError(t, cmd.showItem(context.Background(), item))
