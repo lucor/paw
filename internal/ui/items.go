@@ -40,6 +40,8 @@ func summaryIcon(item *cxf.Item) fyne.Resource {
 		return icons.SSH
 	case model.APIKeyItemType:
 		return icons.APIKey
+	case model.CreditCardItemType:
+		return icons.CreditCard
 	}
 	return icons.Vault
 }

@@ -29,6 +29,8 @@ func newItemTemplate(itemType model.ItemType) (*model.Item, error) {
 		return model.NewSSHKey("", credential, "", settings)
 	case model.APIKeyItemType:
 		return model.NewAPIKey("", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
+	case model.CreditCardItemType:
+		return model.NewCreditCard("", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
 	default:
 		return nil, fmt.Errorf("unsupported item type %d", itemType)
 	}

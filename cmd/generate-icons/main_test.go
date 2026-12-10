@@ -71,6 +71,7 @@ func TestVariantsForIcon(t *testing.T) {
 		{name: "circle-x", want: []colorVariant{danger}},
 		{name: "circle-check", want: []colorVariant{success}},
 		{name: "code-xml", want: []colorVariant{light, dark}},
+		{name: "credit-card", want: []colorVariant{light, dark}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

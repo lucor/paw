@@ -33,9 +33,39 @@ func (a *app) makeEditItemView(original *model.Item, isNew bool) fyne.CanvasObje
 		return a.makeSSHKeyEditView(original, isNew)
 	case model.APIKeyItemType:
 		return a.makeAPIKeyEditView(original, isNew)
+	case model.CreditCardItemType:
+		return a.makeCreditCardEditView(original, isNew)
 	}
 	dialog.ShowError(fmt.Errorf("unsupported entry type"), a.win)
 	return a.main
+}
+
+func (a *app) makeCreditCardEditView(original *model.Item, isNew bool) fyne.CanvasObject {
+	editor, err := NewCreditCardEditor(original, isNew)
+	if err != nil {
+		dialog.ShowError(err, a.win)
+		return a.main
+	}
+	editor.tags.SetSuggestions(availableItemTags(a.vault))
+	returnBack := func() {
+		if isNew {
+			a.showCurrentVaultView()
+			return
+		}
+		a.showItemView(original)
+	}
+	editor.BackButton.OnTapped = func() { a.confirmEditorBack(editor.IsDirty(), returnBack) }
+	editor.SaveButton.OnTapped = func() {
+		item, err := editor.UpdatedItem()
+		if err != nil {
+			if !editor.HasValidationErrors() {
+				dialog.ShowError(err, a.win)
+			}
+			return
+		}
+		a.saveEditedItem(item, isNew)
+	}
+	return editor.View
 }
 
 func (a *app) makeAPIKeyEditView(original *model.Item, isNew bool) fyne.CanvasObject {

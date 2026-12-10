@@ -54,6 +54,8 @@ var (
 	Code = themed("code")
 	// APIKey identifies API keys.
 	APIKey = themed("code-xml")
+	// CreditCard identifies credit cards.
+	CreditCard = themed("credit-card")
 	// Bug identifies issue reporting.
 	Bug = themed("bug")
 	// CircleX marks a failed operation.

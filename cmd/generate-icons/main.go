@@ -63,6 +63,7 @@ var icons = []icon{
 	{name: "code-xml", variants: light | dark},
 	{name: "copy", variants: light | dark},
 	{name: "copy-plus", variants: light | dark},
+	{name: "credit-card", variants: light | dark},
 	{name: "dices", variants: light | dark},
 	{name: "download", variants: light | dark},
 	{name: "ellipsis-vertical", variants: light | dark},

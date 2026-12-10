@@ -30,6 +30,8 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 	require.NoError(t, err)
 	apiKey, err := model.NewAPIKey("Existing API key", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 	require.NoError(t, err)
+	creditCard, err := model.NewCreditCard("Existing credit card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
+	require.NoError(t, err)
 
 	editors := []struct {
 		name   string
@@ -72,6 +74,13 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 		}},
 		{name: "api key", typeID: model.APIKeyItemType, item: apiKey, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
 			e, err := NewAPIKeyEditor(item, isNew)
+			if err != nil {
+				return nil, err
+			}
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
+		}},
+		{name: "credit card", typeID: model.CreditCardItemType, item: creditCard, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
+			e, err := NewCreditCardEditor(item, isNew)
 			if err != nil {
 				return nil, err
 			}

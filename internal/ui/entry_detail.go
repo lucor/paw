@@ -74,6 +74,8 @@ func newEntryDetailWithClear(
 		resource = icons.SSH
 	case model.APIKeyItemType:
 		resource = icons.APIKey
+	case model.CreditCardItemType:
+		resource = icons.CreditCard
 	default:
 		return nil, nil, fmt.Errorf("unsupported entry category")
 	}
@@ -114,6 +116,15 @@ func newEntryDetailWithClear(
 		apiKeyDetails, secrets := detailAPIKey(*decoded.APIKey)
 		if apiKeyDetails != nil {
 			bodyObjects = append(bodyObjects, apiKeyDetails)
+		}
+		clearSensitive = append(clearSensitive, secrets...)
+	} else if item.Metadata.Type == model.CreditCardItemType {
+		if decoded.CreditCard == nil {
+			return nil, nil, fmt.Errorf("credit card credential is missing")
+		}
+		cardDetails, secrets := detailCreditCard(*decoded.CreditCard)
+		if cardDetails != nil {
+			bodyObjects = append(bodyObjects, cardDetails)
 		}
 		clearSensitive = append(clearSensitive, secrets...)
 	} else {
