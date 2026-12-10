@@ -23,6 +23,8 @@ const (
 	SSHKeyItemType
 	// APIKeyItemType is the API key Item type
 	APIKeyItemType
+	// CreditCardItemType is the credit card item type.
+	CreditCardItemType
 )
 
 // Label returns the item type label used in the UI
@@ -38,6 +40,8 @@ func (it ItemType) Label() string {
 		return "SSH key"
 	case APIKeyItemType:
 		return "API key"
+	case CreditCardItemType:
+		return "Credit card"
 	}
 	return "Invalid item type"
 }
@@ -55,13 +59,15 @@ func (it ItemType) String() string {
 		return "ssh_key"
 	case APIKeyItemType:
 		return "api_key"
+	case CreditCardItemType:
+		return "credit_card"
 	}
 	return "invalid"
 }
 
 // IsZero reports whether the item type has no recognized value.
 func (it ItemType) IsZero() bool {
-	return it != NoteItemType && it != PasswordItemType && it != LoginItemType && it != SSHKeyItemType && it != APIKeyItemType
+	return !validItemType(it)
 }
 
 // ItemTypeFromString returns the item type from a string
@@ -79,6 +85,8 @@ func ItemTypeFromString(v string) (ItemType, error) {
 		itemType = SSHKeyItemType
 	case APIKeyItemType.String():
 		itemType = APIKeyItemType
+	case CreditCardItemType.String():
+		itemType = CreditCardItemType
 	default:
 		err = fmt.Errorf("invalid item type %q", v)
 	}

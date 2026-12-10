@@ -28,17 +28,19 @@ type CustomFieldsGroup struct {
 
 // Credentials holds the first supported credential of each type and its position.
 type Credentials struct {
-	BasicAuth      *cxf.BasicAuth
-	BasicAuthIndex int
-	Note           *cxf.Note
-	NoteIndex      int
-	TOTP           *cxf.TOTP
-	TOTPIndex      int
-	SSHKey         *cxf.SSHKey
-	SSHKeyIndex    int
-	APIKey         *cxf.APIKey
-	APIKeyIndex    int
-	CustomFields   []CustomFieldsGroup
+	BasicAuth       *cxf.BasicAuth
+	BasicAuthIndex  int
+	Note            *cxf.Note
+	NoteIndex       int
+	TOTP            *cxf.TOTP
+	TOTPIndex       int
+	SSHKey          *cxf.SSHKey
+	SSHKeyIndex     int
+	APIKey          *cxf.APIKey
+	APIKeyIndex     int
+	CreditCard      *cxf.CreditCard
+	CreditCardIndex int
+	CustomFields    []CustomFieldsGroup
 }
 
 // UpdateEditableField updates a CXF field while preserving existing metadata,
@@ -62,15 +64,25 @@ func UpdateEditableField(value string, previous *cxf.EditableField, fieldType st
 // preserving existing fields whose value is unchanged. Use UpdateEditableField
 // when an empty field must remain present.
 func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
-	if value == "" && (previous == nil || previous.Value != "") {
+	return optionalEditableField(UpdateEditableField(value, previous, fieldType), previous, fieldType)
+}
+
+// optionalEditableField applies optional value semantics to a supplied field.
+func optionalEditableField(current, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
+	if current == nil || (current.Value == "" && (previous == nil || previous.Value != "")) {
 		return nil
 	}
-	return UpdateEditableField(value, previous, fieldType)
+	if previous == nil && current.FieldType != fieldType {
+		field := *current
+		field.FieldType = fieldType
+		return &field
+	}
+	return current
 }
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.
 func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
-	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1}
+	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1, CreditCardIndex: -1}
 	for index, raw := range raws {
 		typeName, err := cxf.CredentialTypeOf(raw)
 		if err != nil {
@@ -127,6 +139,16 @@ func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 			}
 			decoded.APIKey = &credential
 			decoded.APIKeyIndex = index
+		case cxf.CredentialTypeCreditCard:
+			if decoded.CreditCard != nil {
+				continue
+			}
+			var credential cxf.CreditCard
+			if err := json.Unmarshal(raw, &credential); err != nil {
+				return decoded, err
+			}
+			decoded.CreditCard = &credential
+			decoded.CreditCardIndex = index
 		case cxf.CredentialTypeCustomFields:
 			var credential cxf.CustomFields
 			if err := json.Unmarshal(raw, &credential); err != nil {

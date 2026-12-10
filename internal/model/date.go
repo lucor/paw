@@ -19,3 +19,15 @@ func ValidateOptionalDate(value string) error {
 	}
 	return nil
 }
+
+// ValidateOptionalYearMonth accepts an empty value or an exact year and month.
+func ValidateOptionalYearMonth(value string) error {
+	if value == "" {
+		return nil
+	}
+	date, err := time.Parse("2006-01", value)
+	if err != nil || date.Format("2006-01") != value {
+		return errors.New("invalid year-month")
+	}
+	return nil
+}
