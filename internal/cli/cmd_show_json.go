@@ -80,6 +80,32 @@ func (item showJSON) MarshalJSON() ([]byte, error) {
 		}
 		output["apiKey"] = apiKey
 	}
+	if decoded.CreditCard != nil {
+		credential := decoded.CreditCard
+		creditCard := make(map[string]any)
+		if credential.Number != nil {
+			creditCard["number"] = credential.Number.Value
+		}
+		if credential.FullName != nil {
+			creditCard["fullName"] = credential.FullName.Value
+		}
+		if credential.CardType != nil {
+			creditCard["cardType"] = credential.CardType.Value
+		}
+		if credential.ExpiryDate != nil {
+			creditCard["expiryDate"] = credential.ExpiryDate.Value
+		}
+		if credential.VerificationNumber != nil {
+			creditCard["verificationNumber"] = credential.VerificationNumber.Value
+		}
+		if credential.PIN != nil {
+			creditCard["pin"] = credential.PIN.Value
+		}
+		if credential.ValidFrom != nil {
+			creditCard["validFrom"] = credential.ValidFrom.Value
+		}
+		output["creditCard"] = creditCard
+	}
 	if decoded.SSHKey != nil {
 		key := decoded.SSHKey
 		privateKey, publicKey, fingerprint, err := model.FormatSSHKey(*key)

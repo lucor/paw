@@ -349,6 +349,46 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 				return err
 			}
 		}
+	case model.CreditCardItemType:
+		credential, _, err := item.CreditCard()
+		if err != nil {
+			return err
+		}
+		if credential.Number != nil && credential.Number.Value != "" {
+			if err := cmd.Printf("Card number: %s\n", safeTerminalText(secretValue(credential.Number.Value, cmd.reveal))); err != nil {
+				return err
+			}
+		}
+		if credential.FullName != nil && credential.FullName.Value != "" {
+			if err := cmd.Printf("Full name: %s\n", safeTerminalText(credential.FullName.Value)); err != nil {
+				return err
+			}
+		}
+		if credential.CardType != nil && credential.CardType.Value != "" {
+			if err := cmd.Printf("Card type: %s\n", safeTerminalText(credential.CardType.Value)); err != nil {
+				return err
+			}
+		}
+		if credential.ExpiryDate != nil && credential.ExpiryDate.Value != "" {
+			if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(credential.ExpiryDate.Value)); err != nil {
+				return err
+			}
+		}
+		if credential.VerificationNumber != nil && credential.VerificationNumber.Value != "" {
+			if err := cmd.Printf("Verification number: %s\n", safeTerminalText(secretValue(credential.VerificationNumber.Value, cmd.reveal))); err != nil {
+				return err
+			}
+		}
+		if credential.PIN != nil && credential.PIN.Value != "" {
+			if err := cmd.Printf("PIN: %s\n", safeTerminalText(secretValue(credential.PIN.Value, cmd.reveal))); err != nil {
+				return err
+			}
+		}
+		if credential.ValidFrom != nil && credential.ValidFrom.Value != "" {
+			if err := cmd.Printf("Valid from: %s\n", safeTerminalText(credential.ValidFrom.Value)); err != nil {
+				return err
+			}
+		}
 	case model.NoteItemType:
 		note, _, err := item.Note()
 		if err != nil {
@@ -513,6 +553,15 @@ func itemDefaultSecret(item *model.Item, itemType model.ItemType) (string, strin
 			return "", "", fmt.Errorf("item has no default copyable secret")
 		}
 		return credential.Key.Value, "API key", nil
+	case model.CreditCardItemType:
+		credential, _, err := item.CreditCard()
+		if err != nil {
+			return "", "", err
+		}
+		if credential.Number == nil || credential.Number.Value == "" {
+			return "", "", fmt.Errorf("item has no default copyable secret")
+		}
+		return credential.Number.Value, "card number", nil
 	default:
 		return "", "", fmt.Errorf("item has no default copyable secret")
 	}
@@ -614,6 +663,32 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		}
 		if credential.ExpiryDate != nil {
 			add("expiry-date", credential.ExpiryDate.Value)
+		}
+	case model.CreditCardItemType:
+		credential, _, err := item.CreditCard()
+		if err != nil {
+			return "", err
+		}
+		if credential.Number != nil {
+			add("number", credential.Number.Value)
+		}
+		if credential.FullName != nil {
+			add("full-name", credential.FullName.Value)
+		}
+		if credential.CardType != nil {
+			add("card-type", credential.CardType.Value)
+		}
+		if credential.ExpiryDate != nil {
+			add("expiry-date", credential.ExpiryDate.Value)
+		}
+		if credential.VerificationNumber != nil {
+			add("verification-number", credential.VerificationNumber.Value)
+		}
+		if credential.PIN != nil {
+			add("pin", credential.PIN.Value)
+		}
+		if credential.ValidFrom != nil {
+			add("valid-from", credential.ValidFrom.Value)
 		}
 	}
 	for _, raw := range item.Credentials {

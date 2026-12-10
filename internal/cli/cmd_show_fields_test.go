@@ -517,6 +517,190 @@ func TestSafeTerminalTextEscapesControlsAndKeepsMultilineContent(t *testing.T) {
 	require.Equal(t, "line one\nline two\\u001b[31m", safeTerminalText("line one\nline two\x1b[31m"))
 }
 
+func TestShowCreditCardOutput(t *testing.T) {
+	item := creditCardTestItem(t, "Card")
+	var output bytes.Buffer
+	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.CreditCardItemType}}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	for _, want := range []string{"Card number: ********", "Full name: Alice", "Card type: Visa", "Expiry date: 2030-07", "Verification number: ********", "PIN: ********", "Valid from: 2025-02"} {
+		require.Contains(t, output.String(), want)
+	}
+	previous := -1
+	for _, label := range []string{"Card number:", "Full name:", "Card type:", "Expiry date:", "Verification number:", "PIN:", "Valid from:"} {
+		position := strings.Index(output.String(), label)
+		require.Greater(t, position, previous, label)
+		previous = position
+	}
+	output.Reset()
+	cmd.reveal = true
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Contains(t, output.String(), "Card number: 001234")
+	require.Contains(t, output.String(), "Verification number: 123")
+	require.Contains(t, output.String(), "PIN: 4567")
+}
+
+func TestShowCreditCardOmitsAbsentOptionalFields(t *testing.T) {
+	item, err := model.NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		Number: &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "001234"},
+	})
+	require.NoError(t, err)
+	var output bytes.Buffer
+	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.CreditCardItemType}}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	for _, absent := range []string{"Full name:", "Card type:", "Expiry date:", "Verification number:", "PIN:", "Valid from:"} {
+		require.NotContains(t, output.String(), absent)
+	}
+}
+
+func TestShowJSONCreditCardIncludesAllFields(t *testing.T) {
+	encoded, err := json.Marshal(showJSON{Item: creditCardTestItem(t, "Card"), itemType: model.CreditCardItemType})
+	require.NoError(t, err)
+	var output map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &output))
+	card, ok := output["creditCard"].(map[string]any)
+	require.True(t, ok)
+	want := map[string]string{"number": "001234", "fullName": "Alice", "cardType": "Visa", "expiryDate": "2030-07", "verificationNumber": "123", "pin": "4567", "validFrom": "2025-02"}
+	require.Len(t, card, len(want))
+	for name, value := range want {
+		require.Equal(t, value, card[name], name)
+	}
+}
+
+func TestCreditCardJSONOmitsAbsentAndPreservesEmptyValues(t *testing.T) {
+	item, err := model.NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		FullName: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "Alice"},
+	})
+	require.NoError(t, err)
+	cardCredential, err := json.Marshal(cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		Number:   &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: ""},
+		FullName: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "Alice"},
+	})
+	require.NoError(t, err)
+	item.Credentials[0] = jsontext.Value(cardCredential)
+	encoded, err := json.Marshal(showJSON{Item: item, itemType: model.CreditCardItemType})
+	require.NoError(t, err)
+	var output map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &output))
+	card, ok := output["creditCard"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "", card["number"])
+	require.Equal(t, "Alice", card["fullName"])
+	for _, absent := range []string{"cardType", "expiryDate", "verificationNumber", "pin", "validFrom"} {
+		_, exists := card[absent]
+		require.False(t, exists, absent)
+	}
+	value, err := itemField(item, model.CreditCardItemType, "number")
+	require.NoError(t, err)
+	require.Empty(t, value)
+}
+
+func TestCreditCardSensitiveMaskingAndTerminalEscaping(t *testing.T) {
+	card := cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		Number:             &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "001234\x1b[31m"},
+		FullName:           &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "Alice"},
+		CardType:           &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "Visa"},
+		ExpiryDate:         &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "2030-01"},
+		ValidFrom:          &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "2024-01"},
+		VerificationNumber: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "123"},
+		PIN:                &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "4567"},
+	}
+	item, err := model.NewCreditCard("Card", card)
+	require.NoError(t, err)
+	var output bytes.Buffer
+	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.CreditCardItemType}}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Contains(t, output.String(), "Card number: ********")
+	require.Contains(t, output.String(), "Verification number: ********")
+	require.Contains(t, output.String(), "PIN: ********")
+	require.Contains(t, output.String(), "Full name: Alice")
+	for _, want := range []string{"Card type: Visa", "Expiry date: 2030-01", "Valid from: 2024-01"} {
+		require.Contains(t, output.String(), want)
+	}
+	for _, value := range []string{"001234", "123", "4567"} {
+		require.NotContains(t, output.String(), value)
+	}
+	cmd.reveal = true
+	output.Reset()
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Contains(t, output.String(), "Card number: 001234\\u001b[31m")
+	require.Contains(t, output.String(), "Verification number: 123")
+	require.Contains(t, output.String(), "PIN: 4567")
+	require.Contains(t, output.String(), "Full name: Alice")
+	require.NotContains(t, output.String(), "\x1b")
+}
+
+func TestCreditCardFieldSelection(t *testing.T) {
+	item := creditCardTestItem(t, "Card")
+	for _, testCase := range []struct{ selector, want string }{
+		{"number", "001234"}, {"FULL-NAME", "Alice"}, {"card-type", "Visa"}, {"expiry-date", "2030-07"},
+		{"verification-number", "123"}, {"pin", "4567"}, {"valid-from", "2025-02"},
+	} {
+		value, err := itemField(item, model.CreditCardItemType, testCase.selector)
+		require.NoError(t, err, testCase.selector)
+		require.Equal(t, testCase.want, value, testCase.selector)
+	}
+	for _, testCase := range []struct{ selector, wantError string }{{"missing", "not found"}, {"unknown", "not found"}} {
+		_, err := itemField(item, model.CreditCardItemType, testCase.selector)
+		require.ErrorContains(t, err, testCase.wantError, testCase.selector)
+	}
+	partial, err := model.NewCreditCard("Partial", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		Number: &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "0099"},
+	})
+	require.NoError(t, err)
+	for _, testCase := range []struct{ selector, wantError string }{
+		{"full-name", "not found"}, {"card-type", "not found"}, {"expiry-date", "not found"},
+		{"verification-number", "not found"}, {"pin", "not found"}, {"valid-from", "not found"},
+	} {
+		_, err := itemField(partial, model.CreditCardItemType, testCase.selector)
+		require.ErrorContains(t, err, testCase.wantError, testCase.selector)
+	}
+	qualified := creditCardTestItem(t, "Custom")
+	require.NoError(t, qualified.AppendCustomFields(cxf.CustomFields{Type: cxf.CredentialTypeCustomFields, Label: "More", Fields: []cxf.EditableField{{FieldType: cxf.FieldTypeString, Label: "number", Value: "custom"}}}))
+	_, err = itemField(qualified, model.CreditCardItemType, "number")
+	require.ErrorContains(t, err, "ambiguous")
+	value, err := itemField(qualified, model.CreditCardItemType, "More/number")
+	require.NoError(t, err)
+	require.Equal(t, "custom", value)
+}
+
+func TestCreditCardClipboardCopy(t *testing.T) {
+	item := creditCardTestItem(t, "Card")
+	var copied string
+	cmd := &ShowCmd{command: &command{out: io.Discard, errOut: io.Discard, clipboard: func(_ context.Context, value []byte) error { copied = string(value); return nil }}, itemPath: itemPath{itemType: model.CreditCardItemType}, clipboard: true}
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Equal(t, "001234", copied)
+	cmd.field = "pin"
+	require.NoError(t, cmd.showItem(context.Background(), item))
+	require.Equal(t, "4567", copied)
+	empty, err := model.NewCreditCard("Absent", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
+	require.NoError(t, err)
+	absentCard, _, err := empty.CreditCard()
+	require.NoError(t, err)
+	require.Nil(t, absentCard.Number)
+	_, _, err = itemDefaultSecret(empty, model.CreditCardItemType)
+	require.EqualError(t, err, "item has no default copyable secret")
+
+	emptyNumber := cxf.CreditCard{Type: cxf.CredentialTypeCreditCard,
+		Number: &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: ""},
+	}
+	emptyCredential, err := json.Marshal(emptyNumber)
+	require.NoError(t, err)
+	empty.Credentials[0] = jsontext.Value(emptyCredential)
+	presentEmptyCard, _, err := empty.CreditCard()
+	require.NoError(t, err)
+	require.NotNil(t, presentEmptyCard.Number)
+	require.Empty(t, presentEmptyCard.Number.Value)
+	_, _, err = itemDefaultSecret(empty, model.CreditCardItemType)
+	require.EqualError(t, err, "item has no default copyable secret")
+}
+
+func TestCreditCardClipboardDefaultLabel(t *testing.T) {
+	secret, label, err := itemDefaultSecret(creditCardTestItem(t, "Card"), model.CreditCardItemType)
+	require.NoError(t, err)
+	require.Equal(t, "001234", secret)
+	require.Equal(t, "card number", label)
+}
+
 func TestEditCustomFieldPreservesWhitespaceTypeAndSectionOnRemoval(t *testing.T) {
 	item, err := model.NewLogin("GitHub", "developer", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
