@@ -539,6 +539,9 @@ func (item *Item) SetBasicAuth(index int, credential cxf.BasicAuth) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
+	if err := credential.Validate(); err != nil {
+		return fmt.Errorf("invalid basic-auth credential: %w", err)
+	}
 	encoded, err := json.Marshal(credential, json.Deterministic(true))
 	if err != nil {
 		return errors.New("cannot encode basic-auth credential")
@@ -546,6 +549,13 @@ func (item *Item) SetBasicAuth(index int, credential cxf.BasicAuth) error {
 	if index < 0 {
 		item.Credentials = append(item.Credentials, encoded)
 	} else {
+		typeName, err := cxf.CredentialTypeOf(item.Credentials[index])
+		if err != nil {
+			return err
+		}
+		if typeName != cxf.CredentialTypeBasicAuth {
+			return errors.New("credential at index is not basic-auth")
+		}
 		encoded, err = preserveCredentialUnknown(item.Credentials[index], encoded, []string{"type", "username", "password"})
 		if err != nil {
 			return fmt.Errorf("cannot preserve basic-auth properties: %w", err)
@@ -560,6 +570,9 @@ func (item *Item) SetNote(index int, note cxf.Note) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
+	if err := note.Validate(); err != nil {
+		return fmt.Errorf("invalid note credential: %w", err)
+	}
 	encoded, err := json.Marshal(note, json.Deterministic(true))
 	if err != nil {
 		return errors.New("cannot encode note credential")
@@ -567,6 +580,13 @@ func (item *Item) SetNote(index int, note cxf.Note) error {
 	if index < 0 {
 		item.Credentials = append(item.Credentials, encoded)
 	} else {
+		typeName, err := cxf.CredentialTypeOf(item.Credentials[index])
+		if err != nil {
+			return err
+		}
+		if typeName != cxf.CredentialTypeNote {
+			return errors.New("credential at index is not a note")
+		}
 		encoded, err = preserveCredentialUnknown(item.Credentials[index], encoded, []string{"type", "content"})
 		if err != nil {
 			return fmt.Errorf("cannot preserve note properties: %w", err)

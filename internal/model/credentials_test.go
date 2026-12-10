@@ -141,6 +141,45 @@ func TestCredentialAccessAndUpdates(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
+func TestBasicAuthAndNoteRejectInvalidUpdates(t *testing.T) {
+	item, err := NewLogin("Example", "alice", "saved", PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	note := cxf.Note{
+		Type: cxf.CredentialTypeNote,
+		Content: cxf.EditableField{
+			FieldType: cxf.FieldTypeString,
+			Value:     "note",
+		},
+	}
+	require.NoError(t, item.SetNote(-1, note))
+	auth, _, err := item.BasicAuth()
+	require.NoError(t, err)
+	before, err := json.Marshal(item.Credentials, json.Deterministic(true))
+	require.NoError(t, err)
+
+	require.ErrorContains(t, item.SetBasicAuth(1, auth), "not basic-auth")
+	require.ErrorContains(t, item.SetNote(0, note), "not a note")
+	require.Error(t, item.SetBasicAuth(-1, cxf.BasicAuth{}))
+	require.Error(t, item.SetBasicAuth(0, cxf.BasicAuth{}))
+	require.Error(t, item.SetNote(-1, cxf.Note{}))
+	require.Error(t, item.SetNote(1, cxf.Note{}))
+	invalidAuth := auth
+	invalidAuth.Username = &cxf.EditableField{
+		FieldType: cxf.FieldTypeBoolean,
+		Value:     "invalid",
+	}
+	require.Error(t, item.SetBasicAuth(0, invalidAuth))
+	invalidNote := note
+	invalidNote.Content = cxf.EditableField{
+		FieldType: cxf.FieldTypeBoolean,
+		Value:     "invalid",
+	}
+	require.Error(t, item.SetNote(1, invalidNote))
+	after, err := json.Marshal(item.Credentials, json.Deterministic(true))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestBasicAuthUpdatePreservesUnknownCredentialAndFieldMembers(t *testing.T) {
 	item, err := NewLogin("Example", "alice", "saved", PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
