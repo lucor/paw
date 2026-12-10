@@ -64,20 +64,10 @@ func UpdateEditableField(value string, previous *cxf.EditableField, fieldType st
 // preserving existing fields whose value is unchanged. Use UpdateEditableField
 // when an empty field must remain present.
 func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
-	return optionalEditableField(UpdateEditableField(value, previous, fieldType), previous, fieldType)
-}
-
-// optionalEditableField applies optional value semantics to a supplied field.
-func optionalEditableField(current, previous *cxf.EditableField, fieldType string) *cxf.EditableField {
-	if current == nil || (current.Value == "" && (previous == nil || previous.Value != "")) {
+	if value == "" && (previous == nil || previous.Value != "") {
 		return nil
 	}
-	if previous == nil && current.FieldType != fieldType {
-		field := *current
-		field.FieldType = fieldType
-		return &field
-	}
-	return current
+	return UpdateEditableField(value, previous, fieldType)
 }
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.

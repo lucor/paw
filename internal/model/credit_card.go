@@ -113,7 +113,11 @@ func prepareCreditCard(card, previous cxf.CreditCard) (cxf.CreditCard, error) {
 	if card.Number != nil && (previous.Number == nil || card.Number.Value != previous.Number.Value) {
 		number := *card.Number
 		number.Value = strings.NewReplacer(" ", "", "-", "").Replace(number.Value)
-		card.Number = &number
+		if number.Value == "" {
+			card.Number = nil
+		} else {
+			card.Number = &number
+		}
 	}
 	if card.ExpiryDate != nil && (previous.ExpiryDate == nil || card.ExpiryDate.Value != previous.ExpiryDate.Value) {
 		if err := ValidateOptionalYearMonth(card.ExpiryDate.Value); err != nil {
@@ -125,13 +129,6 @@ func prepareCreditCard(card, previous cxf.CreditCard) (cxf.CreditCard, error) {
 			return card, err
 		}
 	}
-	card.Number = optionalEditableField(card.Number, previous.Number, cxf.FieldTypeConcealedString)
-	card.FullName = optionalEditableField(card.FullName, previous.FullName, cxf.FieldTypeString)
-	card.CardType = optionalEditableField(card.CardType, previous.CardType, cxf.FieldTypeString)
-	card.VerificationNumber = optionalEditableField(card.VerificationNumber, previous.VerificationNumber, cxf.FieldTypeConcealedString)
-	card.PIN = optionalEditableField(card.PIN, previous.PIN, cxf.FieldTypeConcealedString)
-	card.ExpiryDate = optionalEditableField(card.ExpiryDate, previous.ExpiryDate, cxf.FieldTypeYearMonth)
-	card.ValidFrom = optionalEditableField(card.ValidFrom, previous.ValidFrom, cxf.FieldTypeYearMonth)
 	if err := card.Validate(); err != nil {
 		return card, err
 	}

@@ -13,16 +13,15 @@ import (
 )
 
 func TestCreditCardRoundTrip(t *testing.T) {
-	field := func(value string) *cxf.EditableField { return &cxf.EditableField{Value: value} }
 	card := cxf.CreditCard{
 		Type:               cxf.CredentialTypeCreditCard,
-		Number:             field("0012- 0345"),
-		FullName:           field("A Person"),
-		CardType:           field("Any card"),
-		VerificationNumber: field("007"),
-		PIN:                field("0012"),
-		ExpiryDate:         field("2029-01"),
-		ValidFrom:          field("2030-12"),
+		Number:             UpdateOptionalEditableField("0012- 0345", nil, cxf.FieldTypeConcealedString),
+		FullName:           UpdateOptionalEditableField("A Person", nil, cxf.FieldTypeString),
+		CardType:           UpdateOptionalEditableField("Any card", nil, cxf.FieldTypeString),
+		VerificationNumber: UpdateOptionalEditableField("007", nil, cxf.FieldTypeConcealedString),
+		PIN:                UpdateOptionalEditableField("0012", nil, cxf.FieldTypeConcealedString),
+		ExpiryDate:         UpdateOptionalEditableField("2029-01", nil, cxf.FieldTypeYearMonth),
+		ValidFrom:          UpdateOptionalEditableField("2030-12", nil, cxf.FieldTypeYearMonth),
 	}
 	item, err := NewCreditCard("Card", card)
 	require.NoError(t, err)
@@ -36,13 +35,6 @@ func TestCreditCardRoundTrip(t *testing.T) {
 	require.Equal(t, "00120345", got.Number.Value)
 	require.Equal(t, "007", got.VerificationNumber.Value)
 	require.Equal(t, "0012", got.PIN.Value)
-	require.Equal(t, cxf.FieldTypeConcealedString, got.Number.FieldType)
-	require.Equal(t, cxf.FieldTypeConcealedString, got.VerificationNumber.FieldType)
-	require.Equal(t, cxf.FieldTypeConcealedString, got.PIN.FieldType)
-	require.Equal(t, cxf.FieldTypeString, got.FullName.FieldType)
-	require.Equal(t, cxf.FieldTypeString, got.CardType.FieldType)
-	require.Equal(t, cxf.FieldTypeYearMonth, got.ExpiryDate.FieldType)
-	require.Equal(t, cxf.FieldTypeYearMonth, got.ValidFrom.FieldType)
 	encoded, err := json.Marshal(item, json.Deterministic(true))
 	require.NoError(t, err)
 	var restored Item
@@ -89,7 +81,7 @@ func TestCreditCardUpdatesPreserveValuesAndMetadata(t *testing.T) {
 	require.Nil(t, card.FullName)
 	require.Contains(t, string(item.Credentials[1]), `"futureField":true`)
 	before = append(jsontext.Value(nil), item.Credentials[1]...)
-	card.ExpiryDate = &cxf.EditableField{Value: "2027-13"}
+	card.ExpiryDate = UpdateEditableField("2027-13", nil, cxf.FieldTypeYearMonth)
 	card.Number.Value = "99-99"
 	require.Error(t, item.SetCreditCard(index, card))
 	require.Equal(t, before, item.Credentials[1])
@@ -194,10 +186,10 @@ func TestCreditCardDateValidationAndMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, cxf.FieldTypeString, got.ExpiryDate.FieldType)
 	require.Equal(t, "2026-12", got.ExpiryDate.Value)
-	_, err = NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, ValidFrom: &cxf.EditableField{Value: "2026-1"}})
+	_, err = NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, ValidFrom: UpdateEditableField("2026-1", nil, cxf.FieldTypeYearMonth)})
 	require.Error(t, err)
-	_, err = NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, ExpiryDate: &cxf.EditableField{Value: ""}})
-	require.NoError(t, err)
+	_, err = NewCreditCard("Card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, ExpiryDate: UpdateEditableField("", nil, cxf.FieldTypeYearMonth)})
+	require.Error(t, err)
 }
 
 func TestCreditCardNormalizationAndSelection(t *testing.T) {
@@ -209,18 +201,17 @@ func TestCreditCardNormalizationAndSelection(t *testing.T) {
 	require.Equal(t, -1, index)
 	require.NoError(t, item.SetCreditCard(-1, cxf.CreditCard{
 		Type:       cxf.CredentialTypeCreditCard,
-		Number:     &cxf.EditableField{Value: " - - "},
-		ExpiryDate: &cxf.EditableField{Value: ""},
-		ValidFrom:  &cxf.EditableField{Value: ""},
+		Number:     UpdateEditableField(" - - ", nil, cxf.FieldTypeConcealedString),
+		ExpiryDate: UpdateEditableField("", nil, cxf.FieldTypeString),
+		ValidFrom:  UpdateEditableField("", nil, cxf.FieldTypeString),
 	}))
 	card, index, err := item.CreditCard()
 	require.NoError(t, err)
 	require.Equal(t, 1, index)
 	require.Nil(t, card.Number)
-	require.Nil(t, card.ExpiryDate)
-	require.Nil(t, card.ValidFrom)
-	require.JSONEq(t, `{"type":"credit-card"}`, string(item.Credentials[index]))
-	card.Number = &cxf.EditableField{Value: "0012"}
+	require.Equal(t, "", card.ExpiryDate.Value)
+	require.Equal(t, "", card.ValidFrom.Value)
+	card.Number = UpdateEditableField("0012", nil, cxf.FieldTypeConcealedString)
 	require.NoError(t, item.SetCreditCard(index, card))
 	card, _, err = item.CreditCard()
 	require.NoError(t, err)
@@ -231,7 +222,7 @@ func TestCreditCardNormalizationAndSelection(t *testing.T) {
 	require.Equal(t, "00- 12", card.Number.Value)
 	require.NoError(t, item.SetCreditCard(-1, cxf.CreditCard{
 		Type:     cxf.CredentialTypeCreditCard,
-		FullName: &cxf.EditableField{Value: "Second"},
+		FullName: UpdateEditableField("Second", nil, cxf.FieldTypeString),
 	}))
 	card, index, err = item.CreditCard()
 	require.NoError(t, err)
@@ -243,6 +234,54 @@ func TestCreditCardNormalizationAndSelection(t *testing.T) {
 	card, _, err = item.CreditCard()
 	require.NoError(t, err)
 	require.Nil(t, card.Number)
+}
+
+func TestCreditCardNumberNormalization(t *testing.T) {
+	cases := []struct {
+		name     string
+		previous *cxf.EditableField
+		input    string
+		want     *cxf.EditableField
+	}{
+		{name: "new formatted", input: "01- 23", want: UpdateEditableField("0123", nil, cxf.FieldTypeConcealedString)},
+		{name: "only spaces and hyphens", input: " - ", want: nil},
+		{name: "clear existing", previous: UpdateEditableField("123", nil, cxf.FieldTypeConcealedString), input: " - ", want: nil},
+		{name: "unchanged empty", previous: UpdateEditableField("", nil, cxf.FieldTypeConcealedString), input: "", want: UpdateEditableField("", nil, cxf.FieldTypeConcealedString)},
+		{name: "other characters remain", input: "1\t2-3", want: UpdateEditableField("1\t23", nil, cxf.FieldTypeConcealedString)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, Number: tc.previous}
+			card := cxf.CreditCard{Type: cxf.CredentialTypeCreditCard, Number: UpdateEditableField(tc.input, tc.previous, cxf.FieldTypeConcealedString)}
+			got, err := prepareCreditCard(card, previous)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Number)
+			require.Equal(t, tc.input, card.Number.Value)
+		})
+	}
+}
+
+func TestCreditCardPreservesSuppliedEmptyFields(t *testing.T) {
+	card := cxf.CreditCard{
+		Type:               cxf.CredentialTypeCreditCard,
+		FullName:           UpdateEditableField("", nil, cxf.FieldTypeString),
+		CardType:           UpdateEditableField("", nil, cxf.FieldTypeString),
+		VerificationNumber: UpdateEditableField("", nil, cxf.FieldTypeConcealedString),
+		PIN:                UpdateEditableField("", nil, cxf.FieldTypeConcealedString),
+		ExpiryDate:         UpdateEditableField("", nil, cxf.FieldTypeString),
+		ValidFrom:          UpdateEditableField("", nil, cxf.FieldTypeString),
+	}
+	item, err := NewCreditCard("", card)
+	require.NoError(t, err)
+	got, index, err := item.CreditCard()
+	require.NoError(t, err)
+	require.Equal(t, card, got)
+	got.FullName = UpdateEditableField("changed", got.FullName, cxf.FieldTypeString)
+	require.NoError(t, item.SetCreditCard(index, got))
+	got, _, err = item.CreditCard()
+	require.NoError(t, err)
+	card.FullName = UpdateEditableField("changed", card.FullName, cxf.FieldTypeString)
+	require.Equal(t, card, got)
 }
 
 func TestCreditCardSetterUsesSuppliedKnownMetadata(t *testing.T) {
