@@ -311,6 +311,9 @@ func (s *FileStorage) storeItem(vault *model.Vault, item *model.Item) error {
 	if err := item.Validate(); err != nil {
 		return fmt.Errorf("could not prepare item: %w", err)
 	}
+	if err := model.ValidateItemTitle(item.Title); err != nil {
+		return fmt.Errorf("could not prepare item: %w", err)
+	}
 	if err := s.checkVaultCurrent(vault); err != nil {
 		return err
 	}

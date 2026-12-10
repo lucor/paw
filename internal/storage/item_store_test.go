@@ -77,6 +77,68 @@ func TestStoreCXFItem(t *testing.T) {
 	require.Equal(t, vault.Header, decoded.Header)
 }
 
+func TestStoreItemRequiresValidTitleWithoutChangingStorage(t *testing.T) {
+	for _, title := range []string{"", " \t\n"} {
+		t.Run(fmt.Sprintf("create_%q", title), func(t *testing.T) {
+			storage, vault := newItemStoreVault(t)
+			item, err := model.NewNote("temporary", "content")
+			require.NoError(t, err)
+			item.Title = title
+			beforeVaultFile, err := os.ReadFile(vaultPath(storage, vault.Accounts[0].ID))
+			require.NoError(t, err)
+
+			err = storage.StoreItem(vault, item)
+			require.ErrorContains(t, err, "could not prepare item")
+			require.Empty(t, vault.Accounts[0].Items)
+			afterVaultFile, err := os.ReadFile(vaultPath(storage, vault.Accounts[0].ID))
+			require.NoError(t, err)
+			require.Equal(t, beforeVaultFile, afterVaultFile)
+			require.NoDirExists(t, filepath.Join(vaultRootPath(storage, vault.Accounts[0].ID), itemsDirectoryName, filesystemID(item.ID)))
+		})
+
+		t.Run(fmt.Sprintf("update_%q", title), func(t *testing.T) {
+			storage, vault := newItemStoreVault(t)
+			item, err := model.NewNote("valid title", "content")
+			require.NoError(t, err)
+			require.NoError(t, storage.StoreItem(vault, item))
+			persisted, err := storage.LoadItem(vault, item.ID)
+			require.NoError(t, err)
+			beforeHash, err := persisted.StateHash()
+			require.NoError(t, err)
+			beforeVaultFile, err := os.ReadFile(vaultPath(storage, vault.Accounts[0].ID))
+			require.NoError(t, err)
+			beforeSummary := vault.Accounts[0].Items[0]
+			beforeItemFile, err := os.ReadFile(itemPath(storage, vault.Accounts[0].ID, item.ID, beforeHash))
+			require.NoError(t, err)
+
+			item.Title = title
+			err = storage.StoreItem(vault, item)
+			require.ErrorContains(t, err, "could not prepare item")
+			require.Equal(t, beforeSummary, vault.Accounts[0].Items[0])
+			afterVaultFile, err := os.ReadFile(vaultPath(storage, vault.Accounts[0].ID))
+			require.NoError(t, err)
+			require.Equal(t, beforeVaultFile, afterVaultFile)
+			afterItemFile, err := os.ReadFile(itemPath(storage, vault.Accounts[0].ID, item.ID, beforeHash))
+			require.NoError(t, err)
+			require.Equal(t, beforeItemFile, afterItemFile)
+			after, err := storage.LoadItem(vault, item.ID)
+			require.NoError(t, err)
+			afterHash, err := after.StateHash()
+			require.NoError(t, err)
+			require.Equal(t, beforeHash, afterHash)
+			require.Equal(t, "valid title", after.Title)
+		})
+	}
+
+	storage, vault := newItemStoreVault(t)
+	item, err := model.NewNote("  valid title \t", "content")
+	require.NoError(t, err)
+	require.NoError(t, storage.StoreItem(vault, item))
+	persisted, err := storage.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, "  valid title \t", persisted.Title)
+}
+
 func TestAddAttachmentCommitsBlobAndHistory(t *testing.T) {
 	storage, vault := newItemStoreVault(t)
 	item, err := model.NewNote("Attachment note", "content")

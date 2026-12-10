@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -39,6 +40,36 @@ func TestReadPawBackupRejectsAttachmentReferences(t *testing.T) {
 	require.NoError(t, cxf.Encode(&data, &document))
 	_, err = ReadPawBackup(context.Background(), &data, "")
 	require.ErrorIs(t, err, ErrUnsupportedBackup)
+}
+
+func TestBackupRejectsInvalidCurrentItemTitles(t *testing.T) {
+	for _, title := range []string{"", " \t\n"} {
+		t.Run(fmt.Sprintf("%q", title), func(t *testing.T) {
+			source, loader, _ := exportFixture(t)
+			var data bytes.Buffer
+			require.NoError(t, WriteCXF(context.Background(), &data, loader, source))
+			var document cxf.Header
+			require.NoError(t, json.Unmarshal(data.Bytes(), &document))
+			document.Accounts[0].Items[0].Title = title
+			data.Reset()
+			require.NoError(t, cxf.Encode(&data, &document))
+
+			_, err := ReadPawBackup(context.Background(), bytes.NewReader(data.Bytes()), "")
+			require.ErrorIs(t, err, ErrUnsupportedBackup)
+
+			store := newTestFileStorage(t)
+			backup := &PawBackup{data: bytes.Clone(data.Bytes())}
+			_, err = store.Restore(context.Background(), backup, "Restored", "master")
+			require.ErrorIs(t, err, ErrUnsupportedBackup)
+			vaults, err := store.Vaults()
+			require.NoError(t, err)
+			require.Empty(t, vaults)
+			entries, err := os.ReadDir(storageRootPath(store))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, storageLockFileName, entries[0].Name())
+		})
+	}
 }
 
 func TestRestorePreservesItemsAndCreatesCopy(t *testing.T) {

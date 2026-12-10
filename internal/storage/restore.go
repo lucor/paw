@@ -266,6 +266,9 @@ func validatePawBackupData(data []byte, allowAttachments bool) (*PawBackup, *mod
 		if json.Unmarshal(encoded, &item) != nil || item.Validate() != nil || !isVaultID(item.ID) {
 			return nil, nil, nil, ErrUnsupportedBackup
 		}
+		if model.ValidateItemTitle(item.Title) != nil {
+			return nil, nil, nil, ErrUnsupportedBackup
+		}
 		if !allowAttachments && itemHasFileReferences(&item) {
 			return nil, nil, nil, fmt.Errorf("%w: attachment binaries are not supported", ErrUnsupportedBackup)
 		}
