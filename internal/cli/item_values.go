@@ -25,7 +25,7 @@ func usernameValue(credential cxf.BasicAuth) string {
 }
 
 // editOptionalFieldValue reports whether the user changed or explicitly cleared a field.
-func (cmd *EditCmd) editOptionalFieldValue(label string, field *cxf.EditableField, validator func(string) error) (string, bool, error) {
+func (cmd *EditCmd) editOptionalFieldValue(label string, field *cxf.EditableField, validator func(string) error, suggestions ...string) (string, bool, error) {
 	old := ""
 	if field != nil {
 		old = field.Value
@@ -39,7 +39,7 @@ func (cmd *EditCmd) editOptionalFieldValue(label string, field *cxf.EditableFiel
 			return validate(value)
 		}
 	}
-	value, err := cmd.prompter.askInput(label+" (:clear removes it)", old, validator)
+	value, err := cmd.prompter.askInput(label+" (:clear removes it)", old, validator, suggestions...)
 	if err != nil {
 		return "", false, err
 	}

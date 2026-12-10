@@ -171,7 +171,7 @@ func (cmd *AddCmd) newCreditCard() (*model.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	cardType, err := cmd.creditCardValue("Card type", cmd.creditCard.cardType, nil)
+	cardType, err := cmd.creditCardValue("Card type", cmd.creditCard.cardType, nil, model.CreditCardTypeSuggestions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -227,12 +227,12 @@ func valueOrEmpty(value *string) string {
 }
 
 // creditCardValue prompts for an optional non-secret field when no flag supplied it.
-func (cmd *AddCmd) creditCardValue(label string, value *string, validator func(string) error) (string, error) {
+func (cmd *AddCmd) creditCardValue(label string, value *string, validator func(string) error, suggestions ...string) (string, error) {
 	if value != nil {
 		return *value, nil
 	}
 	if !cmd.prompter.interactive || cmd.creditCard.hasStdin() {
 		return "", nil
 	}
-	return cmd.prompter.askInput(label+" (optional)", "", validator)
+	return cmd.prompter.askInput(label+" (optional)", "", validator, suggestions...)
 }

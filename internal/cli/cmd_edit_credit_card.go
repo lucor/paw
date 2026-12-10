@@ -69,7 +69,7 @@ func (cmd *EditCmd) editCreditCard(item *model.Item) error {
 	if changed {
 		card.FullName = updateOptionalField(fullName, card.FullName, cxf.FieldTypeString)
 	}
-	cardType, changed, err := cmd.editOptionalFieldValue("Card type", card.CardType, nil)
+	cardType, changed, err := cmd.editOptionalFieldValue("Card type", card.CardType, nil, model.CreditCardTypeSuggestions()...)
 	if err != nil {
 		return err
 	}

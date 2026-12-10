@@ -119,9 +119,12 @@ func (p *prompter) askWithDefault(prompt, old string) (string, error) {
 	return p.askInput(prompt, old, nil)
 }
 
-func (p *prompter) askInput(prompt, old string, validator func(string) error) (string, error) {
+func (p *prompter) askInput(prompt, old string, validator func(string) error, suggestions ...string) (string, error) {
 	value := old
 	field := huh.NewInput().Title(safeTerminalText(prompt)).Value(&value)
+	if len(suggestions) > 0 {
+		field.Suggestions(suggestions)
+	}
 	if validator != nil {
 		field.Validate(validator)
 	}

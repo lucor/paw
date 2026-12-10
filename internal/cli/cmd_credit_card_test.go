@@ -11,12 +11,152 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"github.com/stretchr/testify/require"
 	urfave "github.com/urfave/cli/v3"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 )
+
+func TestAddCreditCardInteractiveTypeSuggestions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		input  string
+		accept bool
+		want   string
+	}{
+		{name: "suggestion", input: "Vis", accept: true, want: "Visa"},
+		{name: "arbitrary", input: "  My CARD  ", want: "  My CARD  "},
+		{name: "empty", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			base.prompter = testInteractivePrompter(t, "\n\n\nn\n")
+			base.prompter.readPassword = func() ([]byte, error) { return nil, nil }
+			runForm := base.prompter.runForm
+			count := 0
+			base.prompter.runForm = func(form *huh.Form) error {
+				count++
+				if count != 2 {
+					return runForm(form)
+				}
+				form.Init()
+				require.Contains(t, form.View(), "Card type")
+				form.Update(tea.KeyPressMsg(tea.Key{Text: tc.input}))
+				if tc.accept {
+					form.Update(tea.KeyPressMsg(tea.Key{Code: 'e', Mod: tea.ModCtrl}))
+				}
+				form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+				return nil
+			}
+			_, _, err := executeSubcommand(t, []string{"add", "--session", "active", "credit-card", "Personal", "Card"}, newAddCommand, base, "")
+			require.NoError(t, err)
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("Card", model.CreditCardItemType)
+			require.NoError(t, err)
+			item, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			card, _, err := item.CreditCard()
+			require.NoError(t, err)
+			if tc.want == "" {
+				require.Nil(t, card.CardType)
+			} else {
+				require.Equal(t, tc.want, card.CardType.Value)
+			}
+		})
+	}
+}
+
+func TestEditCreditCardInteractiveTypeSuggestion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field *cxf.EditableField
+		input string
+		want  string
+	}{
+		{name: "ordinary", field: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "Vis"}, want: "Visa"},
+		{name: "absent", input: "Vis", want: "Visa"},
+		{name: "concealed", field: &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "Vis"}, want: "Visa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item := creditCardTestItem(t, "Card")
+			card, index, err := item.CreditCard()
+			require.NoError(t, err)
+			card.CardType = tc.field
+			require.NoError(t, item.SetCreditCard(index, card))
+			require.NoError(t, base.storage.StoreItem(vault, item))
+			base.prompter = testInteractivePrompter(t, "1\n\nn\n\n\nn\nn\n4\n")
+			runForm := base.prompter.runForm
+			seen := false
+			base.prompter.runForm = func(form *huh.Form) error {
+				form.Init()
+				if !strings.Contains(form.View(), "Card type (:clear removes it)") {
+					return runForm(form)
+				}
+				seen = true
+				if tc.input != "" {
+					form.Update(tea.KeyPressMsg(tea.Key{Text: tc.input}))
+				}
+				form.Update(tea.KeyPressMsg(tea.Key{Code: 'e', Mod: tea.ModCtrl}))
+				form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+				return nil
+			}
+			_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/credit_card/Card"}, newEditCommand, base, "")
+			require.NoError(t, err)
+			require.True(t, seen)
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, item.ID)
+			require.NoError(t, err)
+			card, _, err = updated.CreditCard()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, card.CardType.Value)
+		})
+	}
+}
+
+func TestEditCreditCardInteractiveType(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fieldType string
+		answer    string
+		want      string
+		clear     bool
+	}{
+		{name: "keep arbitrary", fieldType: "string", want: "  Private Type  "},
+		{name: "replace", fieldType: "string", answer: "Other Card", want: "Other Card"},
+		{name: "replace concealed", fieldType: "concealed-string", answer: "Other Card", want: "Other Card"},
+		{name: "clear", fieldType: "string", answer: ":clear", clear: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item := creditCardTestItem(t, "Card")
+			item.Credentials[0] = jsontext.Value(`{"type":"credit-card","cardType":{"fieldType":"` + tc.fieldType + `","value":"  Private Type  ","label":"Issuer","futureField":{"keep":true}},"futureCredential":{"keep":true}}`)
+			require.NoError(t, base.storage.StoreItem(vault, item))
+			base.prompter = testInteractivePrompter(t, "1\n\nn\n\n"+tc.answer+"\n\nn\nn\n4\n")
+			_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "Personal/credit_card/Card"}, newEditCommand, base, "")
+			require.NoError(t, err)
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, item.ID)
+			require.NoError(t, err)
+			card, _, err := updated.CreditCard()
+			require.NoError(t, err)
+			if tc.clear {
+				require.Nil(t, card.CardType)
+			} else {
+				require.Equal(t, tc.want, card.CardType.Value)
+				require.Equal(t, tc.fieldType, card.CardType.FieldType)
+				require.Equal(t, "Issuer", card.CardType.Label)
+				require.Contains(t, string(updated.Credentials[0]), `"futureField":{"keep":true}`)
+			}
+			require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
+		})
+	}
+}
 
 func TestAddCreditCardFlagsAndSensitiveStdin(t *testing.T) {
 	for _, testCase := range []struct {
@@ -80,35 +220,54 @@ func TestAddCreditCardFlagsAndSensitiveStdin(t *testing.T) {
 }
 
 func TestAddCreditCardStdinSkipsPromptsAndKeepsSuppliedFields(t *testing.T) {
-	base, vault := addTestCommand(t)
-	base.prompter = testInteractivePrompter(t, "")
-	base.prompter.readPassword = func() ([]byte, error) {
-		t.Fatal("unexpected Credit Card prompt")
-		return nil, nil
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		input    string
+		wantType *cxf.EditableField
+	}{
+		{
+			name:  "card type omitted",
+			args:  []string{"add", "--session", "active", "credit-card", "--number-stdin", "--full-name", "Alice", "--expiry-date", "2031-09", "Personal", "Card"},
+			input: "00001234\n",
+		},
+		{
+			name:     "arbitrary card type",
+			args:     []string{"add", "--session", "active", "credit-card", "--number-stdin", "--full-name", "Alice", "--card-type", "Custom Network", "--expiry-date", "2031-09", "Personal", "Card"},
+			input:    "00001234\n",
+			wantType: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "Custom Network"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			base.prompter = testInteractivePrompter(t, "")
+			base.prompter.readPassword = func() ([]byte, error) {
+				t.Fatal("unexpected Credit Card prompt")
+				return nil, nil
+			}
+			base.prompter.runForm = func(*huh.Form) error {
+				t.Fatal("unexpected interactive form")
+				return nil
+			}
+			_, _, err := executeSubcommand(t, tc.args, newAddCommand, base, tc.input)
+			require.NoError(t, err)
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loaded.FindItem("Card", model.CreditCardItemType)
+			require.NoError(t, err)
+			item, err := base.storage.LoadItem(loaded, summary.ID)
+			require.NoError(t, err)
+			card, _, err := item.CreditCard()
+			require.NoError(t, err)
+			require.Equal(t, "00001234", card.Number.Value)
+			require.Equal(t, "Alice", card.FullName.Value)
+			require.Equal(t, "2031-09", card.ExpiryDate.Value)
+			require.Equal(t, tc.wantType, card.CardType)
+			require.Nil(t, card.VerificationNumber)
+			require.Nil(t, card.PIN)
+			require.Nil(t, card.ValidFrom)
+		})
 	}
-	base.prompter.runForm = func(*huh.Form) error {
-		t.Fatal("unexpected interactive form")
-		return nil
-	}
-	_, _, err := executeSubcommand(t, []string{
-		"add", "--session", "active", "credit-card", "--number-stdin", "--full-name", "Alice", "--expiry-date", "2031-09", "Personal", "Card",
-	}, newAddCommand, base, "00001234\n")
-	require.NoError(t, err)
-	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
-	require.NoError(t, err)
-	summary, err := loaded.FindItem("Card", model.CreditCardItemType)
-	require.NoError(t, err)
-	item, err := base.storage.LoadItem(loaded, summary.ID)
-	require.NoError(t, err)
-	card, _, err := item.CreditCard()
-	require.NoError(t, err)
-	require.Equal(t, "00001234", card.Number.Value)
-	require.Equal(t, "Alice", card.FullName.Value)
-	require.Equal(t, "2031-09", card.ExpiryDate.Value)
-	require.Nil(t, card.CardType)
-	require.Nil(t, card.VerificationNumber)
-	require.Nil(t, card.PIN)
-	require.Nil(t, card.ValidFrom)
 }
 
 func TestAddCreditCardAllowsAllFieldsToBeAbsent(t *testing.T) {
