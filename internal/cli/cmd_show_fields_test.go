@@ -308,6 +308,9 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.NoError(t, err)
 	credential, err := model.EncodeSSHKey(generated.PrivateKey(), generated.PublicKey().Type(), "synthetic-key")
 	require.NoError(t, err)
+	credential.CreationDate = &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "2024-01-01"}
+	credential.ExpiryDate = &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "2030-01-01"}
+	credential.KeyGenerationSource = &cxf.EditableField{FieldType: cxf.FieldTypeConcealedString, Value: "generated"}
 	item, err := model.NewSSHKey("Deployment", credential, "synthetic-passphrase", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	var output bytes.Buffer
@@ -316,6 +319,9 @@ func TestShowSSHPrivateKeyAndPassphraseAreMasked(t *testing.T) {
 	require.Contains(t, output.String(), "Private key: ********")
 	require.Contains(t, output.String(), "Passphrase: ********")
 	require.Contains(t, output.String(), "Comment: synthetic-key")
+	for _, want := range []string{"Key creation date: 2024-01-01", "Key expiry date: 2030-01-01", "Key generation source: generated"} {
+		require.Contains(t, output.String(), want)
+	}
 	output.Reset()
 	cmd.field = "comment"
 	cmd.json = true

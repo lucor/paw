@@ -286,17 +286,17 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 			return err
 		}
 		if credential.CreationDate != nil {
-			if err := cmd.Printf("Key creation date: %s\n", safeTerminalText(editableDisplayValue(credential.CreationDate, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Key creation date: %s\n", safeTerminalText(credential.CreationDate.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.ExpiryDate != nil {
-			if err := cmd.Printf("Key expiry date: %s\n", safeTerminalText(editableDisplayValue(credential.ExpiryDate, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Key expiry date: %s\n", safeTerminalText(credential.ExpiryDate.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.KeyGenerationSource != nil {
-			if err := cmd.Printf("Key generation source: %s\n", safeTerminalText(editableDisplayValue(credential.KeyGenerationSource, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Key generation source: %s\n", safeTerminalText(credential.KeyGenerationSource.Value)); err != nil {
 				return err
 			}
 		}
@@ -325,27 +325,27 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 			return err
 		}
 		if credential.Username != nil && credential.Username.Value != "" {
-			if err := cmd.Printf("Username: %s\n", safeTerminalText(editableDisplayValue(credential.Username, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Username: %s\n", safeTerminalText(credential.Username.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.KeyType != nil && credential.KeyType.Value != "" {
-			if err := cmd.Printf("Key type: %s\n", safeTerminalText(editableDisplayValue(credential.KeyType, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Key type: %s\n", safeTerminalText(credential.KeyType.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.URL != nil && credential.URL.Value != "" {
-			if err := cmd.Printf("URL: %s\n", safeTerminalText(editableDisplayValue(credential.URL, cmd.reveal))); err != nil {
+			if err := cmd.Printf("URL: %s\n", safeTerminalText(credential.URL.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.ValidFrom != nil && credential.ValidFrom.Value != "" {
-			if err := cmd.Printf("Valid from: %s\n", safeTerminalText(editableDisplayValue(credential.ValidFrom, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Valid from: %s\n", safeTerminalText(credential.ValidFrom.Value)); err != nil {
 				return err
 			}
 		}
 		if credential.ExpiryDate != nil && credential.ExpiryDate.Value != "" {
-			if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(editableDisplayValue(credential.ExpiryDate, cmd.reveal))); err != nil {
+			if err := cmd.Printf("Expiry date: %s\n", safeTerminalText(credential.ExpiryDate.Value)); err != nil {
 				return err
 			}
 		}
@@ -493,17 +493,6 @@ func secretValue(value string, reveal bool) string {
 		return value
 	}
 	return "********"
-}
-
-// editableDisplayValue formats a custom field while masking hidden values.
-func editableDisplayValue(field *cxf.EditableField, reveal bool) string {
-	if field == nil {
-		return ""
-	}
-	if field.FieldType == cxf.FieldTypeConcealedString && !reveal {
-		return "********"
-	}
-	return field.Value
 }
 
 // safeTerminalText escapes terminal control characters in untrusted text.
