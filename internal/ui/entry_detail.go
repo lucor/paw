@@ -304,6 +304,44 @@ func detailAPIKey(credential cxf.APIKey) (fyne.CanvasObject, []*detailSecret) {
 	return container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNamePadding)), fields...), secrets
 }
 
+func detailCreditCard(credential cxf.CreditCard) (fyne.CanvasObject, []*detailSecret) {
+	var fields []fyne.CanvasObject
+	var secrets []*detailSecret
+	for _, value := range []struct {
+		label     string
+		field     *cxf.EditableField
+		sensitive bool
+	}{
+		{label: "Card number", field: credential.Number, sensitive: true},
+		{label: "Full name", field: credential.FullName},
+		{label: "Card type", field: credential.CardType},
+		{label: "Expiry date", field: credential.ExpiryDate},
+		{label: "Verification number", field: credential.VerificationNumber, sensitive: true},
+		{label: "PIN", field: credential.PIN, sensitive: true},
+		{label: "Valid from", field: credential.ValidFrom},
+	} {
+		if value.field == nil || value.field.Value == "" {
+			continue
+		}
+		if value.sensitive {
+			field, secret := detailSecretField(value.label, value.field.Value)
+			fields = append(fields, field)
+			secrets = append(secrets, secret)
+			continue
+		}
+		label := value.label
+		fieldValue := value.field.Value
+		text := newText(fieldValue, bodyStyle)
+		text.Wrapping = fyne.TextWrapBreak
+		copy := newIconButton("Copy "+label, icons.Copy, func() { detailCopy(label, fieldValue) })
+		fields = append(fields, newDetailField(label, text, copy))
+	}
+	if len(fields) == 0 {
+		return nil, secrets
+	}
+	return container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNamePadding)), fields...), secrets
+}
+
 func detailSSHKey(window fyne.Window, title string, credential cxf.SSHKey, passphrase *cxf.BasicAuth, openFullValue func(string, string, bool, func(string))) ([]fyne.CanvasObject, []*detailSecret, error) {
 	privateText, publicText, fingerprint, err := model.FormatSSHKey(credential)
 	if err != nil {
