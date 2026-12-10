@@ -8,7 +8,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
 
@@ -32,8 +31,8 @@ type passwordExtension struct {
 
 // NewPassword creates a Paw password item with a new ID and current dates.
 func NewPassword(title, value string, settings PasswordSettings) (*Item, error) {
-	if !utf8.ValidString(title) {
-		return nil, fmt.Errorf("cannot create password: invalid UTF-8")
+	if err := ValidateItemTitle(title); err != nil {
+		return nil, fmt.Errorf("cannot create password: %w", err)
 	}
 	password, err := newPasswordField(value, settings)
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
 	"golang.org/x/crypto/ssh"
@@ -17,8 +16,8 @@ import (
 
 // NewSSHKey creates a Paw SSH-key item with a new ID and current dates.
 func NewSSHKey(title string, key cxf.SSHKey, passphrase string, settings PasswordSettings) (*Item, error) {
-	if !utf8.ValidString(title) || !utf8.ValidString(key.KeyComment) {
-		return nil, fmt.Errorf("cannot create SSH key: invalid UTF-8")
+	if err := ValidateItemTitle(title); err != nil {
+		return nil, fmt.Errorf("cannot create SSH key: %w", err)
 	}
 	if err := key.Validate(); err != nil {
 		return nil, fmt.Errorf("cannot create SSH key: invalid CXF credential")

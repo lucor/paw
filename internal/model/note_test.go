@@ -19,7 +19,7 @@ func TestNewNote(t *testing.T) {
 		title string
 		value string
 	}{
-		{name: "empty note"},
+		{name: "empty note", title: "Empty note"},
 		{name: "text note", title: "Example note", value: "First line\nUnicode: café 🔐\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

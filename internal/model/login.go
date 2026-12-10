@@ -28,7 +28,10 @@ func ParseLoginWebsite(value string) (*paw.LoginURL, error) {
 
 // NewLogin creates a Paw login item with a new ID and current dates.
 func NewLogin(title, username, password string, settings PasswordSettings) (*Item, error) {
-	if !utf8.ValidString(title) || !utf8.ValidString(username) {
+	if err := ValidateItemTitle(title); err != nil {
+		return nil, fmt.Errorf("cannot create login: %w", err)
+	}
+	if !utf8.ValidString(username) {
 		return nil, fmt.Errorf("cannot create login: invalid UTF-8")
 	}
 	passwordField, err := newPasswordField(password, settings)

@@ -8,15 +8,14 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"go.lucor.dev/cxf"
 )
 
 // NewAPIKey creates a Paw API key item with a new ID and current dates.
 func NewAPIKey(title string, credential cxf.APIKey) (*Item, error) {
-	if !utf8.ValidString(title) {
-		return nil, fmt.Errorf("cannot create API key: invalid UTF-8")
+	if err := ValidateItemTitle(title); err != nil {
+		return nil, fmt.Errorf("cannot create API key: %w", err)
 	}
 	if err := credential.Validate(); err != nil {
 		return nil, fmt.Errorf("cannot create API key: invalid credential: %w", err)

@@ -53,6 +53,12 @@ func TestNewSSHKeyBuildsCredentials(t *testing.T) {
 
 // TestNewSSHKeyRejectsInvalidData checks invalid keys and modes fail safely.
 func TestNewSSHKeyRejectsInvalidData(t *testing.T) {
+	invalidComment := validTestSSHKey(t)
+	invalidComment.KeyComment = string([]byte{0xff})
+	item, err := NewSSHKey("Key", invalidComment, "", PasswordSettings{Mode: paw.CustomPassword})
+	require.Error(t, err)
+	require.Nil(t, item)
+
 	for _, test := range []struct {
 		name string
 		key  cxf.SSHKey
