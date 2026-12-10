@@ -14,7 +14,7 @@ import (
 
 // NewAPIKey creates a Paw API key item with a new ID and current dates.
 func NewAPIKey(title string, credential cxf.APIKey) (*Item, error) {
-	if err := credential.Validate(); err != nil {
+	if err := validateAPIKeyCredential(credential); err != nil {
 		return nil, fmt.Errorf("cannot create API key: invalid credential: %w", err)
 	}
 	id, err := newID()
@@ -47,4 +47,21 @@ func NewAPIKey(title string, credential cxf.APIKey) (*Item, error) {
 		return nil, fmt.Errorf("cannot create API key: %w", err)
 	}
 	return item, nil
+}
+
+func validateAPIKeyCredential(credential cxf.APIKey) error {
+	if err := credential.Validate(); err != nil {
+		return err
+	}
+	if credential.ValidFrom != nil {
+		if err := ValidateOptionalDate(credential.ValidFrom.Value); err != nil {
+			return fmt.Errorf("valid from: %w", err)
+		}
+	}
+	if credential.ExpiryDate != nil {
+		if err := ValidateOptionalDate(credential.ExpiryDate.Value); err != nil {
+			return fmt.Errorf("expiry date: %w", err)
+		}
+	}
+	return nil
 }

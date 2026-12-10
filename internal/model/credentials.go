@@ -164,7 +164,7 @@ func (item *Item) SetAPIKey(index int, credential cxf.APIKey) error {
 	if index < -1 || index >= len(item.Credentials) {
 		return errors.New("credential index out of range")
 	}
-	if err := credential.Validate(); err != nil {
+	if err := validateAPIKeyCredential(credential); err != nil {
 		return fmt.Errorf("invalid API key credential: %w", err)
 	}
 	encoded, err := json.Marshal(credential, json.Deterministic(true))

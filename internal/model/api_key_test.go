@@ -88,3 +88,75 @@ func TestAPIKeyCredentialUpdateIndexesAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, -1, index)
 }
+
+func TestNewAPIKeyValidatesOptionalDates(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		validFrom  *cxf.EditableField
+		expiryDate *cxf.EditableField
+		wantError  bool
+	}{
+		{name: "absent"},
+		{name: "valid dates", validFrom: &cxf.EditableField{FieldType: cxf.FieldTypeDate, Value: "2026-03-01"}, expiryDate: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "2027-12-31"}},
+		{name: "invalid valid from", validFrom: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "2026-02-30"}, wantError: true},
+		{name: "invalid expiry format", expiryDate: &cxf.EditableField{FieldType: cxf.FieldTypeString, Value: "2026-3-1"}, wantError: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := NewAPIKey("Service", cxf.APIKey{
+				Type:       cxf.CredentialTypeAPIKey,
+				ValidFrom:  testCase.validFrom,
+				ExpiryDate: testCase.expiryDate,
+			})
+			if testCase.wantError {
+				require.ErrorContains(t, err, "invalid date")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestSetAPIKeyValidatesOptionalDatesAtomically(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		field         string
+		value         string
+		fieldType     string
+		wantError     bool
+		clear         bool
+		wantUnchanged bool
+	}{
+		{name: "valid unchanged calendar date", field: "validFrom", value: "2026-03-01", fieldType: cxf.FieldTypeDate, wantUnchanged: true},
+		{name: "invalid unchanged string date", field: "validFrom", value: "spring 2026", fieldType: cxf.FieldTypeString, wantError: true},
+		{name: "incorrect date format", field: "expiryDate", value: "2026-3-1", fieldType: cxf.FieldTypeString, wantError: true},
+		{name: "clear optional date", field: "expiryDate", value: "2027-12-31", fieldType: cxf.FieldTypeDate, clear: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			item, err := NewAPIKey("Service", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
+			require.NoError(t, err)
+			item.Credentials[0] = jsontext.Value(`{"type":"api-key","` + testCase.field + `":{"fieldType":"` + testCase.fieldType + `","value":"` + testCase.value + `"}}`)
+			before := append(jsontext.Value(nil), item.Credentials[0]...)
+			credential, index, err := item.APIKey()
+			require.NoError(t, err)
+			if testCase.clear {
+				credential.ExpiryDate = nil
+			}
+			err = item.SetAPIKey(index, credential)
+			if testCase.wantError {
+				require.ErrorContains(t, err, "invalid date")
+				require.Equal(t, before, item.Credentials[0], "rejected updates leave the item unchanged")
+				return
+			}
+			require.NoError(t, err)
+			if testCase.clear {
+				updated, _, err := item.APIKey()
+				require.NoError(t, err)
+				require.Nil(t, updated.ExpiryDate)
+				require.NotContains(t, string(item.Credentials[0]), `"expiryDate"`)
+			}
+			if testCase.wantUnchanged {
+				require.Equal(t, before, item.Credentials[0], "valid unchanged credentials retain their original JSON")
+			}
+		})
+	}
+}

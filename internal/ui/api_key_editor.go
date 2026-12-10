@@ -85,8 +85,8 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 	editor.KeyType.SetPlaceHolder("e.g. Bearer, JWT")
 	editor.URL.SetText(editableValue(credential.URL))
 	editor.URL.SetPlaceHolder("https://api.example.com")
-	editor.ValidFrom.Validator = unchangedDateValidator(editableValue(credential.ValidFrom))
-	editor.ExpiryDate.Validator = unchangedDateValidator(editableValue(credential.ExpiryDate))
+	editor.ValidFrom.Validator = model.ValidateOptionalDate
+	editor.ExpiryDate.Validator = model.ValidateOptionalDate
 	editor.ValidFrom.SetText(editableValue(credential.ValidFrom))
 	editor.ValidFrom.SetPlaceHolder("YYYY-MM-DD")
 	editor.ExpiryDate.SetText(editableValue(credential.ExpiryDate))
@@ -137,15 +137,6 @@ func NewAPIKeyEditor(item *model.Item, isNew bool) (*APIKeyEditor, error) {
 	body := container.New(layout.NewCustomPaddedVBoxLayout(pawSize(pawSizeNameFormSpacing)), editor.form)
 	editor.View = newSecondaryPage(header, nil, container.NewVScroll(body))
 	return editor, nil
-}
-
-func unchangedDateValidator(old string) func(string) error {
-	return func(value string) error {
-		if value == old {
-			return nil
-		}
-		return model.ValidateOptionalDate(value)
-	}
 }
 
 // UpdatedItem validates the form and returns an updated copy of its API key item.

@@ -284,20 +284,28 @@ func TestEditAPIKeyInvalidFlagDateDoesNotPersist(t *testing.T) {
 	require.Equal(t, "2026-01-02", updatedCredential.ValidFrom.Value)
 }
 
-func TestEditAPIKeyInteractivePreservesCustomDate(t *testing.T) {
+func TestEditAPIKeyInteractiveRejectsUnchangedInvalidDates(t *testing.T) {
 	base, vault := addTestCommand(t)
 	item := apiKeyTestItem(t, "Service", "secret")
-	item.Credentials[0] = jsontext.Value(`{"type":"api-key","key":{"fieldType":"concealed-string","value":"secret"},"validFrom":{"fieldType":"custom-date","value":"spring 2026","label":"Start","futureField":{"keep":true}},"expiryDate":{"fieldType":"custom-date","value":"winter 2027","label":"End"},"futureCredential":{"keep":true}}`)
+	item.Credentials[0] = jsontext.Value(`{"type":"api-key","key":{"fieldType":"concealed-string","value":"secret"},"validFrom":{"fieldType":"string","value":"spring 2026","label":"Start","futureField":{"keep":true}},"expiryDate":{"fieldType":"custom-date","value":"winter 2027","label":"End"},"futureCredential":{"keep":true}}`)
 	require.NoError(t, base.storage.StoreItem(vault, item))
-	original := append(jsontext.Value(nil), item.Credentials[0]...)
-	base.prompter = testInteractivePrompter(t, "1\n\n\ny\n\n\n\n\n\n4\n")
+	base.prompter = testInteractivePrompter(t, "1\n\n\ny\n\n\n\n2026-03-01\n2027-04-02\n4\n")
+	var promptOutput strings.Builder
+	base.prompter.output = &promptOutput
 	_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "Personal/api_key/Service"}, newEditCommand, base, "")
 	require.NoError(t, err)
+	require.Contains(t, promptOutput.String(), "Valid from (YYYY-MM-DD)")
 	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
 	updated, err := base.storage.LoadItem(loaded, item.ID)
 	require.NoError(t, err)
-	require.JSONEq(t, string(original), string(updated.Credentials[0]))
+	credential, _, err := updated.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, "2026-03-01", credential.ValidFrom.Value)
+	require.Equal(t, "2027-04-02", credential.ExpiryDate.Value)
+	require.Equal(t, "Start", credential.ValidFrom.Label)
+	require.Equal(t, "End", credential.ExpiryDate.Label)
+	require.Contains(t, string(updated.Credentials[0]), `"futureCredential":{"keep":true}`)
 }
 
 func TestEditAPIKeyInteractiveClearDate(t *testing.T) {

@@ -112,7 +112,7 @@ func (cmd *EditCmd) editAPIKeyValue(label string, field *cxf.EditableField, vali
 	if validator != nil {
 		validate := validator
 		validator = func(value string) error {
-			if value == old || value == ":clear" {
+			if value == ":clear" {
 				return nil
 			}
 			return validate(value)
