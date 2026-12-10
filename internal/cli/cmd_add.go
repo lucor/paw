@@ -26,16 +26,17 @@ type AddCmd struct {
 	*command
 	sessionID string
 	itemPath
-	vaultKey  *paw.Key
-	tags      []string
-	username  *string
-	loginURL  *string
-	password  passwordOptions
-	sshKey    addSSHKeyOptions
-	apiKey    apiKeyOptions
-	totpStdin bool
-	wizard    bool
-	input     io.Reader
+	vaultKey   *paw.Key
+	tags       []string
+	username   *string
+	loginURL   *string
+	password   passwordOptions
+	sshKey     addSSHKeyOptions
+	apiKey     apiKeyOptions
+	creditCard creditCardOptions
+	totpStdin  bool
+	wizard     bool
+	input      io.Reader
 }
 
 // newAddCommand constructs the item-add command.
@@ -53,6 +54,7 @@ func newAddCommand(base *command) *urfave.Command {
 			newAddNoteCommand(base),
 			newAddSSHKeyCommand(base),
 			newAddAPIKeyCommand(base),
+			newAddCreditCardCommand(base),
 		},
 		Flags: []urfave.Flag{
 			sessionFlag(),
@@ -123,7 +125,7 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-	cmd.command.passwordSettings = &appState.Settings.Password
+	cmd.passwordSettings = &appState.Settings.Password
 	key := cmd.vaultKey
 	if key == nil {
 		key, err = cmd.addVaultKey()
@@ -150,6 +152,8 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		item, err = cmd.newSSHKey()
 	case model.APIKeyItemType:
 		item, err = cmd.newAPIKey()
+	case model.CreditCardItemType:
+		item, err = cmd.newCreditCard()
 	default:
 		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}
@@ -170,7 +174,7 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		return err
 	}
 	var warningErr error
-	if agentAddErr := cmd.command.registerSSHKey(cmd.itemType, cmd.sessionID, nil, item, vault.Accounts[0].ID); agentAddErr != nil {
+	if agentAddErr := cmd.registerSSHKey(cmd.itemType, cmd.sessionID, nil, item, vault.Accounts[0].ID); agentAddErr != nil {
 		warningErr = cmd.Warnf("could not add SSH key to the agent: %v\n", agentAddErr)
 	}
 	appState.Modified = cmd.now().UTC()
@@ -209,7 +213,7 @@ func (cmd *AddCmd) selectItem() error {
 	}
 	cmd.vaultKey = key
 	var types []huh.Option[model.ItemType]
-	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType} {
+	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType, model.CreditCardItemType} {
 		types = append(types, huh.NewOption(kind.Label(), kind))
 	}
 	if err := cmd.prompter.runHuh(huh.NewSelect[model.ItemType]().Title("Item type").Options(types...).Value(&cmd.itemType)); err != nil {
@@ -406,11 +410,12 @@ func (base *command) readCustomField(editing bool, old cxf.EditableField) (cxf.E
 	if kind == "hidden" || kind == "hidden-multiline" {
 		field.FieldType = cxf.FieldTypeConcealedString
 	}
-	if kind == "multiline" {
+	switch kind {
+	case "multiline":
 		field.Value, err = base.prompter.editMultiline("Value", "")
-	} else if kind == "hidden-multiline" {
+	case "hidden-multiline":
 		field.Value, err = base.readHiddenMultiline()
-	} else if kind == "hidden" {
+	case "hidden":
 		value, e := base.prompter.askPassword("Value (empty keeps the current value)")
 		err = e
 		if value == ":clear" {
@@ -418,7 +423,7 @@ func (base *command) readCustomField(editing bool, old cxf.EditableField) (cxf.E
 		} else if value != "" {
 			field.Value = value
 		}
-	} else {
+	default:
 		value, e := base.prompter.ask("Value (empty keeps the current value)")
 		err = e
 		if value == ":clear" {

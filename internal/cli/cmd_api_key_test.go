@@ -224,11 +224,12 @@ func TestAddAPIKeyStdinRequiresSessionWithoutPromptingOrReadingEarly(t *testing.
 			err := cmd.Run(context.Background(), args)
 			require.Error(t, err)
 			require.Equal(t, len(secretInput), reader.Len())
-			if session == "" {
+			switch session {
+			case "":
 				require.ErrorContains(t, err, "active vault session is required")
-			} else if session == "invalid" {
+			case "invalid":
 				require.ErrorContains(t, err, "session invalid")
-			} else {
+			default:
 				require.ErrorContains(t, err, "session expired")
 			}
 		})

@@ -38,6 +38,7 @@ type EditCmd struct {
 	passwordStdin bool
 	username      *string
 	apiKey        apiKeyOptions
+	creditCard    creditCardOptions
 	input         io.Reader
 }
 
@@ -122,16 +123,17 @@ func newEditCommand(base *command) *urfave.Command {
 				Name:  "totp-stdin",
 				Usage: "Read a Base32 authenticator secret from stdin",
 			},
-			&urfave.StringFlag{Name: "username", Usage: "Set the login or API key username"},
+			&urfave.StringFlag{Name: "username", Usage: "Set the username"},
 			&urfave.BoolFlag{Name: "password-stdin", Usage: "Read the replacement password from stdin"},
 			&urfave.BoolFlag{Name: "key-stdin", Usage: "Read the replacement API key from stdin"},
 			&urfave.StringFlag{Name: "key-type", Usage: "Set the API key type"},
 			&urfave.StringFlag{Name: "url", Usage: "Set the API endpoint URL"},
-			&urfave.StringFlag{Name: "valid-from", Usage: "Set the API key valid-from date"},
-			&urfave.StringFlag{Name: "expiry-date", Usage: "Set the API key expiry date"},
+			&urfave.StringFlag{Name: "valid-from", Usage: "Set the valid-from date"},
+			&urfave.StringFlag{Name: "expiry-date", Usage: "Set the expiry date"},
 		},
 		OnUsageError: onUsageError,
 	}
+	c.Flags = append(c.Flags, creditCardSpecificFlags()...)
 	c.Action = cmd.Run
 	c.ArgValidator = completionArgValidator(cmd.Validate)
 	c.ShellComplete = base.completeVaults(true)
@@ -180,18 +182,48 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	generateKey := c.Bool("generate-key")
 	totpStdin := c.Bool("totp-stdin")
 	passwordStdin := c.Bool("password-stdin")
+	sessionID := c.String("session")
 	apiKeyOptions := parseAPIKeyOptions(c)
+	creditCardOptions := parseCreditCardOptions(c)
+	dateFlagsSupplied := apiKeyOptions.expiryDate != nil || apiKeyOptions.validFrom != nil
 	username := optionalStringFlag(c, "username")
 	if username != nil && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
 		return ctx, invalidArgumentsError("--username is only supported for login and API key items")
 	}
-	if !apiKeyOptions.isZero() && path.itemType != model.APIKeyItemType {
+	apiOnly := apiKeyOptions.stdin || apiKeyOptions.keyType != nil || apiKeyOptions.url != nil
+	if apiOnly && path.itemType != model.APIKeyItemType {
 		return ctx, invalidArgumentsError("API key flags are only supported for API key items")
+	}
+	if (creditCardOptions.numberStdin || creditCardOptions.verificationNumberStdin || creditCardOptions.pinStdin || creditCardOptions.fullName != nil || creditCardOptions.cardType != nil) && path.itemType != model.CreditCardItemType {
+		return ctx, invalidArgumentsError("Credit Card flags are only supported for Credit Card items")
+	}
+	if dateFlagsSupplied {
+		switch path.itemType {
+		case model.APIKeyItemType, model.CreditCardItemType:
+		default:
+			return ctx, invalidArgumentsError("--expiry-date and --valid-from are only supported for API key and Credit Card items")
+		}
+	}
+	switch path.itemType {
+	case model.APIKeyItemType:
+		creditCardOptions.expiryDate = nil
+		creditCardOptions.validFrom = nil
+	case model.CreditCardItemType:
+		apiKeyOptions.expiryDate = nil
+		apiKeyOptions.validFrom = nil
+	}
+	if stdinSecretCount(creditCardOptions) > 1 {
+		return ctx, invalidArgumentsError("Credit Card stdin flags are mutually exclusive")
+	}
+	if creditCardOptions.hasStdin() && sessionID == "" {
+		return ctx, invalidArgumentsError("%s requires an active vault session", creditCardOptions.stdinFlag())
+	}
+	if creditCardOptions.hasStdin() && (field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin) {
+		return ctx, invalidArgumentsError("Credit Card stdin flags require an active vault session and cannot be combined with other stdin consumers or --field")
 	}
 	if apiKeyOptions.stdin && (field != "" && !remove || totpStdin || passwordStdin) {
 		return ctx, invalidArgumentsError("--key-stdin cannot be combined with --field, --totp-stdin, or --password-stdin")
 	}
-	sessionID := c.String("session")
 	if apiKeyOptions.stdin && sessionID == "" {
 		return ctx, invalidArgumentsError("--key-stdin requires an active vault session")
 	}
@@ -232,8 +264,9 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.passwordStdin = passwordStdin
 	cmd.username = username
 	cmd.apiKey = apiKeyOptions
+	cmd.creditCard = creditCardOptions
 	cmd.remove = remove
-	if field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin {
+	if field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin || creditCardOptions.hasStdin() {
 		cmd.input = c.Reader
 	}
 	return ctx, nil
@@ -246,9 +279,9 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err != nil {
 		return err
 	}
-	cmd.command.passwordSettings = &appState.Settings.Password
+	cmd.passwordSettings = &appState.Settings.Password
 	var key *paw.Key
-	if cmd.apiKey.stdin {
+	if cmd.apiKey.stdin || cmd.creditCard.hasStdin() {
 		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)
 		if resolveErr != nil {
 			return resolveErr
@@ -288,6 +321,9 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err == nil && cmd.itemType == model.APIKeyItemType && (cmd.username != nil || !cmd.apiKey.isZero()) {
 		err = cmd.editAPIKeyFlags(item)
 	}
+	if err == nil && cmd.itemType == model.CreditCardItemType && !cmd.creditCard.isZero() {
+		err = cmd.editCreditCardFlags(item)
+	}
 	if err == nil && (cmd.sshKey.importPath != "" || cmd.sshKey.generateKey) {
 		err = cmd.replaceSSHKey(item)
 	} else if err == nil && cmd.sshKey.comment != nil {
@@ -321,8 +357,8 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if err := s.StoreItem(vault, updated); err != nil {
 		return err
 	}
-	commentErr := cmd.command.reconcileSSHKeyComment(previous, updated, vault.Accounts[0].ID)
-	agentRemovalErr := cmd.command.revokePreviousSSHKey(cmd.itemType, previous, updated, vault.Accounts[0].ID)
+	commentErr := cmd.reconcileSSHKeyComment(previous, updated, vault.Accounts[0].ID)
+	agentRemovalErr := cmd.revokePreviousSSHKey(cmd.itemType, previous, updated, vault.Accounts[0].ID)
 	var warningErr error
 	if commentErr != nil {
 		warningErr = cmd.Warnf("could not update SSH key comment in the agent: %v\n", commentErr)
@@ -330,7 +366,7 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	if agentRemovalErr != nil {
 		warningErr = cmd.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
 	}
-	agentAddErr := cmd.command.registerSSHKey(cmd.itemType, cmd.sessionID, previous, updated, vault.Accounts[0].ID)
+	agentAddErr := cmd.registerSSHKey(cmd.itemType, cmd.sessionID, previous, updated, vault.Accounts[0].ID)
 	if agentAddErr != nil {
 		addWarningErr := cmd.Warnf("could not add SSH key to the agent: %v\n", agentAddErr)
 		if warningErr == nil {
@@ -430,7 +466,7 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.
 func (cmd *EditCmd) hasScriptedEdits() bool {
-	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.creditCard.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
 }
 
 // isZero reports whether no SSH-specific edit was requested.
@@ -616,6 +652,8 @@ func (cmd *EditCmd) editStandardFields(item *model.Item) error {
 		return cmd.editSSHKey(item)
 	case model.APIKeyItemType:
 		return cmd.editAPIKey(item)
+	case model.CreditCardItemType:
+		return cmd.editCreditCard(item)
 	default:
 		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}

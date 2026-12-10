@@ -420,11 +420,12 @@ func TestEditAPIKeyStdinRequiresValidSessionWithoutPromptingOrReadingEarly(t *te
 			err := cmd.Run(t.Context(), args)
 			require.Error(t, err)
 			require.Equal(t, len(secretInput), reader.Len())
-			if session == "" {
+			switch session {
+			case "":
 				require.ErrorContains(t, err, "--key-stdin requires an active vault session")
-			} else if session == "invalid" {
+			case "invalid":
 				require.ErrorContains(t, err, "session invalid")
-			} else {
+			default:
 				require.ErrorContains(t, err, "session expired")
 			}
 		})

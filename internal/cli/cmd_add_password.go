@@ -102,9 +102,17 @@ func (cmd *AddCmd) generatePassword(defaultMode paw.PasswordMode) (*paw.Password
 
 // readAddSecret reads one nonempty line, preserving spaces in the secret.
 func readAddSecret(input io.Reader) (string, error) {
+	return readSecretLine(input, false)
+}
+
+// readSecretLine reads one line and optionally accepts an empty line.
+func readSecretLine(input io.Reader, allowEmpty bool) (string, error) {
 	data, err := io.ReadAll(input)
 	if err != nil {
 		return "", err
+	}
+	if allowEmpty && (string(data) == "\n" || string(data) == "\r\n") {
+		return "", nil
 	}
 	value := strings.TrimSuffix(string(data), "\n")
 	value = strings.TrimSuffix(value, "\r")

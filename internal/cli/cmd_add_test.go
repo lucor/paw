@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"charm.land/huh/v2"
@@ -29,6 +30,40 @@ import (
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
 )
+
+func TestReadSecretLine(t *testing.T) {
+	readerError := errors.New("reader failed")
+	for _, tc := range []struct {
+		name       string
+		input      io.Reader
+		allowEmpty bool
+		want       string
+		wantErr    string
+	}{
+		{name: "missing", input: strings.NewReader(""), allowEmpty: true, wantErr: "expected one nonempty line"},
+		{name: "LF allowed", input: strings.NewReader("\n"), allowEmpty: true},
+		{name: "CRLF allowed", input: strings.NewReader("\r\n"), allowEmpty: true},
+		{name: "LF rejected", input: strings.NewReader("\n"), wantErr: "expected one nonempty line"},
+		{name: "CRLF rejected", input: strings.NewReader("\r\n"), wantErr: "expected one nonempty line"},
+		{name: "standalone CR", input: strings.NewReader("\r"), allowEmpty: true, wantErr: "expected one nonempty line"},
+		{name: "no terminator", input: strings.NewReader("secret"), want: "secret"},
+		{name: "LF", input: strings.NewReader("secret\n"), want: "secret"},
+		{name: "CRLF and spaces", input: strings.NewReader("  secret  \r\n"), allowEmpty: true, want: "  secret  "},
+		{name: "trailing CR", input: strings.NewReader("secret\r"), want: "secret"},
+		{name: "multiline", input: strings.NewReader("secret\nmore\n"), allowEmpty: true, wantErr: "expected one nonempty line"},
+		{name: "reader error", input: iotest.ErrReader(readerError), allowEmpty: true, wantErr: "reader failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readSecretLine(tc.input, tc.allowEmpty)
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
 
 func TestAddSubcommandValidation(t *testing.T) {
 	for _, args := range [][]string{
