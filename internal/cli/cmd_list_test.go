@@ -42,3 +42,34 @@ func TestListEmptyAndFilteredResultsHaveNoOutput(t *testing.T) {
 	require.Empty(t, stderr)
 	require.Equal(t, "Personal ("+shortVaultID(vault.Accounts[0].ID)+")\n└── note\n    └── memo\n", out)
 }
+
+func TestListCreditCards(t *testing.T) {
+	store, vault, _, base := historyCLIFixture(t)
+	card := creditCardTestItem(t, "Travel Card")
+	card.Tags = []string{"travel"}
+	require.NoError(t, store.StoreItem(vault, card))
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "all", args: []string{"ls", "Personal/*"}, want: true},
+		{name: "type", args: []string{"ls", "Personal/credit_card"}, want: true},
+		{name: "name", args: []string{"ls", "Personal/credit_card/Travel"}, want: true},
+		{name: "missing name", args: []string{"ls", "Personal/credit_card/Missing"}},
+		{name: "tag", args: []string{"ls", "--tag", "travel", "Personal/credit_card"}, want: true},
+		{name: "missing tag", args: []string{"ls", "--tag", "other", "Personal/credit_card"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, stderr, err := executeSubcommand(t, tc.args, newListCommand, base, "")
+			require.NoError(t, err)
+			require.Empty(t, stderr)
+			if tc.want {
+				require.Contains(t, out, "credit_card\n")
+				require.Contains(t, out, "Travel Card\n")
+			} else {
+				require.Empty(t, out)
+			}
+		})
+	}
+}

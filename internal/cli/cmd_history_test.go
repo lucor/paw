@@ -22,6 +22,51 @@ import (
 
 type historyFailingWriter struct{ err error }
 
+func TestCreditCardHistoryUpdateAndRestore(t *testing.T) {
+	store, vault, _, base := historyCLIFixture(t)
+	item := creditCardTestItem(t, "Card")
+	original, _, err := item.CreditCard()
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, item))
+	path := storage.FormatVaultID(vault.Accounts[0].ID) + "/credit_card/Card"
+	base.agentClient = func(string) (agent.PawAgent, error) { return addTestAgent{key: vault.Key()}, nil }
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--full-name=Bob", "--number-stdin", path}, newEditCommand, base, "999999\n")
+	require.NoError(t, err)
+	listed, err := executeWithHistoryBase(t, base, []string{"history", path})
+	require.NoError(t, err)
+	require.Contains(t, listed, "0 ")
+	require.Contains(t, listed, time.Now().Local().Format(humanTimeLayout))
+	shown, err := executeWithHistoryBase(t, base, []string{"history", "show", path, "0"})
+	require.NoError(t, err)
+	require.Contains(t, shown, "Alice")
+	require.Contains(t, shown, "Card number")
+	require.Contains(t, shown, "Verification number")
+	require.Contains(t, shown, "PIN")
+	require.Contains(t, shown, "Card number: ********")
+	require.Contains(t, shown, "Verification number: ********")
+	require.Contains(t, shown, "PIN: ********")
+	require.NotContains(t, shown, "001234")
+	require.NotContains(t, shown, "123")
+	require.NotContains(t, shown, "4567")
+	_, err = executeWithHistoryBase(t, base, []string{"history", "restore", "--yes", path, "0"})
+	require.NoError(t, err)
+	vault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	current, err := store.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	card, _, err := current.CreditCard()
+	require.NoError(t, err)
+	require.Equal(t, original, card)
+	history, err := current.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 2)
+	previousItem := model.Item{Item: history.Entries[1].Item}
+	previous, _, err := previousItem.CreditCard()
+	require.NoError(t, err)
+	require.Equal(t, "Bob", previous.FullName.Value)
+	require.Equal(t, "999999", previous.Number.Value)
+}
+
 func (writer historyFailingWriter) Write([]byte) (int, error) { return 0, writer.err }
 
 func TestItemHistoryListAndShow(t *testing.T) {
