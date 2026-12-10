@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- all: add support for API key items ([#18](https://github.com/lucor/paw/issues/18)).
+- feat(cli,ui): add credit card item support #18
+- feat(cli,ui) add support for API key items #18
 - feat(cli,ui): add configurable scrypt work factor #30
 - feat(cli,ui): support hybrid post-quantum SSH keys #32
 - feat(cli,ui): add SSH key comment support

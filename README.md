@@ -43,7 +43,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 * Browser extension autofill
 * CXF import from other password managers
-* Support for more CXF credential types, including passkeys, credit cards, Wi-Fi credentials, and identity documents
+* Support for more CXF credential types, including passkeys, Wi-Fi credentials, and identity documents
 * Email masking support
 
 ## Installation
@@ -140,9 +140,9 @@ Details: [Command reference](https://paw.pm/docs/cli/commands/) and [Desktop app
 
 Install the generated script for your shell:
 
-- **Bash** with `bash-completion` initialized: run `paw cli completion bash > ~/.paw-completion.bash` and add `source ~/.paw-completion.bash` to `~/.bashrc`.
-- **Zsh**: add `source <(paw cli completion zsh)` to `~/.zshrc` after `compinit`.
-- **Fish**: run `paw cli completion fish > ~/.config/fish/completions/paw.fish`.
+* **Bash** with `bash-completion` initialized: run `paw cli completion bash > ~/.paw-completion.bash` and add `source ~/.paw-completion.bash` to `~/.bashrc`.
+* **Zsh**: add `source <(paw cli completion zsh)` to `~/.zshrc` after `compinit`.
+* **Fish**: run `paw cli completion fish > ~/.config/fish/completions/paw.fish`.
 
 Completion suggests commands, subcommands, flags, and vault names. For
 `show` and `edit`, it also suggests vault and item type paths. Enter the item
