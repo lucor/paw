@@ -13,6 +13,17 @@ import (
 	"go.lucor.dev/cxf"
 )
 
+// WiFiNetworkSecurityTypeSuggestions returns the standard CXF Wi-Fi security types.
+func WiFiNetworkSecurityTypeSuggestions() []string {
+	return []string{
+		cxf.WiFiNetworkSecurityTypeUnsecured,
+		cxf.WiFiNetworkSecurityTypeWPAPersonal,
+		cxf.WiFiNetworkSecurityTypeWPA2Personal,
+		cxf.WiFiNetworkSecurityTypeWPA3Personal,
+		cxf.WiFiNetworkSecurityTypeWEP,
+	}
+}
+
 // NewWiFi creates a Paw Wi-Fi item with a new ID and current dates.
 func NewWiFi(title string, credential cxf.WiFi) (*Item, error) {
 	if err := credential.Validate(); err != nil {

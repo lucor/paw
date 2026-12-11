@@ -389,6 +389,31 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 				return err
 			}
 		}
+	case model.WiFiItemType:
+		credential, _, err := item.WiFi()
+		if err != nil {
+			return err
+		}
+		if credential.SSID != nil && credential.SSID.Value != "" {
+			if err := cmd.Printf("SSID: %s\n", safeSingleLineTerminalText(credential.SSID.Value)); err != nil {
+				return err
+			}
+		}
+		if credential.Passphrase != nil && credential.Passphrase.Value != "" {
+			if err := cmd.Printf("Passphrase: %s\n", safeSingleLineTerminalText(secretValue(credential.Passphrase.Value, cmd.reveal))); err != nil {
+				return err
+			}
+		}
+		if credential.NetworkSecurityType != nil && credential.NetworkSecurityType.Value != "" {
+			if err := cmd.Printf("Network security type: %s\n", safeSingleLineTerminalText(credential.NetworkSecurityType.Value)); err != nil {
+				return err
+			}
+		}
+		if credential.Hidden != nil {
+			if err := cmd.Printf("Hidden network: %s\n", safeSingleLineTerminalText(credential.Hidden.Value)); err != nil {
+				return err
+			}
+		}
 	case model.NoteItemType:
 		note, _, err := item.Note()
 		if err != nil {
@@ -551,6 +576,15 @@ func itemDefaultSecret(item *model.Item, itemType model.ItemType) (string, strin
 			return "", "", fmt.Errorf("item has no default copyable secret")
 		}
 		return credential.Number.Value, "card number", nil
+	case model.WiFiItemType:
+		credential, _, err := item.WiFi()
+		if err != nil {
+			return "", "", err
+		}
+		if credential.Passphrase == nil || credential.Passphrase.Value == "" {
+			return "", "", fmt.Errorf("item has no default copyable secret")
+		}
+		return credential.Passphrase.Value, "passphrase", nil
 	default:
 		return "", "", fmt.Errorf("item has no default copyable secret")
 	}
@@ -678,6 +712,23 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		}
 		if credential.ValidFrom != nil {
 			add("valid-from", credential.ValidFrom.Value)
+		}
+	case model.WiFiItemType:
+		credential, _, err := item.WiFi()
+		if err != nil {
+			return "", err
+		}
+		if credential.SSID != nil {
+			add("ssid", credential.SSID.Value)
+		}
+		if credential.Passphrase != nil {
+			add("passphrase", credential.Passphrase.Value)
+		}
+		if credential.NetworkSecurityType != nil {
+			add("network-security-type", credential.NetworkSecurityType.Value)
+		}
+		if credential.Hidden != nil {
+			add("hidden", credential.Hidden.Value)
 		}
 	}
 	for _, raw := range item.Credentials {

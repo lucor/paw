@@ -34,6 +34,7 @@ type AddCmd struct {
 	sshKey     addSSHKeyOptions
 	apiKey     apiKeyOptions
 	creditCard creditCardOptions
+	wifi       wifiOptions
 	totpStdin  bool
 	wizard     bool
 	input      io.Reader
@@ -55,6 +56,7 @@ func newAddCommand(base *command) *urfave.Command {
 			newAddSSHKeyCommand(base),
 			newAddAPIKeyCommand(base),
 			newAddCreditCardCommand(base),
+			newAddWiFiCommand(base),
 		},
 		Flags: []urfave.Flag{
 			sessionFlag(),
@@ -154,6 +156,8 @@ func (cmd *AddCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		item, err = cmd.newAPIKey()
 	case model.CreditCardItemType:
 		item, err = cmd.newCreditCard()
+	case model.WiFiItemType:
+		item, err = cmd.newWiFi()
 	default:
 		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}
@@ -213,7 +217,7 @@ func (cmd *AddCmd) selectItem() error {
 	}
 	cmd.vaultKey = key
 	var types []huh.Option[model.ItemType]
-	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType, model.CreditCardItemType} {
+	for _, kind := range []model.ItemType{model.LoginItemType, model.PasswordItemType, model.NoteItemType, model.SSHKeyItemType, model.APIKeyItemType, model.CreditCardItemType, model.WiFiItemType} {
 		types = append(types, huh.NewOption(kind.Label(), kind))
 	}
 	if err := cmd.prompter.runHuh(huh.NewSelect[model.ItemType]().Title("Item type").Options(types...).Value(&cmd.itemType)); err != nil {

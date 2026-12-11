@@ -106,6 +106,23 @@ func (item showJSON) MarshalJSON() ([]byte, error) {
 		}
 		output["creditCard"] = creditCard
 	}
+	if decoded.WiFi != nil {
+		credential := decoded.WiFi
+		wifi := make(map[string]any)
+		if credential.SSID != nil {
+			wifi["ssid"] = credential.SSID.Value
+		}
+		if credential.Passphrase != nil {
+			wifi["passphrase"] = credential.Passphrase.Value
+		}
+		if credential.NetworkSecurityType != nil {
+			wifi["networkSecurityType"] = credential.NetworkSecurityType.Value
+		}
+		if credential.Hidden != nil {
+			wifi["hidden"] = credential.Hidden.Value
+		}
+		output["wifi"] = wifi
+	}
 	if decoded.SSHKey != nil {
 		key := decoded.SSHKey
 		privateKey, publicKey, fingerprint, err := model.FormatSSHKey(*key)

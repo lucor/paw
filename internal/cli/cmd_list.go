@@ -117,6 +117,7 @@ func (cmd *ListCmd) items() ([]tree.Node, error) {
 	sshkeyNode := tree.Node{Value: model.SSHKeyItemType.String()}
 	apiKeyNode := tree.Node{Value: model.APIKeyItemType.String()}
 	creditCardNode := tree.Node{Value: model.CreditCardItemType.String()}
+	wifiNode := tree.Node{Value: model.WiFiItemType.String()}
 	for index := range items {
 		v := &items[index]
 		itemType, err := model.ItemTypeOf(v)
@@ -136,6 +137,8 @@ func (cmd *ListCmd) items() ([]tree.Node, error) {
 			apiKeyNode.Child = append(apiKeyNode.Child, tree.Node{Value: v.Title})
 		case model.CreditCardItemType:
 			creditCardNode.Child = append(creditCardNode.Child, tree.Node{Value: v.Title})
+		case model.WiFiItemType:
+			wifiNode.Child = append(wifiNode.Child, tree.Node{Value: v.Title})
 		}
 	}
 
@@ -146,6 +149,7 @@ func (cmd *ListCmd) items() ([]tree.Node, error) {
 		sshkeyNode,
 		apiKeyNode,
 		creditCardNode,
+		wifiNode,
 	}, nil
 }
 

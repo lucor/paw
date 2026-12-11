@@ -39,6 +39,7 @@ type EditCmd struct {
 	username      *string
 	apiKey        apiKeyOptions
 	creditCard    creditCardOptions
+	wifi          wifiOptions
 	input         io.Reader
 }
 
@@ -56,7 +57,7 @@ func newEditCommand(base *command) *urfave.Command {
 		Name:        "edit",
 		Usage:       "Edit an item",
 		ArgsUsage:   "VAULT/TYPE/ITEM",
-		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags. --password-stdin and --totp-stdin read secrets from stdin.",
+		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags; Wi-Fi items support --passphrase-stdin and Wi-Fi field flags. --password-stdin and --totp-stdin read secrets from stdin.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
 			&urfave.StringFlag{Name: "comment", Usage: "Set or clear the comment"},
@@ -134,6 +135,7 @@ func newEditCommand(base *command) *urfave.Command {
 		OnUsageError: onUsageError,
 	}
 	c.Flags = append(c.Flags, creditCardSpecificFlags()...)
+	c.Flags = append(c.Flags, wifiFlags()...)
 	c.Action = cmd.Run
 	c.ArgValidator = completionArgValidator(cmd.Validate)
 	c.ShellComplete = base.completeVaults(true)
@@ -185,6 +187,18 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	sessionID := c.String("session")
 	apiKeyOptions := parseAPIKeyOptions(c)
 	creditCardOptions := parseCreditCardOptions(c)
+	wifiOptions := parseWiFiOptions(c)
+	if wifiOptions.hidden != nil {
+		if err := validateWiFiHiddenValue(*wifiOptions.hidden); err != nil {
+			return ctx, invalidArgumentsError("--hidden: %w", err)
+		}
+	}
+	if wifiOptions.passphraseStdin && sessionID == "" {
+		return ctx, invalidArgumentsError("--passphrase-stdin requires an active vault session")
+	}
+	if wifiOptions.passphraseStdin && (field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin || creditCardOptions.hasStdin()) {
+		return ctx, invalidArgumentsError("--passphrase-stdin requires an active vault session and cannot be combined with other stdin consumers or custom field operations")
+	}
 	dateFlagsSupplied := apiKeyOptions.expiryDate != nil || apiKeyOptions.validFrom != nil
 	username := optionalStringFlag(c, "username")
 	if username != nil && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
@@ -196,6 +210,9 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	}
 	if (creditCardOptions.numberStdin || creditCardOptions.verificationNumberStdin || creditCardOptions.pinStdin || creditCardOptions.fullName != nil || creditCardOptions.cardType != nil) && path.itemType != model.CreditCardItemType {
 		return ctx, invalidArgumentsError("Credit Card flags are only supported for Credit Card items")
+	}
+	if !wifiOptions.isZero() && path.itemType != model.WiFiItemType {
+		return ctx, invalidArgumentsError("Wi-Fi flags are only supported for Wi-Fi items")
 	}
 	if dateFlagsSupplied {
 		switch path.itemType {
@@ -265,8 +282,9 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.username = username
 	cmd.apiKey = apiKeyOptions
 	cmd.creditCard = creditCardOptions
+	cmd.wifi = wifiOptions
 	cmd.remove = remove
-	if field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin || creditCardOptions.hasStdin() {
+	if field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin || creditCardOptions.hasStdin() || wifiOptions.passphraseStdin {
 		cmd.input = c.Reader
 	}
 	return ctx, nil
@@ -281,7 +299,7 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	}
 	cmd.passwordSettings = &appState.Settings.Password
 	var key *paw.Key
-	if cmd.apiKey.stdin || cmd.creditCard.hasStdin() {
+	if cmd.apiKey.stdin || cmd.creditCard.hasStdin() || cmd.wifi.passphraseStdin {
 		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)
 		if resolveErr != nil {
 			return resolveErr
@@ -323,6 +341,9 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	}
 	if err == nil && cmd.itemType == model.CreditCardItemType && !cmd.creditCard.isZero() {
 		err = cmd.editCreditCardFlags(item)
+	}
+	if err == nil && cmd.itemType == model.WiFiItemType && !cmd.wifi.isZero() {
+		err = cmd.editWiFiFlags(item)
 	}
 	if err == nil && (cmd.sshKey.importPath != "" || cmd.sshKey.generateKey) {
 		err = cmd.replaceSSHKey(item)
@@ -466,7 +487,7 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.
 func (cmd *EditCmd) hasScriptedEdits() bool {
-	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.creditCard.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.creditCard.isZero() || !cmd.wifi.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
 }
 
 // isZero reports whether no SSH-specific edit was requested.
@@ -654,6 +675,8 @@ func (cmd *EditCmd) editStandardFields(item *model.Item) error {
 		return cmd.editAPIKey(item)
 	case model.CreditCardItemType:
 		return cmd.editCreditCard(item)
+	case model.WiFiItemType:
+		return cmd.editWiFi(item)
 	default:
 		return fmt.Errorf("unsupported item type: %q", cmd.itemType)
 	}

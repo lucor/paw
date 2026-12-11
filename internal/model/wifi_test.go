@@ -48,6 +48,20 @@ func TestWiFiItemRoundTripAndCredentialAccess(t *testing.T) {
 	require.JSONEq(t, `{"type":"wifi","ssid":{"fieldType":"string","value":"  Guest network\t"},"networkSecurityType":{"fieldType":"wifi-network-security-type","value":"wpa3-personal"},"passphrase":{"fieldType":"concealed-string","value":"  p a s s  "},"hidden":{"fieldType":"boolean","value":"false"}}`, string(restored.Credentials[1]))
 }
 
+func TestWiFiNetworkSecurityTypeSuggestions(t *testing.T) {
+	want := []string{
+		cxf.WiFiNetworkSecurityTypeUnsecured,
+		cxf.WiFiNetworkSecurityTypeWPAPersonal,
+		cxf.WiFiNetworkSecurityTypeWPA2Personal,
+		cxf.WiFiNetworkSecurityTypeWPA3Personal,
+		cxf.WiFiNetworkSecurityTypeWEP,
+	}
+	suggestions := WiFiNetworkSecurityTypeSuggestions()
+	require.Equal(t, want, suggestions)
+	suggestions[0] = "changed"
+	require.Equal(t, want, WiFiNetworkSecurityTypeSuggestions())
+}
+
 func TestSetWiFiPreservesUnknownPropertiesAndUnrelatedCredentials(t *testing.T) {
 	original := jsontext.Value(`{
   "futureCredential" : { "keep": true },
