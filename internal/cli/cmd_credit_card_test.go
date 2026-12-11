@@ -469,18 +469,24 @@ func TestCreditCardRejectsUnsupportedAndMultipleStdinFlags(t *testing.T) {
 			name:        "add sensitive flags are mutually exclusive",
 			constructor: newAddCommand,
 			args:        []string{"add", "--session", "active", "credit-card", "--number-stdin", "--pin-stdin", "Personal", "Card"},
-			wantErr:     "Credit Card stdin flags are mutually exclusive",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 		{
 			name:        "edit sensitive flags are mutually exclusive",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--number-stdin", "--verification-number-stdin", "Personal/credit_card/Card"},
-			wantErr:     "Credit Card stdin flags are mutually exclusive",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 		{
 			name:        "Credit Card fields reject other item types",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--full-name", "Alice", "Personal/login/Item"},
+			wantErr:     "Credit Card flags are only supported for Credit Card items",
+		},
+		{
+			name:        "Credit Card stdin rejects other item types",
+			constructor: newEditCommand,
+			args:        []string{"edit", "--session", "active", "--number-stdin", "Personal/login/Item"},
 			wantErr:     "Credit Card flags are only supported for Credit Card items",
 		},
 		{
@@ -493,25 +499,25 @@ func TestCreditCardRejectsUnsupportedAndMultipleStdinFlags(t *testing.T) {
 			name:        "password stdin conflict",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--number-stdin", "--password-stdin", "Personal/credit_card/Card"},
-			wantErr:     "Credit Card stdin flags require an active vault session and cannot be combined with other stdin consumers or --field",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 		{
 			name:        "TOTP stdin conflict",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--number-stdin", "--totp-stdin", "Personal/credit_card/Card"},
-			wantErr:     "Credit Card stdin flags require an active vault session and cannot be combined with other stdin consumers or --field",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 		{
-			name:        "API key stdin is unsupported for Credit Cards",
+			name:        "Credit Card and API key stdin conflict",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--number-stdin", "--key-stdin", "Personal/credit_card/Card"},
-			wantErr:     "API key flags are only supported for API key items",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 		{
 			name:        "custom field input conflict",
 			constructor: newEditCommand,
 			args:        []string{"edit", "--session", "active", "--number-stdin", "--field", "Token", "Personal/credit_card/Card"},
-			wantErr:     "Credit Card stdin flags require an active vault session and cannot be combined with other stdin consumers or --field",
+			wantErr:     "stdin-consuming options cannot be combined",
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

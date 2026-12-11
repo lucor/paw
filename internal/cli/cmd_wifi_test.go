@@ -247,12 +247,13 @@ func TestEditWiFiRejectsIncompatibleFlagsAndStdinConsumers(t *testing.T) {
 		want string
 	}{
 		{args: []string{"--ssid", "Guest", "Personal/login/Example"}, want: "Wi-Fi flags are only supported for Wi-Fi items"},
+		{args: []string{"--session", "active", "--passphrase-stdin", "Personal/login/Example"}, want: "Wi-Fi flags are only supported for Wi-Fi items"},
 		{args: []string{"--passphrase-stdin", "Personal/wifi/Home"}, want: "requires an active vault session"},
-		{args: []string{"--session", "active", "--passphrase-stdin", "--password-stdin", "Personal/wifi/Home"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--passphrase-stdin", "--key-stdin", "Personal/wifi/Home"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--passphrase-stdin", "--number-stdin", "Personal/wifi/Home"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--passphrase-stdin", "--totp-stdin", "Personal/wifi/Home"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--passphrase-stdin", "--field", "Token", "Personal/wifi/Home"}, want: "cannot be combined"},
+		{args: []string{"--session", "active", "--passphrase-stdin", "--password-stdin", "Personal/wifi/Home"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--passphrase-stdin", "--key-stdin", "Personal/wifi/Home"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--passphrase-stdin", "--number-stdin", "Personal/wifi/Home"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--session", "active", "--passphrase-stdin", "--totp-stdin", "Personal/wifi/Home"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--session", "active", "--passphrase-stdin", "--field", "Token", "Personal/wifi/Home"}, want: "stdin-consuming options cannot be combined"},
 		{args: []string{"--session", "active", "--passphrase", "secret", "Personal/wifi/Home"}, want: "flag provided but not defined"},
 	} {
 		base, _ := addTestCommand(t)
@@ -313,7 +314,7 @@ func TestEditWiFiRejectsMultipleStdinConsumersBeforeReadingOrSaving(t *testing.T
 	err := cmd.Run(t.Context(), []string{
 		"edit", "--session", "active", "--passphrase-stdin", "--password-stdin", "Personal/wifi/Home",
 	})
-	require.ErrorContains(t, err, "cannot be combined")
+	require.ErrorContains(t, err, "stdin-consuming options cannot be combined")
 	require.Equal(t, len(input), reader.Len())
 	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)

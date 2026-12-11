@@ -465,11 +465,12 @@ func TestEditAPIKeyRejectsIncompatibleAndSecretArgumentFlags(t *testing.T) {
 		want string
 	}{
 		{args: []string{"--key-stdin", "Personal/api_key/Service"}, want: "requires an active vault session"},
-		{args: []string{"--session", "active", "--key-stdin", "--field", "Token", "Personal/api_key/Service"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--key-stdin", "--password-stdin", "Personal/api_key/Service"}, want: "cannot be combined"},
-		{args: []string{"--session", "active", "--key-stdin", "--totp-stdin", "Personal/api_key/Service"}, want: "cannot be combined"},
+		{args: []string{"--session", "active", "--key-stdin", "--field", "Token", "Personal/api_key/Service"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--session", "active", "--key-stdin", "--password-stdin", "Personal/api_key/Service"}, want: "stdin-consuming options cannot be combined"},
+		{args: []string{"--session", "active", "--key-stdin", "--totp-stdin", "Personal/api_key/Service"}, want: "stdin-consuming options cannot be combined"},
 		{args: []string{"--session", "active", "--key", "secret", "Personal/api_key/Service"}, want: "flag provided but not defined"},
 		{args: []string{"--session", "active", "--clear-key", "Personal/api_key/Service"}, want: "flag provided but not defined"},
+		{args: []string{"--session", "active", "--key-stdin", "Personal/login/Service"}, want: "API key flags are only supported for API key items"},
 		{args: []string{"--session", "active", "--key-type", "Bearer", "Personal/login/Service"}, want: "only supported for API key items"},
 	} {
 		base, _ := addTestCommand(t)

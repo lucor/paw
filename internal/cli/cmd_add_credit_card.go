@@ -119,28 +119,13 @@ func (cmd *AddCmd) validateCreditCard(ctx context.Context, c *urfave.Command) (c
 		return ctx, err
 	}
 	cmd.creditCard = parseCreditCardOptions(c)
-	if stdinSecretCount(cmd.creditCard) > 1 {
-		return ctx, invalidArgumentsError("Credit Card stdin flags are mutually exclusive")
+	if err := validateStdinConsumers(cmd.creditCard.numberStdin, cmd.creditCard.verificationNumberStdin, cmd.creditCard.pinStdin); err != nil {
+		return ctx, err
 	}
 	if cmd.creditCard.hasStdin() {
 		cmd.input = c.Reader
 	}
 	return ctx, nil
-}
-
-// stdinSecretCount reports how many Credit Card sensitive-input flags were supplied.
-func stdinSecretCount(options creditCardOptions) int {
-	n := 0
-	if options.numberStdin {
-		n++
-	}
-	if options.verificationNumberStdin {
-		n++
-	}
-	if options.pinStdin {
-		n++
-	}
-	return n
 }
 
 // newCreditCard prompts for or reads optional fields and builds a Credit Card item.

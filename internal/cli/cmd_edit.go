@@ -188,6 +188,18 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	apiKeyOptions := parseAPIKeyOptions(c)
 	creditCardOptions := parseCreditCardOptions(c)
 	wifiOptions := parseWiFiOptions(c)
+	if err := validateStdinConsumers(
+		field != "" && !remove,
+		passwordStdin,
+		totpStdin,
+		apiKeyOptions.stdin,
+		creditCardOptions.numberStdin,
+		creditCardOptions.verificationNumberStdin,
+		creditCardOptions.pinStdin,
+		wifiOptions.passphraseStdin,
+	); err != nil {
+		return ctx, err
+	}
 	if wifiOptions.hidden != nil {
 		if err := validateWiFiHiddenValue(*wifiOptions.hidden); err != nil {
 			return ctx, invalidArgumentsError("--hidden: %w", err)
@@ -195,9 +207,6 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	}
 	if wifiOptions.passphraseStdin && sessionID == "" {
 		return ctx, invalidArgumentsError("--passphrase-stdin requires an active vault session")
-	}
-	if wifiOptions.passphraseStdin && (field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin || creditCardOptions.hasStdin()) {
-		return ctx, invalidArgumentsError("--passphrase-stdin requires an active vault session and cannot be combined with other stdin consumers or custom field operations")
 	}
 	dateFlagsSupplied := apiKeyOptions.expiryDate != nil || apiKeyOptions.validFrom != nil
 	username := optionalStringFlag(c, "username")
@@ -229,17 +238,8 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 		apiKeyOptions.expiryDate = nil
 		apiKeyOptions.validFrom = nil
 	}
-	if stdinSecretCount(creditCardOptions) > 1 {
-		return ctx, invalidArgumentsError("Credit Card stdin flags are mutually exclusive")
-	}
 	if creditCardOptions.hasStdin() && sessionID == "" {
 		return ctx, invalidArgumentsError("%s requires an active vault session", creditCardOptions.stdinFlag())
-	}
-	if creditCardOptions.hasStdin() && (field != "" && !remove || totpStdin || passwordStdin || apiKeyOptions.stdin) {
-		return ctx, invalidArgumentsError("Credit Card stdin flags require an active vault session and cannot be combined with other stdin consumers or --field")
-	}
-	if apiKeyOptions.stdin && (field != "" && !remove || totpStdin || passwordStdin) {
-		return ctx, invalidArgumentsError("--key-stdin cannot be combined with --field, --totp-stdin, or --password-stdin")
 	}
 	if apiKeyOptions.stdin && sessionID == "" {
 		return ctx, invalidArgumentsError("--key-stdin requires an active vault session")
@@ -247,17 +247,8 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	if passwordStdin && path.itemType != model.LoginItemType && path.itemType != model.PasswordItemType {
 		return ctx, invalidArgumentsError("--password-stdin is only supported for login and password items")
 	}
-	if passwordStdin && totpStdin {
-		return ctx, invalidArgumentsError("--password-stdin and --totp-stdin cannot be combined")
-	}
-	if passwordStdin && field != "" && !remove {
-		return ctx, invalidArgumentsError("--password-stdin cannot be combined with --field")
-	}
 	if totpStdin && path.itemType != model.LoginItemType {
 		return ctx, invalidArgumentsError("--totp-stdin is only supported for login items")
-	}
-	if totpStdin && (field != "" || remove) {
-		return ctx, invalidArgumentsError("--totp-stdin cannot be combined with --field or --remove")
 	}
 	if generateKey && path.itemType != model.SSHKeyItemType {
 		return ctx, invalidArgumentsError("--generate-key is only supported for SSH key items")

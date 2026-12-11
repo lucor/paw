@@ -96,6 +96,20 @@ func validateArgs(c *urfave.Command, min, max int) error {
 	return nil
 }
 
+// validateStdinConsumers ensures that at most one operation reads from stdin.
+func validateStdinConsumers(consumers ...bool) error {
+	count := 0
+	for _, consumer := range consumers {
+		if consumer {
+			count++
+		}
+		if count > 1 {
+			return invalidArgumentsError("stdin-consuming options cannot be combined")
+		}
+	}
+	return nil
+}
+
 // Printf writes result output to stdout.
 func (base *command) Printf(format string, args ...any) error {
 	_, err := fmt.Fprintf(base.out, format, args...)

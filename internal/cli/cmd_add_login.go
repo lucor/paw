@@ -41,8 +41,8 @@ func (cmd *AddCmd) validateLogin(ctx context.Context, c *urfave.Command) (contex
 		return ctx, err
 	}
 	cmd.totpStdin = c.Bool("totp-stdin")
-	if c.Bool("password-stdin") && cmd.totpStdin {
-		return ctx, invalidArgumentsError("--password-stdin and --totp-stdin cannot be combined")
+	if err := validateStdinConsumers(c.Bool("password-stdin"), cmd.totpStdin); err != nil {
+		return ctx, err
 	}
 	if err := cmd.validatePasswordFlags(c); err != nil {
 		return ctx, err

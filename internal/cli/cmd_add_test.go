@@ -91,6 +91,55 @@ func TestAddSubcommandValidation(t *testing.T) {
 	}
 }
 
+func TestAddRejectsMultipleStdinConsumersBeforeReadingOrSaving(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		item func(*testing.T) *model.Item
+	}{
+		{
+			name: "login password and TOTP",
+			args: []string{"add", "--session", "active", "login", "--password-stdin", "--totp-stdin", "Personal", "Existing"},
+			item: func(t *testing.T) *model.Item {
+				item, err := model.NewLogin("Existing", "alice", "saved password", model.PasswordSettings{Mode: paw.CustomPassword})
+				require.NoError(t, err)
+				return item
+			},
+		},
+		{
+			name: "Credit Card values",
+			args: []string{"add", "--session", "active", "credit-card", "--number-stdin", "--pin-stdin", "Personal", "Existing"},
+			item: func(t *testing.T) *model.Item {
+				return creditCardTestItem(t, "Existing")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			original := tc.item(t)
+			require.NoError(t, base.storage.StoreItem(vault, original))
+			input := "first secret\nsecond secret\n"
+			reader := strings.NewReader(input)
+			cmd := newAddCommand(base)
+			cmd.ExitErrHandler = leaveExitToCaller
+			cmd.Reader = reader
+			cmd.Writer = io.Discard
+			cmd.ErrWriter = io.Discard
+			err := cmd.Run(t.Context(), tc.args)
+			require.ErrorContains(t, err, "stdin-consuming options cannot be combined")
+			require.Equal(t, len(input), reader.Len())
+
+			loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			persisted, err := loadedVault.FindItem("Existing", original.Metadata.Type)
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loadedVault, persisted.ID)
+			require.NoError(t, err)
+			require.Equal(t, original.Credentials, updated.Credentials)
+		})
+	}
+}
+
 func TestAddScriptedItems(t *testing.T) {
 	base, vault := addTestCommand(t)
 	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)

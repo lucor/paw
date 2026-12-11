@@ -32,6 +32,27 @@ func TestCommandOutputMethodsSeparateStreams(t *testing.T) {
 	require.Equal(t, "info\nwarning\n", stderr.String())
 }
 
+func TestValidateStdinConsumers(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		consumers []bool
+		wantError bool
+	}{
+		{name: "zero consumers"},
+		{name: "one consumer", consumers: []bool{false, true, false}},
+		{name: "multiple consumers", consumers: []bool{true, false, true}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateStdinConsumers(tc.consumers...)
+			if tc.wantError {
+				require.EqualError(t, err, "stdin-consuming options cannot be combined")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestEditPasswordInteractivelyThroughStandardFields(t *testing.T) {
 	base, vault := addTestCommand(t)
 	item, err := model.NewPassword("Standalone", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
@@ -165,6 +186,58 @@ func TestEditTOTPSecretPreservesSettingsAndCanRemoveCredential(t *testing.T) {
 	require.Equal(t, "sha1", decoded.TOTP.Algorithm)
 	require.Equal(t, uint16(paw.TOTPIntervalDefault), decoded.TOTP.Period)
 	require.Equal(t, uint16(paw.TOTPDigitsDefault), decoded.TOTP.Digits)
+}
+
+func TestEditTOTPStdinAllowsCustomFieldAndTagRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "custom field", args: []string{"--field", "Token", "--remove"}},
+		{name: "tag", args: []string{"--tag", "legacy", "--remove"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item, err := model.NewLogin("Account", "alice", "password", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			item.Tags = []string{"legacy"}
+			require.NoError(t, item.AppendCustomFields(cxf.CustomFields{
+				Type: cxf.CredentialTypeCustomFields,
+				Fields: []cxf.EditableField{{
+					FieldType: cxf.FieldTypeString,
+					Label:     "Token",
+					Value:     "remove me",
+				}},
+			}))
+			require.NoError(t, base.storage.StoreItem(vault, item))
+
+			args := []string{"edit", "--session", "active", "--totp-stdin"}
+			args = append(args, tc.args...)
+			args = append(args, "Personal/login/Account")
+			_, _, err = executeSubcommand(t, args, newEditCommand, base, "JBSWY3DPEHPK3PXP\n")
+			require.NoError(t, err)
+
+			loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loadedVault, item.ID)
+			require.NoError(t, err)
+			credentials, err := model.DecodeCredentials(updated.Credentials)
+			require.NoError(t, err)
+			require.Equal(t, "JBSWY3DPEHPK3PXP", credentials.TOTP.Secret)
+			if tc.name == "custom field" {
+				fields, err := updated.CustomFields()
+				require.NoError(t, err)
+				require.Len(t, fields, 1)
+				require.Empty(t, fields[0].Credential.Fields)
+				require.Equal(t, []string{"legacy"}, updated.Tags)
+				return
+			}
+			require.Empty(t, updated.Tags)
+			fields, err := updated.CustomFields()
+			require.NoError(t, err)
+			require.Len(t, fields[0].Credential.Fields, 1)
+		})
+	}
 }
 
 func TestEditTOTPSecretReplacementDropsMetadataAndRetainsSettings(t *testing.T) {
