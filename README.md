@@ -43,7 +43,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 * Browser extension autofill
 * CXF import from other password managers
-* Support for more CXF credential types, including passkeys, Wi-Fi credentials, and identity documents
+* Support for additional CXF credential types, including passkeys and identity documents
 * Email masking support
 
 ## Installation

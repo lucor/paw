@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- feat(cli,ui): add Wi-Fi item support #18
+
 ## 0.36.0 - 10 Dec 2026
 
 ### Added
