@@ -114,6 +114,7 @@ var icons = []icon{
 	{name: "trash", variants: light | dark | danger},
 	{name: "vault", variants: light | dark | active},
 	{name: "whole-word", variants: light | dark},
+	{name: "wifi", variants: light | dark},
 }
 
 var variantOrder = []colorVariant{light, dark, active, danger, success}

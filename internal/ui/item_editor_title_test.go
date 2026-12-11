@@ -32,6 +32,8 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 	require.NoError(t, err)
 	creditCard, err := model.NewCreditCard("Existing credit card", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
 	require.NoError(t, err)
+	wifi, err := model.NewWiFi("Existing Wi-Fi", cxf.WiFi{Type: cxf.CredentialTypeWiFi})
+	require.NoError(t, err)
 
 	editors := []struct {
 		name   string
@@ -81,6 +83,13 @@ func TestItemEditorsRequireTitleBeforeSave(t *testing.T) {
 		}},
 		{name: "credit card", typeID: model.CreditCardItemType, item: creditCard, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
 			e, err := NewCreditCardEditor(item, isNew)
+			if err != nil {
+				return nil, err
+			}
+			return &EditorTitleState{e.Title, e.SaveButton, e.UpdatedItem, e.HasValidationErrors}, nil
+		}},
+		{name: "Wi-Fi", typeID: model.WiFiItemType, item: wifi, new: func(item *model.Item, isNew bool) (*EditorTitleState, error) {
+			e, err := NewWiFiEditor(item, isNew)
 			if err != nil {
 				return nil, err
 			}

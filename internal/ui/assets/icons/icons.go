@@ -56,6 +56,8 @@ var (
 	APIKey = themed("code-xml")
 	// CreditCard identifies credit cards.
 	CreditCard = themed("credit-card")
+	// WiFi identifies wireless networks.
+	WiFi = themed("wifi")
 	// Bug identifies issue reporting.
 	Bug = themed("bug")
 	// CircleX marks a failed operation.

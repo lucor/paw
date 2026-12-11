@@ -42,11 +42,11 @@ func TestIconDefinitionsAreSortedAndUnique(t *testing.T) {
 }
 
 func TestSelectIcons(t *testing.T) {
-	selected, err := selectIcons([]string{"trash", "circle-plus", "trash"}, pinnedLucideVersion)
+	selected, err := selectIcons([]string{"wifi", "trash", "wifi"}, pinnedLucideVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{selected[0].name, selected[1].name}; !reflect.DeepEqual(got, []string{"trash", "circle-plus"}) {
+	if got := []string{selected[0].name, selected[1].name}; !reflect.DeepEqual(got, []string{"wifi", "trash"}) {
 		t.Fatalf("selected %v", got)
 	}
 	if _, err := selectIcons([]string{"missing"}, pinnedLucideVersion); err == nil {
@@ -72,6 +72,7 @@ func TestVariantsForIcon(t *testing.T) {
 		{name: "circle-check", want: []colorVariant{success}},
 		{name: "code-xml", want: []colorVariant{light, dark}},
 		{name: "credit-card", want: []colorVariant{light, dark}},
+		{name: "wifi", want: []colorVariant{light, dark}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

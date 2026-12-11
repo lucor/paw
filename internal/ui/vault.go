@@ -256,7 +256,7 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 
 		a.showItemView(item)
 	}
-	categoryIDs := map[model.ItemType]string{0: "all", model.LoginItemType: "login", model.PasswordItemType: "password", model.NoteItemType: "note", model.SSHKeyItemType: "ssh", model.APIKeyItemType: "api_key", model.CreditCardItemType: "credit_card"}
+	categoryIDs := map[model.ItemType]string{0: "all", model.LoginItemType: "login", model.PasswordItemType: "password", model.NoteItemType: "note", model.SSHKeyItemType: "ssh", model.APIKeyItemType: "api_key", model.CreditCardItemType: "credit_card", model.WiFiItemType: "wifi"}
 	var rows []EntryRow
 	var codeEntries []codesEntry
 	for _, account := range vault.Accounts {
@@ -313,7 +313,16 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 		}
 	}
 	name, _ := vault.Name()
-	categories := []EntryCategory{{ID: "all", Label: "All items", Icon: icons.List}, {ID: "login", Label: "Logins", Icon: icons.Login}, {ID: "password", Label: "Passwords", Icon: icons.Password}, {ID: "note", Label: "Notes", Icon: icons.Note}, {ID: "ssh", Label: "SSH keys", Icon: icons.SSH}, {ID: "api_key", Label: "API keys", Icon: icons.APIKey}, {ID: "credit_card", Label: "Credit cards", Icon: icons.CreditCard}}
+	categories := []EntryCategory{
+		{ID: "all", Label: "All items", Icon: icons.List},
+		{ID: "login", Label: "Logins", Icon: icons.Login},
+		{ID: "password", Label: "Passwords", Icon: icons.Password},
+		{ID: "note", Label: "Notes", Icon: icons.Note},
+		{ID: "ssh", Label: "SSH keys", Icon: icons.SSH},
+		{ID: "api_key", Label: "API keys", Icon: icons.APIKey},
+		{ID: "credit_card", Label: "Credit cards", Icon: icons.CreditCard},
+		{ID: "wifi", Label: "Wi-Fi", Icon: icons.WiFi},
+	}
 	settings := NewSettingsView(a.state, a.storage, a.win)
 	settings.configureAutoLock = a.configureAutoLock
 	settings.openAbout = func() { a.showAboutPawView(a.main) }
@@ -347,6 +356,8 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 				a.addItem(model.APIKeyItemType)
 			case EntryCreditCard:
 				a.addItem(model.CreditCardItemType)
+			case EntryWiFi:
+				a.addItem(model.WiFiItemType)
 			}
 		},
 		AddVault: a.showAddVaultView,

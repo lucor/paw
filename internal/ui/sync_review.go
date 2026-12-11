@@ -258,6 +258,8 @@ func syncReviewItemIcon(itemType model.ItemType) fyne.Resource {
 		return icons.APIKey
 	case model.CreditCardItemType:
 		return icons.CreditCard
+	case model.WiFiItemType:
+		return icons.WiFi
 	case model.SSHKeyItemType:
 		return icons.SSH
 	default:

@@ -31,6 +31,8 @@ func newItemTemplate(itemType model.ItemType) (*model.Item, error) {
 		return model.NewAPIKey("", cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 	case model.CreditCardItemType:
 		return model.NewCreditCard("", cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
+	case model.WiFiItemType:
+		return model.NewWiFi("", cxf.WiFi{Type: cxf.CredentialTypeWiFi})
 	default:
 		return nil, fmt.Errorf("unsupported item type %d", itemType)
 	}

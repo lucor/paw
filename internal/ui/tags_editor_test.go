@@ -10,6 +10,7 @@ import (
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"go.lucor.dev/paw/internal/ui/widgets"
@@ -104,6 +105,10 @@ func TestItemEditorsSaveTagsForEveryCategory(t *testing.T) {
 	apiKeyItem := apiKeyEditorFixture(t)
 	apiKey, err := NewAPIKeyEditor(apiKeyItem, false)
 	require.NoError(t, err)
+	wifiItem, err := model.NewWiFi("Wi-Fi", cxf.WiFi{Type: cxf.CredentialTypeWiFi})
+	require.NoError(t, err)
+	wifi, err := NewWiFiEditor(wifiItem, false)
+	require.NoError(t, err)
 
 	editors := []struct {
 		name string
@@ -116,6 +121,7 @@ func TestItemEditorsSaveTagsForEveryCategory(t *testing.T) {
 		{name: "note", item: note.item, tags: note.tags, save: note.UpdatedItem},
 		{name: "SSH key", item: ssh.item, tags: ssh.tags, save: ssh.UpdatedItem},
 		{name: "API key", item: apiKey.item, tags: apiKey.tags, save: apiKey.UpdatedItem},
+		{name: "Wi-Fi", item: wifi.item, tags: wifi.tags, save: wifi.UpdatedItem},
 	}
 	for _, editor := range editors {
 		editor := editor

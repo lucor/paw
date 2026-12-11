@@ -76,6 +76,8 @@ func newEntryDetailWithClear(
 		resource = icons.APIKey
 	case model.CreditCardItemType:
 		resource = icons.CreditCard
+	case model.WiFiItemType:
+		resource = icons.WiFi
 	default:
 		return nil, nil, fmt.Errorf("unsupported entry category")
 	}
@@ -99,7 +101,8 @@ func newEntryDetailWithClear(
 		}, download)
 		window.SetContent(fullValueView.View)
 	}
-	if item.Metadata.Type == model.SSHKeyItemType {
+	switch item.Metadata.Type {
+	case model.SSHKeyItemType:
 		if decoded.SSHKey == nil {
 			return nil, nil, fmt.Errorf("SSH key credential is missing")
 		}
@@ -109,7 +112,7 @@ func newEntryDetailWithClear(
 		}
 		bodyObjects = append(bodyObjects, sshDetails...)
 		clearSensitive = append(clearSensitive, secrets...)
-	} else if item.Metadata.Type == model.APIKeyItemType {
+	case model.APIKeyItemType:
 		if decoded.APIKey == nil {
 			return nil, nil, fmt.Errorf("API key credential is missing")
 		}
@@ -118,7 +121,7 @@ func newEntryDetailWithClear(
 			bodyObjects = append(bodyObjects, apiKeyDetails)
 		}
 		clearSensitive = append(clearSensitive, secrets...)
-	} else if item.Metadata.Type == model.CreditCardItemType {
+	case model.CreditCardItemType:
 		if decoded.CreditCard == nil {
 			return nil, nil, fmt.Errorf("credit card credential is missing")
 		}
@@ -127,7 +130,16 @@ func newEntryDetailWithClear(
 			bodyObjects = append(bodyObjects, cardDetails)
 		}
 		clearSensitive = append(clearSensitive, secrets...)
-	} else {
+	case model.WiFiItemType:
+		if decoded.WiFi == nil {
+			return nil, nil, fmt.Errorf("Wi-Fi credential is missing")
+		}
+		wifiDetails, secrets := detailWiFi(*decoded.WiFi)
+		if wifiDetails != nil {
+			bodyObjects = append(bodyObjects, wifiDetails)
+		}
+		clearSensitive = append(clearSensitive, secrets...)
+	default:
 		if auth := decoded.BasicAuth; auth != nil {
 			if auth.Username != nil && auth.Username.Value != "" {
 				appendDetailSection(&bodyObjects, newDetailField("Username", newText(auth.Username.Value, bodyStyle), newIconButton("Copy Username", icons.Copy, func() { detailCopy("Username", auth.Username.Value) })))
@@ -277,6 +289,41 @@ func newEntryDetailWithClear(
 	bodyScroll = container.NewVScroll(body)
 	detailPage = newSecondaryPage(header, nil, bodyScroll)
 	return detailPage, clear, nil
+}
+
+func detailWiFi(credential cxf.WiFi) (fyne.CanvasObject, []*detailSecret) {
+	var fields []fyne.CanvasObject
+	var secrets []*detailSecret
+	for _, value := range []struct {
+		label     string
+		field     *cxf.EditableField
+		sensitive bool
+	}{
+		{label: "SSID", field: credential.SSID},
+		{label: "Passphrase", field: credential.Passphrase, sensitive: true},
+		{label: "Network security type", field: credential.NetworkSecurityType},
+		{label: "Hidden network", field: credential.Hidden},
+	} {
+		if value.field == nil || value.field.Value == "" {
+			continue
+		}
+		if value.sensitive {
+			field, secret := detailSecretField(value.label, value.field.Value)
+			fields = append(fields, field)
+			secrets = append(secrets, secret)
+			continue
+		}
+		label := value.label
+		fieldValue := value.field.Value
+		text := newText(fieldValue, bodyStyle)
+		text.Wrapping = fyne.TextWrapBreak
+		copy := newIconButton("Copy "+label, icons.Copy, func() { detailCopy(label, fieldValue) })
+		fields = append(fields, newDetailField(label, text, copy))
+	}
+	if len(fields) == 0 {
+		return nil, secrets
+	}
+	return container.New(layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNamePadding)), fields...), secrets
 }
 
 func detailAPIKey(credential cxf.APIKey) (fyne.CanvasObject, []*detailSecret) {
