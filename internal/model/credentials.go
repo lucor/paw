@@ -40,6 +40,8 @@ type Credentials struct {
 	APIKeyIndex     int
 	CreditCard      *cxf.CreditCard
 	CreditCardIndex int
+	WiFi            *cxf.WiFi
+	WiFiIndex       int
 	CustomFields    []CustomFieldsGroup
 }
 
@@ -72,7 +74,7 @@ func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fiel
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.
 func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
-	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1, CreditCardIndex: -1}
+	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1, CreditCardIndex: -1, WiFiIndex: -1}
 	for index, raw := range raws {
 		typeName, err := cxf.CredentialTypeOf(raw)
 		if err != nil {
@@ -139,6 +141,16 @@ func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 			}
 			decoded.CreditCard = &credential
 			decoded.CreditCardIndex = index
+		case cxf.CredentialTypeWiFi:
+			if decoded.WiFi != nil {
+				continue
+			}
+			var credential cxf.WiFi
+			if err := json.Unmarshal(raw, &credential); err != nil {
+				return decoded, err
+			}
+			decoded.WiFi = &credential
+			decoded.WiFiIndex = index
 		case cxf.CredentialTypeCustomFields:
 			var credential cxf.CustomFields
 			if err := json.Unmarshal(raw, &credential); err != nil {

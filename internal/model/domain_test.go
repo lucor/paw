@@ -22,6 +22,7 @@ func TestItemTypeCompatibility(t *testing.T) {
 		{SSHKeyItemType, 16, "ssh_key"},
 		{APIKeyItemType, 32, "api_key"},
 		{CreditCardItemType, 64, "credit_card"},
+		{WiFiItemType, 128, "wifi"},
 	} {
 		require.Equal(t, test.value, int(test.kind))
 		kind, err := ItemTypeFromString(test.name)
@@ -71,6 +72,7 @@ func TestItemTypeIsZero(t *testing.T) {
 		{itemType: SSHKeyItemType},
 		{itemType: APIKeyItemType},
 		{itemType: CreditCardItemType},
+		{itemType: WiFiItemType},
 		{itemType: 0, want: true},
 		{itemType: 1, want: true},
 	} {

@@ -300,7 +300,7 @@ func encodeItemFavicon(raw jsontext.Value, favicon *Favicon) (jsontext.Value, er
 // validItemType reports whether itemType is a supported Paw item category.
 func validItemType(itemType ItemType) bool {
 	switch itemType {
-	case NoteItemType, PasswordItemType, LoginItemType, SSHKeyItemType, APIKeyItemType, CreditCardItemType:
+	case NoteItemType, PasswordItemType, LoginItemType, SSHKeyItemType, APIKeyItemType, CreditCardItemType, WiFiItemType:
 		return true
 	default:
 		return false

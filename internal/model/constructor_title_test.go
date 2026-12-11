@@ -14,7 +14,7 @@ import (
 func TestConstructorsValidateTitle(t *testing.T) {
 	key := validTestSSHKey(t)
 	settings := PasswordSettings{Mode: paw.CustomPassword}
-	for _, kind := range []string{"note", "password", "login", "ssh", "api", "card"} {
+	for _, kind := range []string{"note", "password", "login", "ssh", "api", "card", "wifi"} {
 		for _, titleCase := range []struct {
 			name          string
 			title         string
@@ -43,6 +43,8 @@ func TestConstructorsValidateTitle(t *testing.T) {
 					item, err = NewAPIKey(title, cxf.APIKey{Type: cxf.CredentialTypeAPIKey})
 				case "card":
 					item, err = NewCreditCard(title, cxf.CreditCard{Type: cxf.CredentialTypeCreditCard})
+				case "wifi":
+					item, err = NewWiFi(title, cxf.WiFi{Type: cxf.CredentialTypeWiFi})
 				}
 				if titleCase.wantCreateErr {
 					require.Error(t, err)

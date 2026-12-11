@@ -25,6 +25,8 @@ const (
 	APIKeyItemType
 	// CreditCardItemType is the credit card item type.
 	CreditCardItemType
+	// WiFiItemType is the Wi-Fi item type.
+	WiFiItemType
 )
 
 // Label returns the item type label used in the UI
@@ -42,6 +44,8 @@ func (it ItemType) Label() string {
 		return "API key"
 	case CreditCardItemType:
 		return "Credit card"
+	case WiFiItemType:
+		return "Wi-Fi"
 	}
 	return "Invalid item type"
 }
@@ -61,6 +65,8 @@ func (it ItemType) String() string {
 		return "api_key"
 	case CreditCardItemType:
 		return "credit_card"
+	case WiFiItemType:
+		return "wifi"
 	}
 	return "invalid"
 }
@@ -87,6 +93,8 @@ func ItemTypeFromString(v string) (ItemType, error) {
 		itemType = APIKeyItemType
 	case CreditCardItemType.String():
 		itemType = CreditCardItemType
+	case WiFiItemType.String():
+		itemType = WiFiItemType
 	default:
 		err = fmt.Errorf("invalid item type %q", v)
 	}
