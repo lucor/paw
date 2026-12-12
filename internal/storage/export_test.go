@@ -92,6 +92,7 @@ func TestWritePawArchiveIncludesCurrentAndHistoryAttachments(t *testing.T) {
 func TestAPIKeyExportRestorePreservesStateAcrossFormats(t *testing.T) {
 	ctx := context.Background()
 	sourceStorage, sourceVault := newItemStoreVault(t)
+	require.NoError(t, sourceStorage.SetVaultBrowserIntegration(sourceVault.Accounts[0].ID, true))
 	credential := test.APIKeyCredentialFixture()
 	item, err := model.NewAPIKey("Synthetic API key", credential)
 	require.NoError(t, err)
@@ -165,13 +166,16 @@ func TestAPIKeyExportRestorePreservesStateAcrossFormats(t *testing.T) {
 		t.Run(format.name, func(t *testing.T) {
 			var exported bytes.Buffer
 			require.NoError(t, format.write(&exported))
+			require.NotContains(t, exported.String(), "browser_integration_enabled")
 			backup, err := format.read(&exported)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, backup.Close()) })
+			require.NotContains(t, string(backup.data), "browser_integration_enabled")
 
 			destination := newTestFileStorage(t)
 			restoredVault, err := destination.Restore(ctx, backup, "Imported API keys", "synthetic-master-password")
 			require.NoError(t, err)
+			require.False(t, listedVaultInfo(t, destination, restoredVault.Accounts[0].ID).BrowserIntegrationEnabled)
 			restoredVault, err = destination.LoadVault(restoredVault.Accounts[0].ID, restoredVault.Key())
 			require.NoError(t, err)
 			restoredItem, err := destination.LoadItem(restoredVault, item.ID)

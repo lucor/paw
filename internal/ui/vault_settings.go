@@ -22,14 +22,16 @@ import (
 
 // VaultSettingsOptions provides the vault identity and settings actions.
 type VaultSettingsOptions struct {
-	Name           string
-	Appearance     model.VaultAppearance
-	BiometricRow   fyne.CanvasObject
-	Edit           func()
-	ChangePassword func()
-	ExportFile     func()
-	DeleteVault    func()
-	Back           func()
+	Name                      string
+	Appearance                model.VaultAppearance
+	BrowserIntegrationEnabled bool
+	SetBrowserIntegration     func(bool) error
+	Edit                      func()
+	ChangePassword            func()
+	DeleteVault               func()
+	Back                      func()
+	BiometricRow              fyne.CanvasObject
+	ExportFile                func()
 }
 
 // NewVaultSettingsView displays settings for the currently selected vault.
@@ -42,6 +44,27 @@ func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
 	securityIcon := navigationRowIcon(icons.Password)
 	dangerIcon := navigationRowIcon(icons.Delete)
 	security := newNavigationRow("Change master password", securityIcon, options.ChangePassword)
+	browserIntegration := widget.NewCheck("", nil)
+	enabled := options.BrowserIntegrationEnabled
+	browserIntegration.Checked = enabled
+	if options.SetBrowserIntegration == nil {
+		browserIntegration.Disable()
+	} else {
+		rollingBack := false
+		browserIntegration.OnChanged = func(next bool) {
+			if rollingBack {
+				return
+			}
+			if err := options.SetBrowserIntegration(next); err != nil {
+				rollingBack = true
+				browserIntegration.SetChecked(enabled)
+				rollingBack = false
+				return
+			}
+			enabled = next
+		}
+	}
+	browser := settingsRow("Browser integration", "Allow browser access to logins in this vault.", icons.Globe, browserIntegration)
 	backup := newNavigationRow("Export vault", navigationRowIcon(icons.Export), options.ExportFile)
 	danger := newNavigationRow("Delete vault", dangerIcon, options.DeleteVault)
 	securityHeading := newText("Security", sectionTitleStyle)
@@ -51,6 +74,7 @@ func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
 	if options.BiometricRow != nil {
 		section.Add(options.BiometricRow)
 	}
+	section.Add(browser)
 	content := container.NewVBox(row, widget.NewSeparator(),
 		section,
 		widget.NewSeparator(),
@@ -176,17 +200,33 @@ func (a *app) showVaultSettings() {
 		return
 	}
 	appearance := model.DefaultVaultAppearance()
+	var browserIntegrationEnabled bool
+	var setBrowserIntegration func(bool) error
+	var view fyne.CanvasObject
 	for _, info := range infos {
 		if info.ID == vaultID {
 			appearance = info.Appearance
+			browserIntegrationEnabled = info.BrowserIntegrationEnabled
+			setBrowserIntegration = func(enabled bool) error {
+				if a.vault == nil || a.vaultID != vaultID || a.settingsVaultID != vaultID || a.win.Content() != view {
+					return errors.New("the vault settings view is no longer current")
+				}
+				err := a.storage.SetVaultBrowserIntegration(vaultID, enabled)
+				if err != nil {
+					dialog.ShowError(err, a.win)
+				}
+				return err
+			}
 			break
 		}
 	}
 	b := a.newBiometricSetting(name)
-	view := NewVaultSettingsView(VaultSettingsOptions{
-		BiometricRow: b.row,
-		Name:         name,
-		Appearance:   appearance,
+	view = NewVaultSettingsView(VaultSettingsOptions{
+		BiometricRow:              b.row,
+		BrowserIntegrationEnabled: browserIntegrationEnabled,
+		SetBrowserIntegration:     setBrowserIntegration,
+		Name:                      name,
+		Appearance:                appearance,
 		Edit: func() {
 			a.closeBiometricSetting()
 			a.showVaultIdentityEditor(vaultID, name, appearance)

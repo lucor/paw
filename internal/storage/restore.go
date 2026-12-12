@@ -516,7 +516,10 @@ func (s *FileStorage) Restore(ctx context.Context, backup *PawBackup, name, pass
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	metadata, err := encodeVaultMetadata(name, model.DefaultVaultAppearance())
+	metadata, err := encodeVaultMetadata(model.VaultInfo{
+		Name:       name,
+		Appearance: model.DefaultVaultAppearance(),
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -42,6 +42,7 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	defer cancel()
 	sourceStore, sourceVault := pairingVault(t)
 	defer sourceStore.Close()
+	require.NoError(t, sourceStore.SetVaultBrowserIntegration(sourceVault.Accounts[0].ID, true))
 	item, err := model.NewNote("Example", "contents")
 	require.NoError(t, err)
 	require.NoError(t, sourceStore.StoreItem(sourceVault, item))
@@ -115,7 +116,9 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	remote, err := dest.RemoteManifest(ctx, peer)
 	require.NoError(t, err)
 	require.Len(t, remote.Items, 3)
-	destVault := test.CreateVault(t, destStore, info.Name)
+	destVault, marker, err := destStore.CreateCloneVault(info.Name, "destination-password")
+	require.NoError(t, err)
+	defer marker.Close()
 	require.NotEqual(t, sourceVault.Accounts[0].ID, destVault.Accounts[0].ID)
 	require.NotEqual(t, sourceVault.Key().String(), destVault.Key().String())
 	require.NoError(t, dest.AttachCloneVault(destVault))
@@ -172,6 +175,11 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	require.Equal(t, apiKeyHash, afterAPIKeyHash)
 	require.NoError(t, dest.NotifySyncComplete(ctx, peer, true))
 	require.True(t, <-source.SyncOutcomes())
+	require.NoError(t, destStore.CompleteClone(destVault.Accounts[0].ID, marker))
+	vaults, err = destStore.Vaults()
+	require.NoError(t, err)
+	require.Len(t, vaults, 1)
+	require.False(t, vaults[0].BrowserIntegrationEnabled)
 }
 
 func TestFailedCloneRemovesSourcePairing(t *testing.T) {

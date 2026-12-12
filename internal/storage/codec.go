@@ -90,15 +90,22 @@ type vaultMetadata struct {
 	Name  string `json:"name"`
 	Icon  string `json:"icon,omitempty"`
 	Color string `json:"color,omitempty"`
+	// JSON v2's omitempty alone does not omit false.
+	BrowserIntegrationEnabled bool `json:"browser_integration_enabled,omitempty,omitzero"`
 }
 
 // encodeVaultMetadata encodes the public details used to list a CXF vault.
-func encodeVaultMetadata(name string, appearance model.VaultAppearance) ([]byte, error) {
-	if name == "" || !utf8.ValidString(name) {
+func encodeVaultMetadata(info model.VaultInfo) ([]byte, error) {
+	if info.Name == "" || !utf8.ValidString(info.Name) {
 		return nil, fmt.Errorf("vault name is empty or invalid UTF-8")
 	}
-	appearance = model.NormalizeVaultAppearance(appearance)
-	data, err := json.Marshal(vaultMetadata{Name: name, Icon: appearance.Icon, Color: appearance.Color}, json.Deterministic(true))
+	appearance := model.NormalizeVaultAppearance(info.Appearance)
+	data, err := json.Marshal(vaultMetadata{
+		Name:                      info.Name,
+		Icon:                      appearance.Icon,
+		Color:                     appearance.Color,
+		BrowserIntegrationEnabled: info.BrowserIntegrationEnabled,
+	}, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("could not encode vault metadata")
 	}
@@ -125,7 +132,7 @@ func writeVaultMetadata(w io.Writer, info model.VaultInfo) error {
 	if !isVaultID(info.ID) {
 		return fmt.Errorf("invalid CXF vault ID")
 	}
-	data, err := encodeVaultMetadata(info.Name, info.Appearance)
+	data, err := encodeVaultMetadata(info)
 	if err != nil {
 		return err
 	}

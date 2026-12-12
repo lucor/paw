@@ -115,7 +115,11 @@ func TestVaultsAreSortedByDirectoryName(t *testing.T) {
 		idData := make([]byte, 16)
 		idData[15] = byte(i + 1)
 		id := base64.RawURLEncoding.EncodeToString(idData)
-		require.NoError(t, store.storeVaultInfo(model.VaultInfo{ID: id, Name: name}))
+		require.NoError(t, store.root.MkdirAll(vaultDirectory(id), 0o700))
+		root, err := store.openVaultRoot(id)
+		require.NoError(t, err)
+		require.NoError(t, storeVaultInfo(root, model.VaultInfo{ID: id, Name: name}))
+		require.NoError(t, root.Close())
 	}
 	vaults, err := store.Vaults()
 	require.NoError(t, err)
@@ -151,6 +155,7 @@ func TestVaultMetadataAppearanceDefaultsAndValidation(t *testing.T) {
 			info, err := vaultInfoFromMetadata(id, []byte(testCase.data))
 			require.NoError(t, err)
 			require.Equal(t, testCase.want, info.Appearance)
+			require.False(t, info.BrowserIntegrationEnabled)
 		})
 	}
 }
@@ -158,7 +163,7 @@ func TestVaultMetadataAppearanceDefaultsAndValidation(t *testing.T) {
 func TestRenameVaultPreservesAppearance(t *testing.T) {
 	backend, vault := newItemStoreVault(t)
 	want := model.VaultAppearance{Icon: "laptop", Color: "purple"}
-	require.NoError(t, backend.storeVaultInfo(model.VaultInfo{ID: vault.Accounts[0].ID, Name: "Work", Appearance: want}))
+	require.NoError(t, backend.UpdateVaultIdentity(vault, "Work", want))
 	keyString := vault.Key().String()
 	item, err := model.NewNote("Test", "note")
 	require.NoError(t, err)

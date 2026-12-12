@@ -44,10 +44,15 @@ func TestChangeMasterPasswordSetsExplicitWorkFactor(t *testing.T) {
 	store := newTestFileStorage(t)
 	vault := test.CreateVaultWithPassword(t, store, "Personal", "current-password")
 	workFactor := 18
+	require.NoError(t, store.SetVaultBrowserIntegration(vault.Accounts[0].ID, true))
 	require.NoError(t, store.ChangeMasterPassword(context.Background(), vault.Accounts[0].ID, "current-password", "next-password", &workFactor))
 	actual, err := store.VaultScryptWorkFactor(vault.Accounts[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, workFactor, actual)
+	infos, err := store.Vaults()
+	require.NoError(t, err)
+	require.Len(t, infos, 1)
+	require.True(t, infos[0].BrowserIntegrationEnabled)
 }
 
 func TestChangeMasterPasswordRejectsStorageLockContention(t *testing.T) {

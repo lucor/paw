@@ -68,19 +68,46 @@ func (s *FileStorage) LoadVaultKey(vaultID, password string) (*paw.Key, error) {
 	return s.loadVaultKey(vaultID, password)
 }
 
-// storeVaultInfo writes the public name used to list a CXF vault.
-func (s *FileStorage) storeVaultInfo(info model.VaultInfo) error {
-	if !isVaultID(info.ID) {
-		return fmt.Errorf("invalid CXF vault ID")
+// SetVaultBrowserIntegration updates the local preference for an existing vault.
+func (s *FileStorage) SetVaultBrowserIntegration(vaultID string, enabled bool) error {
+	if !isVaultID(vaultID) {
+		return fmt.Errorf("invalid vault ID")
 	}
-	if err := s.root.MkdirAll(vaultDirectory(info.ID), 0o700); err != nil {
-		return fmt.Errorf("could not create vault directory: %w", err)
+	lock, err := s.acquireStorageLock()
+	if err != nil {
+		return err
 	}
-	root, err := s.openVaultRoot(info.ID)
+	defer lock.Close()
+	root, err := s.openVaultRoot(vaultID)
 	if err != nil {
 		return fmt.Errorf("could not open vault directory: %w", err)
 	}
 	defer root.Close()
+	if _, err := root.Lstat(clonePendingFileName); err == nil {
+		return fmt.Errorf("vault clone is incomplete")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("could not inspect clone marker: %w", err)
+	}
+	info, err := readVaultInfo(root, vaultID)
+	if err != nil {
+		return err
+	}
+	if info.BrowserIntegrationEnabled == enabled {
+		return nil
+	}
+	info.BrowserIntegrationEnabled = enabled
+	return storeVaultInfo(root, info)
+}
+
+func readVaultInfo(root *os.Root, id string) (model.VaultInfo, error) {
+	data, err := root.ReadFile(vaultMetadataFileName)
+	if err != nil {
+		return model.VaultInfo{}, fmt.Errorf("could not read vault metadata: %w", err)
+	}
+	return vaultInfoFromMetadata(id, data)
+}
+
+func storeVaultInfo(root *os.Root, info model.VaultInfo) error {
 	return atomicWrite(root, vaultMetadataFileName, func(w io.Writer) error { return writeVaultMetadata(w, info) })
 }
 
@@ -266,7 +293,7 @@ func (s *FileStorage) createVaultWithKey(name string, key *paw.Key, recipient *a
 		return nil, nil, fmt.Errorf("could not store vault: %w", err)
 	}
 	info := model.VaultInfo{ID: vaultID, Name: name, Appearance: requestedVaultAppearance(appearances)}
-	if err := atomicWrite(vaultRoot, vaultMetadataFileName, func(w io.Writer) error { return writeVaultMetadata(w, info) }); err != nil {
+	if err := storeVaultInfo(vaultRoot, info); err != nil {
 		return nil, nil, fmt.Errorf("could not publish vault metadata: %w", err)
 	}
 	return vault, markerHandle, nil
@@ -330,7 +357,7 @@ func (s *FileStorage) RenameVault(vault *model.Vault, name string) error {
 	if err := s.checkVaultCurrent(vault); err != nil {
 		return err
 	}
-	return s.updateVaultIdentity(vault, name, s.vaultAppearance(vault.Accounts[0].ID))
+	return s.updateVaultIdentity(vault, name, nil)
 }
 
 // UpdateVaultIdentity updates the encrypted name and public appearance metadata.
@@ -343,15 +370,29 @@ func (s *FileStorage) UpdateVaultIdentity(vault *model.Vault, name string, appea
 	if err := s.checkVaultCurrent(vault); err != nil {
 		return err
 	}
-	return s.updateVaultIdentity(vault, name, appearance)
+	return s.updateVaultIdentity(vault, name, &appearance)
 }
 
-func (s *FileStorage) updateVaultIdentity(vault *model.Vault, name string, appearance model.VaultAppearance) error {
+func (s *FileStorage) updateVaultIdentity(vault *model.Vault, name string, appearance *model.VaultAppearance) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("vault name is required")
 	}
+	id := vault.Accounts[0].ID
+	root, err := s.openVaultRoot(id)
+	if err != nil {
+		return fmt.Errorf("could not open vault: %w", err)
+	}
+	defer root.Close()
+	info, err := readVaultInfo(root, id)
+	if err != nil {
+		return err
+	}
+	info.Name = name
+	if appearance != nil {
+		info.Appearance = *appearance
+	}
 	if name == vault.Metadata.VaultName {
-		return s.storeVaultInfo(model.VaultInfo{ID: vault.Accounts[0].ID, Name: name, Appearance: model.NormalizeVaultAppearance(appearance)})
+		return storeVaultInfo(root, info)
 	}
 	updated := *vault
 	updated.Metadata.VaultName = name
@@ -360,18 +401,10 @@ func (s *FileStorage) updateVaultIdentity(vault *model.Vault, name string, appea
 	if err := updated.Validate(); err != nil {
 		return fmt.Errorf("cannot rename vault: %w", err)
 	}
-	id := updated.Accounts[0].ID
-	root, err := s.openVaultRoot(id)
-	if err != nil {
-		return fmt.Errorf("could not open vault: %w", err)
-	}
-	defer root.Close()
 	if err := s.storeEncryptedInRoot(root, vaultFileName, vault.Key(), &updated); err != nil {
 		return fmt.Errorf("could not store renamed vault: %w", err)
 	}
-	if err := atomicWrite(root, vaultMetadataFileName, func(w io.Writer) error {
-		return writeVaultMetadata(w, model.VaultInfo{ID: id, Name: name, Appearance: model.NormalizeVaultAppearance(appearance)})
-	}); err != nil {
+	if err := storeVaultInfo(root, info); err != nil {
 		return fmt.Errorf("could not update vault catalog: %w", err)
 	}
 	*vault = updated
@@ -420,7 +453,12 @@ func vaultInfoFromMetadata(id string, data []byte) (model.VaultInfo, error) {
 	if err != nil {
 		return model.VaultInfo{}, err
 	}
-	return model.VaultInfo{ID: id, Name: metadata.Name, Appearance: model.NormalizeVaultAppearance(model.VaultAppearance{Icon: metadata.Icon, Color: metadata.Color})}, nil
+	return model.VaultInfo{
+		ID:                        id,
+		Name:                      metadata.Name,
+		Appearance:                model.NormalizeVaultAppearance(model.VaultAppearance{Icon: metadata.Icon, Color: metadata.Color}),
+		BrowserIntegrationEnabled: metadata.BrowserIntegrationEnabled,
+	}, nil
 }
 
 // requestedVaultAppearance returns the normalized requested appearance or its default.
@@ -429,18 +467,4 @@ func requestedVaultAppearance(appearances []model.VaultAppearance) model.VaultAp
 		return model.DefaultVaultAppearance()
 	}
 	return model.NormalizeVaultAppearance(appearances[0])
-}
-
-// vaultAppearance looks up a vault's public appearance and falls back to defaults.
-func (s *FileStorage) vaultAppearance(id string) model.VaultAppearance {
-	vaults, err := s.Vaults()
-	if err != nil {
-		return model.DefaultVaultAppearance()
-	}
-	for _, vault := range vaults {
-		if vault.ID == id {
-			return vault.Appearance
-		}
-	}
-	return model.DefaultVaultAppearance()
 }

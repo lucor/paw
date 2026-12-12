@@ -12,6 +12,8 @@ type VaultInfo struct {
 	Name string
 	// Appearance contains the public icon and color identifiers.
 	Appearance VaultAppearance
+	// BrowserIntegrationEnabled is the local browser integration preference.
+	BrowserIntegrationEnabled bool
 }
 
 // VaultAppearance contains public stable identifiers for displaying a vault.

@@ -186,12 +186,13 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		{Name: "Archive", Unlocked: true, Open: func() {}},
 	}, func() {}))
 	vaultSettings := NewVaultSettingsView(VaultSettingsOptions{
-		Name:           "Personal",
-		Appearance:     model.DefaultVaultAppearance(),
-		Edit:           func() {},
-		ChangePassword: func() {},
-		DeleteVault:    func() {},
-		Back:           func() {},
+		SetBrowserIntegration: func(bool) error { return nil },
+		Name:                  "Personal",
+		Appearance:            model.DefaultVaultAppearance(),
+		Edit:                  func() {},
+		ChangePassword:        func() {},
+		DeleteVault:           func() {},
+		Back:                  func() {},
 	})
 	capture("vault-settings", vaultSettings)
 	captureAt("vault-settings-narrow", vaultSettings, fyne.NewSize(320, 540))

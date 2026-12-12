@@ -508,7 +508,7 @@ func TestStoreCXFItemFailures(t *testing.T) {
 			item, err := model.NewNote("Original", "Original content")
 			require.NoError(t, err)
 			require.NoError(t, storage.StoreItem(vault, item))
-			require.NoError(t, storage.UpdateVaultIdentity(vault, "Unsaved name", storage.vaultAppearance(vault.Accounts[0].ID)))
+			require.NoError(t, storage.RenameVault(vault, "Unsaved name"))
 			before, err := json.Marshal(&vault.Header, json.Deterministic(true))
 			require.NoError(t, err)
 			vaultFile := vaultPath(storage, vault.Accounts[0].ID)

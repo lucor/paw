@@ -430,7 +430,7 @@ func TestExportFilenameSanitizesUnsafeNames(t *testing.T) {
 	require.Equal(t, "custom.cxf", normalizeExportFilename("custom.cxf.age", true))
 }
 
-// TestExportVaultActionOpensSecondaryView checks navigation and mobile password focus.
+// TestExportVaultActionOpensSecondaryView checks export navigation alongside browser settings and mobile password focus.
 func TestExportVaultActionOpensSecondaryView(t *testing.T) {
 	test.NewSerializedTempApp(t)
 	window := test.NewTempWindow(t, nil)
@@ -449,6 +449,8 @@ func TestExportVaultActionOpensSecondaryView(t *testing.T) {
 	a.makeVaultActions()[0].Action()
 	labels := auditTexts(window.Content())
 	require.Contains(t, labels, "Security")
+	require.Contains(t, labels, "Browser integration")
+	require.Less(t, slices.Index(labels, "Browser integration"), slices.Index(labels, "Backup"))
 	require.Less(t, slices.Index(labels, "Security"), slices.Index(labels, "Backup"))
 	require.Less(t, slices.Index(labels, "Backup"), slices.Index(labels, "Export vault"))
 	require.Less(t, slices.Index(labels, "Export vault"), slices.Index(labels, "Danger zone"))
