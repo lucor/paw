@@ -153,11 +153,7 @@ func newEntryDetailWithClear(
 			}
 		}
 		if item.Scope != nil {
-			for _, address := range item.Scope.URLs {
-				if website := detailWebsite(address); website != nil {
-					appendDetailSection(&bodyObjects, website)
-				}
-			}
+			appendDetailSection(&bodyObjects, detailWebsites(item.Scope.URLs))
 		}
 		if decoded.TOTP != nil {
 			display, view := detailTOTP(ctx, *decoded.TOTP)
@@ -594,24 +590,48 @@ func detailCopy(label, value string) {
 	fyne.CurrentApp().SendNotification(&fyne.Notification{Title: "Paw", Content: label + " copied"})
 }
 
-func detailWebsite(address string) fyne.CanvasObject {
+func detailWebsites(addresses []string) fyne.CanvasObject {
+	rows := make([]fyne.CanvasObject, 0, len(addresses))
+	for _, address := range addresses {
+		if row := detailWebsiteRow(address); row != nil {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	label := "Websites"
+	if len(rows) == 1 {
+		label = "Website"
+	}
+	return newDetailField(label, container.NewVBox(rows...))
+}
+
+func detailWebsiteRow(address string) fyne.CanvasObject {
 	if strings.TrimSpace(address) == "" {
 		return nil
 	}
 	copyWebsite := newIconButton("Copy Website", icons.Copy, func() { detailCopy("Website", address) })
+	var value fyne.CanvasObject
+	var rowActions []fyne.CanvasObject
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return newDetailField("Website", newText(address, bodyStyle), copyWebsite)
+		value = newText(address, bodyStyle)
+		rowActions = []fyne.CanvasObject{copyWebsite}
+	} else {
+		link := widget.NewHyperlink(address, parsed)
+		link.SizeName = bodyStyle.size
+		link.Wrapping = fyne.TextWrapBreak
+		open := newIconButton("Open website", icons.External, func() {
+			if err := fyne.CurrentApp().OpenURL(parsed); err != nil {
+				fyne.LogError("could not open website", err)
+			}
+		})
+		value = link
+		rowActions = []fyne.CanvasObject{open, copyWebsite}
 	}
-	link := widget.NewHyperlink(address, parsed)
-	link.SizeName = bodyStyle.size
-	link.Wrapping = fyne.TextWrapBreak
-	open := newIconButton("Open website", icons.External, func() {
-		if err := fyne.CurrentApp().OpenURL(parsed); err != nil {
-			fyne.LogError("could not open website", err)
-		}
-	})
-	return newDetailField("Website", link, open, copyWebsite)
+	actions := container.NewVBox(detailActions(rowActions...), layout.NewSpacer())
+	return container.NewBorder(nil, nil, nil, actions, value)
 }
 
 // preserveLineEdgeSpaces keeps leading and trailing spaces visible in Fyne labels.

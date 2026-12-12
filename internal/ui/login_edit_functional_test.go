@@ -27,14 +27,16 @@ func TestLoginUsernameEditSavePersistsCredentialMetadata(t *testing.T) {
 	}{
 		{name: "updated", initial: "dev@example.com", submitted: "new@example.com", wantUsername: "new@example.com", wantSubtitle: stringPointer("new@example.com")},
 		{name: "cleared", initial: "dev@example.com", submitted: "", wantSubtitle: nil},
-		{name: "absent username remains materialized empty", absent: true, submitted: "", wantUsername: "", wantSubtitle: nil},
+		{name: "absent username remains absent", absent: true, submitted: "", wantUsername: "", wantSubtitle: nil},
 		{name: "absent username is filled", absent: true, submitted: "new@example.com", wantUsername: "new@example.com", wantSubtitle: stringPointer("new@example.com")},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			item := loginEditorFixture(t)
-			basicAuth, basicAuthIndex, err := item.BasicAuth()
+			_, basicAuthIndex, err := item.BasicAuth()
 			require.NoError(t, err)
 			item.Credentials[basicAuthIndex] = test.BasicAuthCredentialFixture(t, testCase.initial, "synthetic-secret", testCase.absent)
+			basicAuth, _, err := item.BasicAuth()
+			require.NoError(t, err)
 			originalPassword := basicAuth.Password
 			originalNote := append(jsontext.Value(nil), item.Credentials[1]...)
 			originalTOTP := append(jsontext.Value(nil), item.Credentials[2]...)
@@ -46,14 +48,20 @@ func TestLoginUsernameEditSavePersistsCredentialMetadata(t *testing.T) {
 			loaded := loadFunctionalItem(t, store, vault, item.ID)
 			loadedAuth, loadedAuthIndex, err := loaded.BasicAuth()
 			require.NoError(t, err)
-			require.Equal(t, testCase.wantUsername, loadedAuth.Username.Value)
+			if testCase.absent && testCase.submitted == "" {
+				require.Nil(t, loadedAuth.Username)
+			} else {
+				require.Equal(t, testCase.wantUsername, loadedAuth.Username.Value)
+			}
 			require.Equal(t, originalPassword, loadedAuth.Password, "the unaffected password remains unchanged")
 			require.Equal(t, testCase.wantSubtitle, loaded.Subtitle)
 			require.JSONEq(t, string(originalNote), string(loaded.Credentials[1]), "the unaffected note credential remains unchanged")
 			require.JSONEq(t, string(originalTOTP), string(loaded.Credentials[2]), "the unaffected TOTP credential remains unchanged")
 			if testCase.absent {
-				require.Equal(t, cxf.FieldTypeString, loadedAuth.Username.FieldType)
-				require.Nil(t, loadedAuth.Username.ID)
+				if testCase.submitted != "" {
+					require.Equal(t, cxf.FieldTypeString, loadedAuth.Username.FieldType)
+					require.Nil(t, loadedAuth.Username.ID)
+				}
 				return
 			}
 
@@ -169,4 +177,137 @@ func TestLoginWebsiteValidationAndPersistence(t *testing.T) {
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
 	loaded := loadFunctionalItem(t, store, vault, item.ID)
 	require.Equal(t, []string{"https://example.org/login"}, loaded.Scope.URLs)
+}
+
+func functionalWebsiteEntries(t *testing.T, window fyne.Window) []*LoginURLEntry {
+	t.Helper()
+	var entries []*LoginURLEntry
+	fyne.DoAndWait(func() {
+		for _, object := range test.LaidOutObjects(window.Content()) {
+			if entry, ok := object.(*LoginURLEntry); ok {
+				entries = append(entries, entry)
+			}
+		}
+	})
+	return entries
+}
+
+func TestLoginMultipleWebsitesEditAndReload(t *testing.T) {
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"http://imported.example/path", "https://second.example"}
+	originalCredentials := item.Credentials
+	_, store, vault, window := openFunctionalEditor(t, item)
+	entries := functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 2)
+	var values []string
+	fyne.DoAndWait(func() {
+		for _, entry := range entries {
+			values = append(values, entry.Text)
+		}
+	})
+	require.Equal(t, item.Scope.URLs, values)
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Add website"))
+	entries = functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 3)
+	fyne.DoAndWait(func() { entries[2].SetText("https://second.example") })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	require.Contains(t, test.WindowText(t, window), "duplicate website address")
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
+	fyne.DoAndWait(func() {
+		entries[1].SetText("changed.example/path")
+		entries[2].SetText("third.example")
+	})
+	require.NotContains(t, test.WindowText(t, window), "duplicate website address")
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	loaded := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, []string{"http://imported.example/path", "https://changed.example/path", "https://third.example"}, loaded.Scope.URLs)
+	require.Len(t, loaded.Credentials, len(originalCredentials))
+	for index := range originalCredentials {
+		require.JSONEq(t, string(originalCredentials[index]), string(loaded.Credentials[index]))
+	}
+	history, err := loaded.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 1)
+}
+
+func TestLoginUnusedWebsiteRowNoOpSave(t *testing.T) {
+	item := loginEditorFixture(t)
+	_, store, vault, window := openFunctionalEditor(t, item)
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Add website"))
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	loaded := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, item.Scope.URLs, loaded.Scope.URLs)
+	history, err := loaded.History()
+	require.NoError(t, err)
+	require.Empty(t, history.Entries)
+}
+
+func TestLoginRemoveAllWebsitesAndReload(t *testing.T) {
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://first.example", "https://second.example"}
+	_, store, vault, window := openFunctionalEditor(t, item)
+	for range 2 {
+		var remove *iconButton
+		fyne.DoAndWait(func() {
+			for _, object := range test.LaidOutObjects(window.Content()) {
+				if button, ok := object.(*iconButton); ok && button.AccessibilityLabel() == "Remove website" {
+					remove = button
+					break
+				}
+			}
+		})
+		require.NotNil(t, remove)
+		test.TapUI(t, remove)
+	}
+	entries := functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 1)
+	var value string
+	fyne.DoAndWait(func() { value = entries[0].Text })
+	require.Empty(t, value)
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	loaded := loadFunctionalItem(t, store, vault, item.ID)
+	require.Empty(t, loaded.Scope.URLs)
+	history, err := loaded.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 1)
+}
+
+func TestLoginWebsiteChangesDiscardWithoutPersistence(t *testing.T) {
+	item := loginEditorFixture(t)
+	before := cloneItem(item)
+	_, store, vault, window := openFunctionalEditor(t, item)
+	entries := functionalWebsiteEntries(t, window)
+	fyne.DoAndWait(func() { entries[0].SetText("https://discarded.example") })
+	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Back"))
+	overlay := test.TopOverlay(t, window)
+	test.TapUI(t, test.FindButton(t, overlay, "Discard"))
+	loaded := loadFunctionalItem(t, store, vault, item.ID)
+	require.Equal(t, before.Scope.URLs, loaded.Scope.URLs)
+	history, err := loaded.History()
+	require.NoError(t, err)
+	require.Empty(t, history.Entries)
+}
+
+func TestCreateLoginWithMultipleWebsitesThroughVault(t *testing.T) {
+	application, window, store, vault := newFunctionalVaultApp(t)
+	var vaultView fyne.CanvasObject
+	fyne.DoAndWait(func() { vaultView = application.main.Content })
+	test.TapUI(t, uiIconButton(t, vaultView, "Add entry"))
+	test.TapMenuItem(t, window, "Login")
+	content := test.WindowContent(t, window)
+	form := test.FindForm(t, content)
+	test.SetFormEntry(t, form, "Title", "Multiple sites")
+	entries := functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 1)
+	fyne.DoAndWait(func() { entries[0].SetText("https://first.example") })
+	test.TapUI(t, test.FindButton(t, content, "Add website"))
+	entries = functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 2)
+	fyne.DoAndWait(func() { entries[1].SetText("second.example/path") })
+	test.TapUI(t, test.FindButton(t, content, "Save"))
+	summary, err := vault.FindItem("Multiple sites", model.LoginItemType)
+	require.NoError(t, err)
+	loaded := loadFunctionalItem(t, store, vault, summary.ID)
+	require.Equal(t, []string{"https://first.example", "https://second.example/path"}, loaded.Scope.URLs)
+	require.Contains(t, test.WindowText(t, window), "Multiple sites")
 }

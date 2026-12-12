@@ -218,3 +218,10 @@ func TestParseLoginWebsite(t *testing.T) {
 		require.Equal(t, testCase.want, got.String())
 	}
 }
+
+func TestLoginWebsiteHostnamePreservesStoredURLParsing(t *testing.T) {
+	require.Equal(t, "example.com", LoginWebsiteHostname("http://example.com/path"))
+	require.Equal(t, "EXAMPLE.COM", LoginWebsiteHostname("https://EXAMPLE.COM/path"))
+	require.Empty(t, LoginWebsiteHostname("https://"))
+	require.Empty(t, LoginWebsiteHostname(""))
+}

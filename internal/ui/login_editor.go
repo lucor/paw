@@ -8,6 +8,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -15,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/favicon"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
@@ -29,31 +32,39 @@ type LoginEditor struct {
 	Title          *widget.Entry
 	Username       *widget.Entry
 	Password       *PasswordField
-	Website        *LoginURLEntry
+	Websites       []*LoginURLEntry
 	TOTPSecret     *widget.Entry
 	TOTPSettings   *iconButton
 	Notes          *widget.Entry
 	PasswordSpec   *paw.PasswordSpec
 
-	item             *model.Item
-	initial          loginEditorValues
-	basicAuth        *cxf.BasicAuth
-	basicAuthIndex   int
-	note             *cxf.Note
-	noteIndex        int
-	totp             *cxf.TOTP
-	totpIndex        int
-	totpSettings     cxf.TOTP
-	form             *widget.Form
-	headerTitle      *widget.Label
-	favicon          *iconPreview
-	faviconValue     *model.Favicon
-	titleError       *widget.Label
-	websiteError     *widget.Label
-	totpError        *widget.Label
-	customFields     *customFieldsEditor
-	customDisclosure *customFieldsDisclosure
-	tags             *tagsEditor
+	item               *model.Item
+	initial            loginEditorValues
+	basicAuth          *cxf.BasicAuth
+	basicAuthIndex     int
+	note               *cxf.Note
+	noteIndex          int
+	totp               *cxf.TOTP
+	totpIndex          int
+	totpSettings       cxf.TOTP
+	form               *widget.Form
+	headerTitle        *widget.Label
+	favicon            *iconPreview
+	faviconValue       *model.Favicon
+	websiteRows        *fyne.Container
+	websiteContext     context.Context
+	websiteSettings    model.FaviconDownloaderSettings
+	primaryWebsiteHost string
+	primaryWebsiteURL  string
+	faviconPending     bool
+	faviconGeneration  uint64
+	downloadFavicon    func(context.Context, *url.URL, favicon.Options) ([]byte, string, error)
+	titleError         *widget.Label
+	websiteError       *widget.Label
+	totpError          *widget.Label
+	customFields       *customFieldsEditor
+	customDisclosure   *customFieldsDisclosure
+	tags               *tagsEditor
 }
 
 // LoginEditorOptions configures the Login editor.
@@ -100,7 +111,10 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 		Title:            widget.NewEntry(),
 		Username:         widget.NewEntry(),
 		Password:         NewPasswordField(options.PasswordEstimatorDisabled),
-		Website:          NewLoginURLEntry(ctx, "", options.FaviconDownloader),
+		websiteRows:      container.NewVBox(),
+		websiteContext:   ctx,
+		websiteSettings:  options.FaviconDownloader,
+		downloadFavicon:  favicon.Download,
 		TOTPSecret:       widget.NewPasswordEntry(),
 		Notes:            widget.NewMultiLineEntry(),
 		favicon:          newIconPreview(icons.Globe),
@@ -119,9 +133,12 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 	if decoded.BasicAuth.Password != nil {
 		password = decoded.BasicAuth.Password.Value
 	}
-	website := ""
-	if item.Scope != nil && len(item.Scope.URLs) > 0 {
-		website = item.Scope.URLs[0]
+	var websites []string
+	if item.Scope != nil {
+		websites = slices.Clone(item.Scope.URLs)
+	}
+	if len(websites) == 0 {
+		websites = []string{""}
 	}
 	notes := ""
 	if decoded.Note != nil {
@@ -138,28 +155,28 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 			editor.totpSettings = *decoded.TOTP
 		}
 	}
-	editor.Website.SetText(website)
+	for _, website := range websites {
+		editor.addWebsite(website)
+	}
 	editor.Notes.SetText(notes)
 	editor.PasswordSpec = passwordSpecFromField(decoded.BasicAuth.Password)
-	editor.Website.PlaceHolder = "https://example.com"
 	var previewFavicon *model.Favicon
+	website := editor.primaryWebsite()
+	editor.primaryWebsiteURL = website
+	editor.primaryWebsiteHost = model.LoginWebsiteHostname(website)
 	if item.Metadata.Favicon != nil && len(item.Metadata.Favicon.Data) > 0 {
 		loginURL := paw.NewLoginURL()
-		if loginURL.Set(website) == nil && item.Metadata.Favicon.Host == loginURL.URL().Hostname() {
+		if loginURL.Set(website) == nil && strings.EqualFold(item.Metadata.Favicon.Host, loginURL.URL().Hostname()) {
 			previewFavicon = item.Metadata.Favicon
 		}
 	}
 	editor.faviconValue = previewFavicon
 	editor.favicon.SetFavicon(previewFavicon)
-	editor.Website.FaviconListener = func(favicon *model.Favicon) {
-		editor.faviconValue = favicon
-		editor.favicon.SetFavicon(favicon)
-	}
 	editor.titleError.Hide()
 	editor.websiteError.Hide()
 	editor.totpError.Hide()
 	editor.initial = loginEditorValues{
-		title: editor.Title.Text, username: username, password: password, website: website, notes: notes,
+		title: editor.Title.Text, username: username, password: password, websites: editor.websiteValues(), notes: notes,
 		totp:         editor.TOTPSecret.Text,
 		totpSettings: editor.totpSettings,
 		passwordMode: editor.PasswordSpec.Mode, passwordLength: editor.PasswordSpec.Length, passwordFormat: editor.PasswordSpec.Format,
@@ -168,13 +185,6 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 		updateTitleSaveButton(editor.SaveButton, value)
 		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
-		}
-	}
-	editor.Website.OnChanged = func(value string) {
-		if editor.websiteError.Visible() {
-			if _, err := model.ParseLoginWebsite(value); err == nil {
-				editor.websiteError.Hide()
-			}
 		}
 	}
 	editor.TOTPSettings = newIconButton("Authenticator settings", icons.Settings2, nil)
@@ -192,7 +202,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 		widget.NewFormItem("Title", container.NewVBox(titleRow, editor.titleError)),
 		widget.NewFormItem("Username", editor.Username),
 		widget.NewFormItem("Password", editor.Password),
-		widget.NewFormItem("Website", container.NewVBox(editor.Website, editor.websiteError)),
+		widget.NewFormItem("Websites", container.NewVBox(editor.websiteRows, editor.websiteError)),
 		widget.NewFormItem("Authenticator key", container.NewVBox(totpRow, editor.totpError)),
 		widget.NewFormItem("Notes", editor.Notes),
 		widget.NewFormItem("", optionalFields),
@@ -217,39 +227,46 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 
 // UpdatedItem validates the form and returns an updated copy of its login.
 func (e *LoginEditor) UpdatedItem() (*model.Item, error) {
-	loginURL, err := e.validateFields()
-	if err != nil {
+	if err := e.validateFields(); err != nil {
 		return nil, err
 	}
 
 	updated := cloneItem(e.item)
 	updated.Title = e.Title.Text
-	updated.Scope = cloneCredentialScope(e.item.Scope)
-	if updated.Scope == nil {
-		updated.Scope = &cxf.CredentialScope{URLs: []string{}, AndroidApps: []cxf.AndroidAppID{}}
+	if err := updated.SetLoginWebsites(e.websiteValues()); err != nil {
+		return nil, err
 	}
-	updated.Scope.URLs = []string{loginURL.String()}
-	if e.Username.Text == "" {
-		updated.Subtitle = nil
-	} else {
-		subtitle := e.Username.Text
-		updated.Subtitle = &subtitle
+	if e.Username.Text != e.initial.username {
+		if e.Username.Text == "" {
+			updated.Subtitle = nil
+		} else {
+			subtitle := e.Username.Text
+			updated.Subtitle = &subtitle
+		}
 	}
-	updated.Metadata.Favicon = e.faviconValue
-	if updated.Metadata.Favicon != nil && updated.Metadata.Favicon.Host != loginURL.URL().Hostname() {
-		updated.Metadata.Favicon = nil
+	if e.faviconValue != nil && strings.EqualFold(e.faviconValue.Host, model.LoginWebsiteHostname(e.primaryWebsite())) {
+		updated.Metadata.Favicon = e.faviconValue
 	}
 
-	credential := *e.basicAuth
-	credential.Username = model.UpdateEditableField(e.Username.Text, credential.Username, cxf.FieldTypeString)
-	e.PasswordSpec.Value = e.Password.Entry.Text
-	password, err := passwordFieldWithSettings(e.Password.Entry.Text, e.PasswordSpec, credential.Password)
-	if err != nil {
-		return nil, err
-	}
-	credential.Password = password
-	if err := updated.SetBasicAuth(e.basicAuthIndex, credential); err != nil {
-		return nil, err
+	if e.Username.Text != e.initial.username || e.Password.Entry.Text != e.initial.password ||
+		e.PasswordSpec.Mode != e.initial.passwordMode || e.PasswordSpec.Length != e.initial.passwordLength ||
+		e.PasswordSpec.Format != e.initial.passwordFormat {
+		credential := *e.basicAuth
+		if e.Username.Text != e.initial.username {
+			credential.Username = model.UpdateEditableField(e.Username.Text, credential.Username, cxf.FieldTypeString)
+		}
+		if e.Password.Entry.Text != e.initial.password || e.PasswordSpec.Mode != e.initial.passwordMode ||
+			e.PasswordSpec.Length != e.initial.passwordLength || e.PasswordSpec.Format != e.initial.passwordFormat {
+			e.PasswordSpec.Value = e.Password.Entry.Text
+			password, err := passwordFieldWithSettings(e.Password.Entry.Text, e.PasswordSpec, credential.Password)
+			if err != nil {
+				return nil, err
+			}
+			credential.Password = password
+		}
+		if err := updated.SetBasicAuth(e.basicAuthIndex, credential); err != nil {
+			return nil, err
+		}
 	}
 	if (e.note != nil && e.Notes.Text != e.note.Content.Value) || (e.note == nil && e.Notes.Text != "") {
 		note := cxf.Note{
@@ -285,7 +302,7 @@ func (e *LoginEditor) IsDirty() bool {
 	return e.Title.Text != e.initial.title ||
 		e.Username.Text != e.initial.username ||
 		e.Password.Entry.Text != e.initial.password ||
-		e.Website.Text != e.initial.website ||
+		!slices.Equal(e.websiteValues(), e.initial.websites) ||
 		e.TOTPSecret.Text != e.initial.totp ||
 		e.totpSettings != e.initial.totpSettings ||
 		e.Notes.Text != e.initial.notes ||
@@ -301,20 +318,157 @@ func (e *LoginEditor) HasValidationErrors() bool {
 	return e.titleError.Visible() || e.websiteError.Visible() || e.totpError.Visible()
 }
 
-func (e *LoginEditor) validateFields() (*paw.LoginURL, error) {
+func (e *LoginEditor) addWebsite(value string) {
+	entry := NewLoginURLEntry(value)
+	entry.PlaceHolder = "https://example.com"
+	e.Websites = append(e.Websites, entry)
+	entry.OnChanged = func(string) {
+		e.updateWebsitePreview(false)
+		if e.websiteError.Visible() {
+			copy := cloneItem(e.item)
+			if copy.SetLoginWebsites(e.websiteValues()) == nil {
+				e.websiteError.Hide()
+			}
+		}
+	}
+	entry.onFocusLost = func() {
+		for _, current := range e.Websites {
+			if current.Text != "" {
+				if current == entry {
+					e.updateWebsitePreview(true)
+				}
+				break
+			}
+		}
+	}
+	e.refreshWebsites()
+}
+
+func (e *LoginEditor) refreshWebsites() {
+	var rows []fyne.CanvasObject
+	for index, entry := range e.Websites {
+		remove := newIconButton("Remove website", icons.Trash, func() {
+			primary := e.primaryWebsite()
+			e.Websites = append(e.Websites[:index], e.Websites[index+1:]...)
+			if len(e.Websites) == 0 {
+				e.addWebsite("")
+			} else {
+				e.refreshWebsites()
+			}
+			e.updateWebsitePreview(primary != e.primaryWebsite())
+			if e.websiteError.Visible() {
+				copy := cloneItem(e.item)
+				if copy.SetLoginWebsites(e.websiteValues()) == nil {
+					e.websiteError.Hide()
+				}
+			}
+		})
+		rows = append(rows, container.NewBorder(nil, nil, nil, remove, entry))
+	}
+	add := widget.NewButtonWithIcon("Add website", icons.ListPlus, func() { e.addWebsite("") })
+	add.Importance = widget.LowImportance
+	rows = append(rows, add)
+	e.websiteRows.Objects = rows
+	e.websiteRows.Refresh()
+}
+
+// Empty draft rows have no model representation, so they do not affect dirty state.
+func (e *LoginEditor) websiteValues() []string {
+	var values []string
+	for _, entry := range e.Websites {
+		if entry.Text != "" {
+			values = append(values, entry.Text)
+		}
+	}
+	return values
+}
+
+func (e *LoginEditor) primaryWebsite() string {
+	values := e.websiteValues()
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+func (e *LoginEditor) updateWebsitePreview(download bool) {
+	primary := e.primaryWebsite()
+	host := model.LoginWebsiteHostname(primary)
+	if primary != e.primaryWebsiteURL {
+		// A generation identifies a request's primary URL history: A-to-B-to-A
+		// can start a new A request while the original A request is still pending.
+		// The pending flag only describes the current generation, not URL identity.
+		e.faviconGeneration++
+		e.primaryWebsiteURL = primary
+		e.faviconPending = false
+	}
+	if !strings.EqualFold(host, e.primaryWebsiteHost) {
+		e.primaryWebsiteHost = host
+		e.faviconValue = nil
+		if e.item.Metadata.Favicon != nil && host != "" && strings.EqualFold(host, e.item.Metadata.Favicon.Host) {
+			e.faviconValue = e.item.Metadata.Favicon
+		}
+		if e.favicon != nil {
+			e.favicon.SetFavicon(e.faviconValue)
+		}
+	}
+	if !download || e.faviconValue != nil || e.websiteSettings.Disabled || host == "" {
+		return
+	}
+	if e.faviconPending {
+		return
+	}
+	copy := cloneItem(e.item)
+	if copy.SetLoginWebsites(e.websiteValues()) != nil {
+		return
+	}
+	website, err := model.ParseLoginWebsite(primary)
+	if err != nil || website.URL().Scheme != "https" {
+		return
+	}
+	// An unchanged primary must not trigger a request merely on focus loss.
+	if len(e.initial.websites) > 0 && primary == e.initial.websites[0] {
+		return
+	}
+	e.faviconGeneration++
+	generation := e.faviconGeneration
+	e.faviconPending = true
+	pageURL := *website.URL()
+	ctx := e.websiteContext
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		data, format, err := e.downloadFavicon(ctx, &pageURL, favicon.Options{})
+		fyne.Do(func() {
+			if generation != e.faviconGeneration {
+				return
+			}
+			e.faviconPending = false
+			if err != nil || ctx.Err() != nil {
+				return
+			}
+			e.faviconValue = model.NewFavicon(host, data, format)
+			e.favicon.SetFavicon(e.faviconValue)
+		})
+	}()
+}
+
+func (e *LoginEditor) validateFields() error {
 	titleErr := model.ValidateItemTitle(e.Title.Text)
-	website, websiteErr := model.ParseLoginWebsite(e.Website.Text)
+	website := cloneItem(e.item)
+	websiteErr := website.SetLoginWebsites(e.websiteValues())
 	totpErr := e.validateTOTPSecret(e.TOTPSecret.Text)
 	setFieldError(e.titleError, titleErr)
 	setFieldError(e.websiteError, websiteErr)
 	e.setTOTPError(totpErr)
 	if titleErr != nil {
-		return nil, titleErr
+		return titleErr
 	}
 	if websiteErr != nil {
-		return nil, websiteErr
+		return websiteErr
 	}
-	return website, totpErr
+	return totpErr
 }
 
 func (e *LoginEditor) setTOTPError(err error) {
@@ -395,11 +549,12 @@ func updateTitleSaveButton(button *widget.Button, title string) {
 }
 
 type loginEditorValues struct {
-	title, username, password, website, totp, notes string
-	totpSettings                                    cxf.TOTP
-	passwordMode                                    paw.PasswordMode
-	passwordLength                                  int
-	passwordFormat                                  paw.Format
+	title, username, password, totp, notes string
+	websites                               []string
+	totpSettings                           cxf.TOTP
+	passwordMode                           paw.PasswordMode
+	passwordLength                         int
+	passwordFormat                         paw.Format
 }
 
 // passwordSpecFromField adapts saved settings to the generator's temporary state.

@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	fynetest "fyne.io/fyne/v2/test"
@@ -17,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/favicon"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/test"
@@ -52,7 +56,7 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	require.True(t, editor.Password.strength.Visible())
 	require.Equal(t, "Edit login", editor.headerTitle.Text)
 	require.Nil(t, editor.Title.Validator)
-	require.Nil(t, editor.Website.Validator)
+	require.Nil(t, editor.Websites[0].Validator)
 
 	buttons := map[string]*iconButton{}
 	for _, object := range fynetest.LaidOutObjects(editor.View) {
@@ -88,7 +92,7 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	for index, item := range editor.form.Items {
 		formLabels[index] = item.Text
 	}
-	require.Equal(t, []string{"Title", "Username", "Password", "Website", "Authenticator key", "Notes", ""}, formLabels)
+	require.Equal(t, []string{"Title", "Username", "Password", "Websites", "Authenticator key", "Notes", ""}, formLabels)
 	require.NotContains(t, auditTexts(editor.View), "Tags")
 	addField := findButtonByText(t, editor.customFields.View, "Add field")
 	require.NotNil(t, addField)
@@ -102,9 +106,8 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 func TestFaviconPreviewUsesGlobeForMissingFavicon(t *testing.T) {
 	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
-	editor.Website.FaviconListener(nil)
 	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
-	editor.Website.FaviconListener(&model.Favicon{Host: "example.com"})
+	editor.Websites[0].SetText("")
 	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
 }
 
@@ -129,7 +132,7 @@ func TestLoginEditorUpdatesCredentialsAndPreservesTOTP(t *testing.T) {
 	editor.Title.SetText("GitHub work")
 	editor.Username.SetText("work@example.com")
 	editor.Password.Entry.SetText("new-synthetic-secret")
-	editor.Website.SetText("https://example.org")
+	editor.Websites[0].SetText("https://example.org")
 	editor.Notes.SetText("Updated private note")
 
 	updated, err := editor.UpdatedItem()
@@ -201,7 +204,7 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 		{name: "changed username", title: "GitHub", username: "new@example.com", wantUsername: "new@example.com", wantFieldType: "opaque-login-name"},
 		{name: "cleared username", title: "GitHub", username: "", wantUsername: "", wantFieldType: "opaque-login-name"},
 		{name: "absent username filled", title: "GitHub", username: "new@example.com", absent: true, wantUsername: "new@example.com", wantFieldType: cxf.FieldTypeString},
-		{name: "absent username stays present and empty", title: "GitHub", username: "", absent: true, wantUsername: "", wantFieldType: cxf.FieldTypeString},
+		{name: "absent username stays absent", title: "GitHub", username: "", absent: true, wantUsername: "", wantFieldType: cxf.FieldTypeString},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			fynetest.NewTempApp(t)
@@ -223,9 +226,13 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 			require.NoError(t, err)
 			got, err := model.DecodeCredentials(updated.Credentials)
 			require.NoError(t, err)
-			require.NotNil(t, got.BasicAuth.Username)
-			require.Equal(t, testCase.wantUsername, got.BasicAuth.Username.Value)
-			require.Equal(t, testCase.wantFieldType, got.BasicAuth.Username.FieldType)
+			if testCase.absent && testCase.username == "" {
+				require.Nil(t, got.BasicAuth.Username)
+			} else {
+				require.NotNil(t, got.BasicAuth.Username)
+				require.Equal(t, testCase.wantUsername, got.BasicAuth.Username.Value)
+				require.Equal(t, testCase.wantFieldType, got.BasicAuth.Username.FieldType)
+			}
 			require.Equal(t, "synthetic-secret", got.BasicAuth.Password.Value)
 			require.NotNil(t, got.Note, "unrelated credentials should remain present")
 			require.NotNil(t, got.TOTP, "unrelated credentials should remain present")
@@ -243,6 +250,22 @@ func TestLoginEditorPreservesUsernameMetadata(t *testing.T) {
 }
 
 // TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged checks the component no-op path.
+func TestLoginEditorPasswordOnlyEditPreservesAbsentUsername(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := loginEditorFixture(t)
+	_, index, err := item.BasicAuth()
+	require.NoError(t, err)
+	item.Credentials[index] = test.BasicAuthCredentialFixture(t, "", "synthetic-secret", true)
+	editor := newTestLoginEditor(t, item, false)
+	editor.Password.Entry.SetText("updated-secret")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	credentials, err := model.DecodeCredentials(updated.Credentials)
+	require.NoError(t, err)
+	require.Nil(t, credentials.BasicAuth.Username)
+	require.Equal(t, "updated-secret", credentials.BasicAuth.Password.Value)
+}
+
 func TestLoginEditorPreservesRawNoteCredentialWhenContentIsUnchanged(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
@@ -705,18 +728,18 @@ func TestLoginEditorValidatesTitleAndWebsite(t *testing.T) {
 	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	editor.Title.SetText(" ")
-	editor.Website.SetText("http://example.org")
+	editor.Websites[0].SetText("http://example.org")
 	_, err := editor.UpdatedItem()
 	require.EqualError(t, err, "title is required")
 	require.True(t, editor.titleError.Visible())
 	require.True(t, editor.websiteError.Visible())
 	editor.Title.SetText("GitHub")
 	require.False(t, editor.titleError.Visible())
-	editor.Website.SetText("http://example.org")
+	editor.Websites[0].SetText("http://example.org")
 	_, err = editor.UpdatedItem()
 	require.EqualError(t, err, "website must use HTTPS")
 	require.True(t, editor.websiteError.Visible())
-	editor.Website.SetText("https://example.org")
+	editor.Websites[0].SetText("https://example.org")
 	require.False(t, editor.websiteError.Visible())
 	_, err = editor.UpdatedItem()
 	require.NoError(t, err)
@@ -740,11 +763,211 @@ func TestLoginEditorGolden(t *testing.T) {
 func TestLoginEditorWebsiteIsOptional(t *testing.T) {
 	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
-	editor.Website.SetText("")
+	editor.Websites[0].SetText("")
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
-	require.Empty(t, updated.Scope.URLs[0])
+	require.Empty(t, updated.Scope.URLs)
 	require.True(t, strings.TrimSpace(updated.Title) != "")
+}
+
+func TestLoginEditorMultipleWebsites(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"http://imported.example/path", "https://second.example"}
+	original := cloneItem(item)
+	editor := newTestLoginEditor(t, item, false)
+	require.Equal(t, []string{"http://imported.example/path", "https://second.example"}, editor.websiteValues())
+	require.False(t, editor.IsDirty())
+	fynetest.Tap(findButtonByText(t, editor.websiteRows, "Add website"))
+	require.False(t, editor.IsDirty())
+	editor.Websites[2].SetText("third.example")
+	require.True(t, editor.IsDirty())
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, []string{"http://imported.example/path", "https://second.example", "https://third.example"}, updated.Scope.URLs)
+	require.Equal(t, original, item)
+	editor.Websites[2].SetText("https://second.example")
+	_, err = editor.UpdatedItem()
+	require.ErrorContains(t, err, "duplicate")
+	require.True(t, editor.websiteError.Visible())
+	editor.Websites[2].SetText("")
+	require.False(t, editor.websiteError.Visible())
+	require.False(t, editor.IsDirty())
+}
+
+func TestLoginEditorWebsiteRemovalAndFavicon(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://github.com/original", "https://second.example"}
+	item.Metadata.Favicon = model.NewFavicon("GITHUB.COM", []byte("icon"), "png")
+	editor := newTestLoginEditor(t, item, false)
+	original := item.Metadata.Favicon
+	editor.Websites[1].SetText("https://other.example")
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, updated.Metadata.Favicon)
+	editor.Websites[0].SetText("https://GITHUB.COM/changed")
+	updated, err = editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, original, updated.Metadata.Favicon)
+	remove := func(index int) {
+		row := editor.websiteRows.Objects[index].(*fyne.Container)
+		for _, object := range row.Objects {
+			if button, ok := object.(*iconButton); ok {
+				fynetest.Tap(button)
+				return
+			}
+		}
+		t.Fatal("website remove button missing")
+	}
+	remove(0)
+	updated, err = editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://other.example"}, updated.Scope.URLs)
+	require.Nil(t, updated.Metadata.Favicon)
+	remove(0)
+	require.Len(t, editor.Websites, 1)
+	require.Empty(t, editor.Websites[0].Text)
+	updated, err = editor.UpdatedItem()
+	require.NoError(t, err)
+	require.Empty(t, updated.Scope.URLs)
+	require.Nil(t, updated.Metadata.Favicon)
+	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
+}
+
+func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item, err := model.NewLogin("Test", "", "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{})
+	require.NoError(t, err)
+	type request struct {
+		host   string
+		result chan []byte
+	}
+	requests := make(chan request, 3)
+	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		result := make(chan []byte, 1)
+		requests <- request{host: address.Hostname(), result: result}
+		return <-result, "svg", nil
+	}
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://a.example")
+		editor.Websites[0].FocusLost()
+	})
+	first := <-requests
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://b.example")
+		editor.Websites[0].FocusLost()
+	})
+	second := <-requests
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://a.example")
+		editor.Websites[0].FocusLost()
+	})
+	third := <-requests
+	require.Equal(t, []string{"a.example", "b.example", "a.example"}, []string{first.host, second.host, third.host})
+	requestGeneration, requestPending := loginEditorFaviconRequestState(editor)
+	require.True(t, requestPending)
+	fyne.DoAndWait(func() {
+		editor.addWebsite("https://secondary.example")
+		row := editor.websiteRows.Objects[1].(*fyne.Container)
+		for _, object := range row.Objects {
+			if button, ok := object.(*iconButton); ok {
+				fynetest.Tap(button)
+				break
+			}
+		}
+	})
+	gotGeneration, gotPending := loginEditorFaviconRequestState(editor)
+	require.Equal(t, requestGeneration, gotGeneration, "secondary removal must not replace the primary request")
+	require.Equal(t, requestPending, gotPending, "the applicable primary request remains in flight")
+	latestSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>`)
+	third.result <- latestSVG
+	require.Eventually(t, func() bool {
+		var value *model.Favicon
+		fyne.DoAndWait(func() { value = editor.faviconValue })
+		return value != nil && string(value.Data) == string(latestSVG)
+	}, time.Second, 10*time.Millisecond)
+	first.result <- []byte("stale-a")
+	second.result <- []byte("stale-b")
+	require.Never(t, func() bool {
+		var value *model.Favicon
+		fyne.DoAndWait(func() { value = editor.faviconValue })
+		return value == nil || string(value.Data) != string(latestSVG)
+	}, 200*time.Millisecond, 10*time.Millisecond)
+	var updated *model.Item
+	fyne.DoAndWait(func() { updated, err = editor.UpdatedItem() })
+	require.NoError(t, err)
+	require.Equal(t, latestSVG, updated.Metadata.Favicon.Data)
+}
+
+func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://primary.example", "https://secondary.example"}
+	settings := model.FaviconDownloaderSettings{}
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{FaviconDownloader: settings})
+	require.NoError(t, err)
+	calls := make(chan string, 2)
+	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		calls <- address.Hostname()
+		return nil, "", errors.New("synthetic download failure")
+	}
+	initialGeneration, initialPending := loginEditorFaviconRequestState(editor)
+	fyne.DoAndWait(func() {
+		editor.Websites[0].FocusLost()
+		editor.Websites[1].SetText("https://secondary-changed.example")
+		editor.Websites[1].FocusLost()
+	})
+	gotGeneration, gotPending := loginEditorFaviconRequestState(editor)
+	require.Equal(t, initialGeneration, gotGeneration, "unchanged primary focus and secondary focus must not replace a request")
+	require.Equal(t, initialPending, gotPending)
+	select {
+	case host := <-calls:
+		t.Fatalf("unchanged primary or secondary entry initiated download for %q", host)
+	default:
+	}
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://new-primary.example")
+		editor.Websites[0].FocusLost()
+	})
+	require.Equal(t, "new-primary.example", <-calls)
+	updated, err := editor.UpdatedItem()
+	require.NoError(t, err, "favicon download failure must not prevent saving the Login")
+	require.Equal(t, []string{"https://new-primary.example", "https://secondary-changed.example"}, updated.Scope.URLs)
+
+	disabled, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
+		FaviconDownloader: model.FaviconDownloaderSettings{Disabled: true},
+	})
+	require.NoError(t, err)
+	disabled.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		calls <- address.Hostname()
+		return nil, "", nil
+	}
+	_, disabledPending := loginEditorFaviconRequestState(disabled)
+	fyne.DoAndWait(func() {
+		disabled.Websites[0].SetText("https://new-primary.example")
+		disabled.Websites[0].FocusLost()
+	})
+	_, gotPending = loginEditorFaviconRequestState(disabled)
+	require.False(t, disabledPending)
+	require.False(t, gotPending)
+	select {
+	case host := <-calls:
+		t.Fatalf("disabled downloader initiated request for %q", host)
+	default:
+	}
+}
+
+func loginEditorFaviconRequestState(editor *LoginEditor) (uint64, bool) {
+	var generation uint64
+	var pending bool
+	fyne.DoAndWait(func() {
+		generation = editor.faviconGeneration
+		pending = editor.faviconPending
+	})
+	return generation, pending
 }
 
 func TestLoginEditorSaveButtonIsNative(t *testing.T) {

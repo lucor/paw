@@ -277,6 +277,8 @@ func TestEntryDetailCredentialsAndActions(t *testing.T) {
 		}
 	}
 	require.NotContains(t, auditTexts(view), "synthetic-secret")
+	require.Contains(t, auditTexts(view), "Website")
+	require.NotContains(t, auditTexts(view), "Websites")
 	require.Contains(t, buttons, "Copy Website")
 	require.Contains(t, buttons, "Copy Notes")
 	require.Contains(t, buttons, "Open website")
@@ -327,7 +329,7 @@ func TestEntryDetailCredentialsAndActions(t *testing.T) {
 func TestDetailWebsiteCopiesUnopenableAddress(t *testing.T) {
 	test.NewTempApp(t)
 	const address = "ftp://example.com/archive"
-	view := detailWebsite(address)
+	view := detailWebsiteRow(address)
 	test.NewTempWindow(t, view)
 	var copyButton *iconButton
 	for _, object := range test.LaidOutObjects(view) {
@@ -339,6 +341,92 @@ func TestDetailWebsiteCopiesUnopenableAddress(t *testing.T) {
 	require.NotNil(t, copyButton)
 	test.Tap(copyButton)
 	require.Equal(t, address, fyne.CurrentApp().Clipboard().Content())
+}
+
+func TestEntryDetailWebsiteGroupingAndActions(t *testing.T) {
+	t.Run("no websites", func(t *testing.T) {
+		test.NewTempApp(t)
+		item := detailFixture(t)
+		item.Scope.URLs = []string{}
+		window := test.NewTempWindow(t, nil)
+		view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{})
+		require.NoError(t, err)
+		window.SetContent(view)
+		texts := auditTexts(view)
+		require.NotContains(t, texts, "Website")
+		require.NotContains(t, texts, "Websites")
+	})
+
+	t.Run("multiple and historical websites", func(t *testing.T) {
+		test.NewTempApp(t)
+		item := detailFixture(t)
+		item.Scope.URLs = []string{
+			"https://example.com/a/very/long/path/that/wraps/on/a/narrow/window",
+			"http://legacy.example/login",
+			"ftp://archive.example/file",
+		}
+		window := test.NewTempWindow(t, nil)
+		view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{})
+		require.NoError(t, err)
+		window.SetContent(view)
+		window.Resize(fyne.NewSize(320, 760))
+		texts := auditTexts(view)
+		require.Equal(t, 1, countDetailText(texts, "Websites"))
+		require.Zero(t, countDetailText(texts, "Website"))
+
+		var links []*widget.Hyperlink
+		var copyButtons []*iconButton
+		var openButtons []*iconButton
+		for _, object := range test.LaidOutObjects(view) {
+			switch value := object.(type) {
+			case *widget.Hyperlink:
+				links = append(links, value)
+			case *iconButton:
+				switch value.AccessibilityLabel() {
+				case "Copy Website":
+					copyButtons = append(copyButtons, value)
+				case "Open website":
+					openButtons = append(openButtons, value)
+				}
+			}
+		}
+		require.Len(t, links, 2)
+		require.Equal(t, item.Scope.URLs[:2], []string{links[0].URL.String(), links[1].URL.String()})
+		require.Equal(t, fyne.TextWrapBreak, links[0].Wrapping)
+		require.LessOrEqual(t, links[0].Size().Width, window.Canvas().Size().Width)
+		require.Len(t, copyButtons, 3)
+		require.Len(t, openButtons, 2)
+		for index, button := range copyButtons {
+			test.Tap(button)
+			require.Equal(t, item.Scope.URLs[index], fyne.CurrentApp().Clipboard().Content())
+		}
+
+		historicalWindow := test.NewTempWindow(t, nil)
+		historical, err := NewEntryDetail(context.Background(), item, historicalWindow, EntryDetailOptions{Historical: true})
+		require.NoError(t, err)
+		historicalWindow.SetContent(historical)
+		historicalTexts := auditTexts(historical)
+		require.Equal(t, 1, countDetailText(historicalTexts, "Websites"))
+		var historicalLinks []*widget.Hyperlink
+		for _, object := range test.LaidOutObjects(historical) {
+			if link, ok := object.(*widget.Hyperlink); ok {
+				historicalLinks = append(historicalLinks, link)
+			}
+		}
+		require.Len(t, historicalLinks, 2)
+		require.Equal(t, item.Scope.URLs[:2], []string{historicalLinks[0].URL.String(), historicalLinks[1].URL.String()})
+		require.Contains(t, historicalTexts, item.Scope.URLs[2])
+	})
+}
+
+func countDetailText(texts []string, value string) int {
+	count := 0
+	for _, text := range texts {
+		if text == value {
+			count++
+		}
+	}
+	return count
 }
 
 func TestEntryDetailPasswordAndNote(t *testing.T) {

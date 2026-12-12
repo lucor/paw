@@ -113,8 +113,13 @@ func loginWebsiteHostname(urls []string) string {
 	if len(urls) == 0 {
 		return ""
 	}
+	return LoginWebsiteHostname(urls[0])
+}
+
+// LoginWebsiteHostname returns the hostname parsed from a stored website value.
+func LoginWebsiteHostname(value string) string {
 	website := paw.NewLoginURL()
-	if err := website.Set(urls[0]); err != nil {
+	if value == "" || website.Set(value) != nil {
 		return ""
 	}
 	return website.URL().Hostname()
