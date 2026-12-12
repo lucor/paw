@@ -36,7 +36,6 @@ func HandleNativeMessage(s *storage.FileStorage) {
 		&messaging.ListItemsVaultHandler{Storage: s},
 		&messaging.GetTLDPlusOneHandler{},
 		&messaging.GetLoginItemHandler{Storage: s},
-		&messaging.GetAppStateHandler{Storage: s},
 	)
 	slog.Debug("starting native messaging listener", "component", "browser")
 	err := m.Handle(os.Stdout, os.Stdin)

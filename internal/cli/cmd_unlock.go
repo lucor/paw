@@ -58,16 +58,16 @@ func (cmd *UnlockCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 	if c.IsSet("lifetime") {
 		cmd.life = c.Duration("lifetime")
 	} else {
-		state, err := cmd.storage.LoadAppState()
+		settings, err := cmd.storage.ReadSettings()
 		if err != nil {
-			return ctx, fmt.Errorf("load application state: %w", err)
+			return ctx, fmt.Errorf("load settings: %w", err)
 		}
-		if state.Settings.AutoLock == model.AutoLockNever {
+		if settings.AutoLock == model.AutoLockNever {
 			cmd.life = 0
 		} else {
-			life, ok := model.AutoLockDuration(state.Settings.AutoLock)
+			life, ok := model.AutoLockDuration(settings.AutoLock)
 			if !ok {
-				return ctx, fmt.Errorf("unsupported AutoLock setting %q", state.Settings.AutoLock)
+				return ctx, fmt.Errorf("unsupported AutoLock setting %q", settings.AutoLock)
 			}
 			cmd.life = life
 		}

@@ -36,12 +36,12 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	state.Settings.DeviceName = "Initial device"
+	settings := model.NewDefaultSettings()
+	settings.DeviceName = "Initial device"
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	view := NewSettingsView(state, store, window)
+	view := NewSettingsView(settings, store, window)
 	window.SetContent(view.View)
 	window.Resize(fyne.NewSize(430, 926))
 
@@ -69,37 +69,37 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	require.NotNil(t, deviceName)
 	require.Equal(t, "Initial device", deviceName.Text)
 	deviceName.SetText("My device")
-	require.Equal(t, "My device", state.Settings.DeviceName)
+	require.Equal(t, "My device", settings.DeviceName)
 	deviceName.SetText("   ")
 	require.Error(t, deviceName.Validate())
-	require.Equal(t, "My device", state.Settings.DeviceName)
+	require.Equal(t, "My device", settings.DeviceName)
 	deviceName.SetText(strings.Repeat("x", 201))
 	require.Error(t, deviceName.Validate())
-	require.Equal(t, "My device", state.Settings.DeviceName)
+	require.Equal(t, "My device", settings.DeviceName)
 	require.Len(t, selects, 3)
 	require.Len(t, steppers, 3)
 	require.NotNil(t, view.BackButton)
 
 	test.Tap(favicon)
-	require.True(t, state.Settings.FaviconDownloader.Disabled)
+	require.True(t, settings.FaviconDownloader.Disabled)
 	test.Tap(estimator)
-	require.True(t, state.Settings.PasswordEstimatorDisabled)
+	require.True(t, settings.PasswordEstimatorDisabled)
 	for _, selectWidget := range selects {
 		if len(selectWidget.Options) == 2 {
 			selectWidget.SetSelected(startupVaultChooseLabel)
 		}
 	}
 	test.Tap(steppers[0])
-	require.Equal(t, model.StartupVaultChooseAtStartup, state.Settings.StartupVault)
-	require.Equal(t, paw.PassphrasePasswordDefaultLength+1, state.Settings.Password.Passphrase.DefaultLength)
-	persisted, err := store.LoadAppState()
+	require.Equal(t, model.StartupVaultChooseAtStartup, settings.StartupVault)
+	require.Equal(t, paw.PassphrasePasswordDefaultLength+1, settings.Password.Passphrase.DefaultLength)
+	persisted, err := store.LoadSettings()
 	require.NoError(t, err)
-	require.Equal(t, state.Settings, persisted.Settings)
-	require.True(t, persisted.Settings.PasswordEstimatorDisabled)
+	require.Equal(t, settings, persisted)
+	require.True(t, persisted.PasswordEstimatorDisabled)
 	test.Tap(estimator)
-	persisted, err = store.LoadAppState()
+	persisted, err = store.LoadSettings()
 	require.NoError(t, err)
-	require.False(t, persisted.Settings.PasswordEstimatorDisabled)
+	require.False(t, persisted.PasswordEstimatorDisabled)
 
 	texts := auditTexts(view.View)
 	require.Contains(t, texts, "Settings")
@@ -115,13 +115,13 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 func TestSettingsPasswordLengthSteppersUseSharedMaximums(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	state.Settings.Password.Passphrase.DefaultLength = paw.PassphrasePasswordMaxLength
-	state.Settings.Password.Pin.DefaultLength = paw.PinPasswordMaxLength
-	state.Settings.Password.Random.DefaultLength = paw.RandomPasswordMaxLength
+	settings := model.NewDefaultSettings()
+	settings.Password.Passphrase.DefaultLength = paw.PassphrasePasswordMaxLength
+	settings.Password.Pin.DefaultLength = paw.PinPasswordMaxLength
+	settings.Password.Random.DefaultLength = paw.RandomPasswordMaxLength
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	view := NewSettingsView(state, nil, window)
+	view := NewSettingsView(settings, nil, window)
 	window.SetContent(view.View)
 	var plusButtons []*widget.Button
 	for _, object := range test.LaidOutObjects(view.View) {
@@ -138,15 +138,15 @@ func TestSettingsPasswordLengthSteppersUseSharedMaximums(t *testing.T) {
 func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	require.Equal(t, model.DefaultTheme, state.Settings.Theme)
-	require.Equal(t, model.DefaultStartupVault, state.Settings.StartupVault)
+	settings := model.NewDefaultSettings()
+	require.Equal(t, model.DefaultTheme, settings.Theme)
+	require.Equal(t, model.DefaultStartupVault, settings.StartupVault)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	view := NewSettingsView(state, store, window)
+	view := NewSettingsView(settings, store, window)
 
 	var selects []*widget.Select
 	for _, object := range test.LaidOutObjects(view.View) {
@@ -169,20 +169,20 @@ func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	require.NotNil(t, appearance)
 	startup.SetSelected(startupVaultChooseLabel)
 	appearance.SetSelected(settingsThemeDarkLabel)
-	require.Equal(t, model.StartupVaultChooseAtStartup, state.Settings.StartupVault)
-	require.Equal(t, model.ThemeDark, state.Settings.Theme)
+	require.Equal(t, model.StartupVaultChooseAtStartup, settings.StartupVault)
+	require.Equal(t, model.ThemeDark, settings.Theme)
 }
 
 func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
+	settings := model.NewDefaultSettings()
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	view := NewSettingsView(state, store, window)
+	view := NewSettingsView(settings, store, window)
 
 	var autoLock *widget.Select
 	for _, object := range test.LaidOutObjects(view.View) {
@@ -194,7 +194,7 @@ func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 	}
 	require.NotNil(t, autoLock)
 	autoLock.SetSelected("1 minute")
-	require.Equal(t, model.AutoLockOneMinute, state.Settings.AutoLock)
+	require.Equal(t, model.AutoLockOneMinute, settings.AutoLock)
 }
 
 func TestSettingsTypographyFollowsSelectedTheme(t *testing.T) {
@@ -203,11 +203,11 @@ func TestSettingsTypographyFollowsSelectedTheme(t *testing.T) {
 	installPawTheme(model.ThemeLight)
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
+	settings := model.NewDefaultSettings()
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	view := NewSettingsView(state, store, window)
+	view := NewSettingsView(settings, store, window)
 	window.SetContent(view.View)
 	window.Resize(fyne.NewSize(430, 926))
 	window.Show()

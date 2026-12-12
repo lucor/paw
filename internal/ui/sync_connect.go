@@ -465,7 +465,7 @@ func (a *app) openSyncConnect(clone bool) {
 	if a.main != nil {
 		previousMainContent = a.main.Content
 	}
-	deviceName := a.state.Settings.DeviceName
+	deviceName := a.settings.DeviceName
 	run := &syncConnectRun{
 		deviceName:              deviceName,
 		ctx:                     ctx,
@@ -1676,9 +1676,9 @@ func (a *app) cleanupFailedClone(run *syncConnectRun, session *pawsync.Session) 
 				a.main.Content = run.previousMainContent
 				a.main.Refresh()
 				a.setWindowTitle()
-				if a.state != nil && a.state.Settings != nil {
-					a.state.Settings.LastVaultID = run.previousVaultID
-					if err := a.storage.StoreAppState(a.state); err != nil {
+				if a.settings != nil {
+					a.settings.LastVaultID = run.previousVaultID
+					if err := a.storage.StoreSettings(a.settings); err != nil {
 						slog.Warn("could not restore last used vault after Clone", "component", "ui.sync", "error", err)
 					}
 				}

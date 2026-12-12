@@ -46,7 +46,7 @@ const (
 	filesDirectoryName      = "files"
 	vaultMetadataFileName   = "metadata.json"
 	clonePendingFileName    = "clone-pending"
-	appStateFileName        = "paw.json"
+	settingsFileName        = "paw.json"
 	lockFileName            = "paw.lock"
 	storageLockFileName     = "storage.lock"
 	logFileName             = "paw.log"

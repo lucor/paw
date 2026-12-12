@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
@@ -54,14 +53,14 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	login, err := model.NewLogin("test login", "test-user", loginPassword, model.PasswordSettings{})
 	require.NoError(t, err)
 	require.NoError(t, storage.StoreItem(vault, login))
-	state := &model.AppState{Modified: time.Now().UTC(), Settings: model.NewDefaultSettings()}
-	state.Settings.DeviceName = "Test device"
-	state.Settings.FaviconDownloader.Disabled = true
-	state.Settings.Password.Random.DefaultLength = 24
-	require.NoError(t, storage.StoreAppState(state))
-	loadedState, err := reopened.LoadAppState()
+	settings := model.NewDefaultSettings()
+	settings.DeviceName = "Test device"
+	settings.FaviconDownloader.Disabled = true
+	settings.Password.Random.DefaultLength = 24
+	require.NoError(t, storage.StoreSettings(settings))
+	loadedSettings, err := reopened.LoadSettings()
 	require.NoError(t, err)
-	require.Equal(t, state, loadedState)
+	require.Equal(t, settings, loadedSettings)
 	vaults, err := reopened.Vaults()
 	require.NoError(t, err)
 	require.Contains(t, vaults, model.VaultInfo{ID: id, Name: name, Appearance: appearance})

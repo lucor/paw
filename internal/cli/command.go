@@ -55,11 +55,11 @@ func (base *command) generatorSettings() (model.PasswordGeneratorSettings, error
 	if base.storage == nil {
 		return model.NewDefaultSettings().Password, nil
 	}
-	state, err := base.storage.ReadAppState()
+	settings, err := base.storage.ReadSettings()
 	if err != nil {
 		return model.PasswordGeneratorSettings{}, err
 	}
-	return state.Settings.Password, nil
+	return settings.Password, nil
 }
 
 type pawCommand interface {

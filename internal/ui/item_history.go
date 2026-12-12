@@ -167,12 +167,6 @@ func (a *app) restoreItemHistory(itemID string, index int, expected model.Histor
 		if a.audit != nil {
 			a.audit.MarkStale()
 		}
-		if a.state != nil {
-			a.state.Modified = time.Unix(int64(now), 0).UTC()
-			if err := a.storage.StoreAppState(a.state); err != nil {
-				dialog.ShowError(err, a.win)
-			}
-		}
 		if err := a.reconcileSSHKeyAgent(current, restored); err != nil {
 			log.Println(err)
 		}

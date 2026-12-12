@@ -455,8 +455,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	test.Tap(sshEditor.RevealPrivateButton)
 	capture("edit-ssh-key-private-revealed", sshEditor.View)
 
-	appState := &model.AppState{Settings: model.NewDefaultSettings()}
-	settings := NewSettingsView(appState, nil, window)
+	settings := NewSettingsView(model.NewDefaultSettings(), nil, window)
 	capture("settings", settings.View)
 	for _, object := range test.LaidOutObjects(settings.View) {
 		if scroll, ok := object.(*container.Scroll); ok {

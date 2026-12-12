@@ -22,7 +22,7 @@ func TestCreateVaultEndToEnd(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	a := &app{
 		win: window, storage: store,
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),
 	}

@@ -272,11 +272,14 @@ func TestAddScriptedItems(t *testing.T) {
 
 func TestAddGeneratedPasswordsUsePersistedSettingsAndMetadata(t *testing.T) {
 	base, vault := addTestCommand(t)
-	state, err := base.storage.ReadAppState()
+	settings, err := base.storage.ReadSettings()
 	require.NoError(t, err)
-	state.Settings.Password.Random.DefaultLength = 27
-	state.Settings.Password.Random.DefaultFormat = paw.UppercaseFormat | paw.DigitsFormat
-	require.NoError(t, base.storage.StoreAppState(state))
+	settings.Password.Random.DefaultLength = 27
+	settings.Password.Random.DefaultFormat = paw.UppercaseFormat | paw.DigitsFormat
+	require.NoError(t, base.storage.StoreSettings(settings))
+	settingsPath := filepath.Join(base.storage.Root(), "paw.json")
+	settingsBefore, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
 
 	for _, testCase := range []struct {
 		name string
@@ -305,6 +308,9 @@ func TestAddGeneratedPasswordsUsePersistedSettingsAndMetadata(t *testing.T) {
 			require.Equal(t, paw.UppercaseFormat|paw.DigitsFormat, settings.Format)
 		})
 	}
+	settingsAfter, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
+	require.Equal(t, settingsBefore, settingsAfter, "adding items must not rewrite settings")
 }
 
 func TestEditGeneratedPasswordUsesPersistedSettingsAndMetadata(t *testing.T) {
@@ -312,12 +318,12 @@ func TestEditGeneratedPasswordUsesPersistedSettingsAndMetadata(t *testing.T) {
 	item, err := model.NewPassword("Stored", "old-value", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	require.NoError(t, base.storage.StoreItem(vault, item))
-	state, err := base.storage.ReadAppState()
+	settings, err := base.storage.ReadSettings()
 	require.NoError(t, err)
-	state.Settings.Password.Random.DefaultLength = 31
-	state.Settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.SymbolsFormat
-	require.NoError(t, base.storage.StoreAppState(state))
-	base.passwordSettings = &state.Settings.Password
+	settings.Password.Random.DefaultLength = 31
+	settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.SymbolsFormat
+	require.NoError(t, base.storage.StoreSettings(settings))
+	base.passwordSettings = &settings.Password
 	base.prompter = testInteractivePrompter(t, "y\n2\n\n\n")
 	cmd := &EditCmd{command: base, itemPath: itemPath{itemType: model.PasswordItemType}}
 	err = cmd.editPassword(item)
@@ -331,10 +337,10 @@ func TestEditGeneratedPasswordUsesPersistedSettingsAndMetadata(t *testing.T) {
 	require.NoError(t, err)
 	auth, _, err := loaded.BasicAuth()
 	require.NoError(t, err)
-	settings := model.PasswordSettingsFromField(auth.Password)
-	require.Equal(t, paw.RandomPassword, settings.Mode)
-	require.Equal(t, 31, settings.Length)
-	require.Equal(t, paw.LowercaseFormat|paw.SymbolsFormat, settings.Format)
+	passwordSettings := model.PasswordSettingsFromField(auth.Password)
+	require.Equal(t, paw.RandomPassword, passwordSettings.Mode)
+	require.Equal(t, 31, passwordSettings.Length)
+	require.Equal(t, paw.LowercaseFormat|paw.SymbolsFormat, passwordSettings.Format)
 	require.NotEqual(t, "old-value", auth.Password.Value)
 }
 

@@ -401,7 +401,7 @@ func newHistoryAppFixture(t *testing.T) (*app, fyne.Window, *storage.FileStorage
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(widget.NewLabel("Vault")),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		unlockedVault: map[string]*model.Vault{vault.Accounts[0].ID: vault},
 		vault:         vault,

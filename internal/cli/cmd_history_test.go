@@ -6,6 +6,8 @@ package cli
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +138,13 @@ func TestItemHistoryRestoreUsesNewestFirstIndexAndConfirms(t *testing.T) {
 
 	base.prompter = historyPrompter(t, "y\n")
 	base.now = func() time.Time { return time.Unix(300, 0).UTC() }
+	settings, err := store.ReadSettings()
+	require.NoError(t, err)
+	settings.Theme = model.ThemeDark
+	require.NoError(t, store.StoreSettings(settings))
+	settingsPath := filepath.Join(store.Root(), "paw.json")
+	settingsBefore, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
 	restored, diagnostics, err := executeSubcommand(t, []string{"history", "restore", path, "0"}, newHistoryCommand, base, "")
 	require.NoError(t, err)
 	require.Empty(t, restored)
@@ -149,6 +158,9 @@ func TestItemHistoryRestoreUsesNewestFirstIndexAndConfirms(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, currentHistory.Entries, 3)
 	require.Equal(t, "Current", currentHistory.Entries[2].Item.Title)
+	settingsAfter, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
+	require.Equal(t, settingsBefore, settingsAfter, "restoring history must not rewrite settings")
 }
 
 func TestHistoryRestoreUpdatesSSHAgentKeys(t *testing.T) {

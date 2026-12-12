@@ -248,10 +248,6 @@ func (cmd *historyCmd) restore(index int, yes bool) error {
 			return nil
 		}
 	}
-	appState, err := cmd.storage.LoadAppState()
-	if err != nil {
-		return err
-	}
 	now := cmd.now().UTC()
 	restored, changed, err := cmd.storage.RestoreItem(vault, item.ID, storedIndex, &entry, uint64(now.Unix()))
 	if err != nil {
@@ -275,10 +271,6 @@ func (cmd *historyCmd) restore(index int, yes bool) error {
 		if warningErr == nil {
 			warningErr = addWarningErr
 		}
-	}
-	appState.Modified = now
-	if err := cmd.storage.StoreAppState(appState); err != nil {
-		return err
 	}
 	return warningErr
 }

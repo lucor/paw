@@ -163,8 +163,8 @@ func (a *app) makeSSHKeyEditView(original *model.Item, isNew bool) fyne.CanvasOb
 		save()
 	}
 	settings := model.NewDefaultSettings()
-	if a.state != nil && a.state.Settings != nil {
-		settings = a.state.Settings
+	if a.settings != nil {
+		settings = a.settings
 	}
 	editor.GeneratePassphraseButton.OnTapped = func() {
 		password := binding.NewString()
@@ -180,8 +180,8 @@ func (a *app) makeSSHKeyEditView(original *model.Item, isNew bool) fyne.CanvasOb
 
 func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObject {
 	settings := model.NewDefaultSettings()
-	if a.state != nil && a.state.Settings != nil {
-		settings = a.state.Settings
+	if a.settings != nil {
+		settings = a.settings
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.detailCancel = cancel
@@ -259,8 +259,8 @@ func (a *app) makePasswordEditView(original *model.Item, isNew bool) fyne.Canvas
 	}
 	editor.GenerateButton.OnTapped = func() {
 		settings := model.NewDefaultSettings()
-		if a.state != nil && a.state.Settings != nil {
-			settings = a.state.Settings
+		if a.settings != nil {
+			settings = a.settings
 		}
 		password := binding.NewString()
 		password.AddListener(binding.NewDataListener(func() {
@@ -359,11 +359,6 @@ func (a *app) saveEditedItem(item *model.Item, isNew bool) {
 	if a.audit != nil {
 		a.audit.MarkStale()
 	}
-	a.state.Modified = time.Unix(int64(now), 0).UTC()
-	if err := a.storage.StoreAppState(a.state); err != nil {
-		dialog.ShowError(err, a.win)
-		return
-	}
 	a.refreshCurrentView()
 	a.showItemView(item)
 }
@@ -461,11 +456,6 @@ func (a *app) deleteItem(original *model.Item) {
 		}
 		if err := a.removeSSHKeyFromAgent(original); err != nil {
 			log.Println(err)
-		}
-		a.state.Modified = time.Now().UTC()
-		if err := a.storage.StoreAppState(a.state); err != nil {
-			dialog.ShowError(err, a.win)
-			return
 		}
 		a.refreshCurrentView()
 		a.showCurrentVaultView()

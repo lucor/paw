@@ -4,6 +4,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -239,6 +241,8 @@ func TestAPIKeyApplicationCreateEditHistoryAndRestore(t *testing.T) {
 	restoredCustomFields, err := restored.CustomFields()
 	require.NoError(t, err)
 	require.Equal(t, " acct-42 \n", restoredCustomFields[0].Credential.Fields[0].Value)
+	_, err = os.Stat(filepath.Join(store.Root(), "paw.json"))
+	require.True(t, os.IsNotExist(err), "creating, editing, and restoring an item must not create settings")
 }
 
 func TestAPIKeyApplicationDetailSecretAndLock(t *testing.T) {
@@ -331,6 +335,8 @@ func TestAPIKeyApplicationDeleteConfirmation(t *testing.T) {
 	})
 	require.NotNil(t, list)
 	require.Zero(t, itemCount, "the API keys list is empty after deletion")
+	_, err = os.Stat(filepath.Join(store.Root(), "paw.json"))
+	require.True(t, os.IsNotExist(err), "deleting an item must not create settings")
 }
 
 func newFunctionalVaultApp(t *testing.T) (*app, fyne.Window, *storage.FileStorage, *model.Vault) {
@@ -344,7 +350,7 @@ func newFunctionalVaultApp(t *testing.T) (*app, fyne.Window, *storage.FileStorag
 	application := &app{
 		win:           window,
 		main:          container.NewVScroll(widget.NewLabel("Vault")),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		unlockedVault: map[string]*model.Vault{vault.Accounts[0].ID: vault},
 		vault:         vault,

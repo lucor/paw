@@ -314,14 +314,16 @@ func TestLoginEditorAddsTOTPUsingStandardDefaults(t *testing.T) {
 
 func TestLegacyTOTPPreferencesDoNotAffectNewAuthenticatorDefaults(t *testing.T) {
 	fynetest.NewTempApp(t)
-	var state model.AppState
-	require.NoError(t, json.Unmarshal([]byte(`{"settings":{"totp":{"hash":"SHA256","digits":8,"interval":45}}}`), &state))
-	require.NotNil(t, state.Settings)
+	var persisted struct {
+		Settings *model.Settings `json:"settings"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"settings":{"totp":{"hash":"SHA256","digits":8,"interval":45}}}`), &persisted))
+	require.NotNil(t, persisted.Settings)
 	item, err := model.NewLogin("GitHub", "dev@example.com", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{
 		IsNew:             true,
-		FaviconDownloader: state.Settings.FaviconDownloader,
+		FaviconDownloader: persisted.Settings.FaviconDownloader,
 	})
 	require.NoError(t, err)
 	editor.Title.SetText("GitHub")

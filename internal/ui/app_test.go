@@ -117,7 +117,7 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(nil),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),
@@ -125,6 +125,9 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 		client:        client,
 	}
 	a.setVaultView(first, first.Accounts[0].ID)
+	persistedSettings, err := store.ReadSettings()
+	require.NoError(t, err)
+	require.Equal(t, first.Accounts[0].ID, persistedSettings.LastVaultID)
 	a.setVaultView(second, second.Accounts[0].ID)
 	a.setVaultView(first, first.Accounts[0].ID)
 
@@ -167,7 +170,7 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 			a := &app{
 				win:           window,
 				main:          container.NewVScroll(nil),
-				state:         &model.AppState{Settings: model.NewDefaultSettings()},
+				settings:      model.NewDefaultSettings(),
 				storage:       store,
 				filter:        make(map[string]*vaultFilterOptions),
 				unlockedVault: make(map[string]*model.Vault),
@@ -211,7 +214,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(nil),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),
@@ -271,7 +274,7 @@ func TestVaultLocksRevokeGUIAgentAuthorizations(t *testing.T) {
 			a := &app{
 				win:           window,
 				main:          container.NewScroll(widget.NewLabel("main")),
-				state:         &model.AppState{Settings: model.NewDefaultSettings()},
+				settings:      model.NewDefaultSettings(),
 				storage:       store,
 				unlockedVault: map[string]*model.Vault{"vault": {}},
 				vault:         &model.Vault{},
@@ -322,7 +325,7 @@ func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(nil),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),
@@ -419,10 +422,10 @@ func TestFirstRunUsesAddVaultAndReturnsFromCreateAndRestore(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	state.Settings.StartupVault = model.StartupVaultLastUsed
-	state.Settings.LastVaultID = "previously-used"
-	application := &app{win: window, storage: store, state: state}
+	settings := model.NewDefaultSettings()
+	settings.StartupVault = model.StartupVaultLastUsed
+	settings.LastVaultID = "previously-used"
+	application := &app{win: window, storage: store, settings: settings}
 	application.main = application.makeApp()
 	window.SetContent(application.main)
 	window.Show()
@@ -494,9 +497,9 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	test.CreateVault(t, store, "First", model.DefaultVaultAppearance())
 	last := test.CreateVault(t, store, "Last", model.DefaultVaultAppearance())
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	state.Settings.LastVaultID = last.Accounts[0].ID
-	application := &app{win: window, storage: store, state: state}
+	settings := model.NewDefaultSettings()
+	settings.LastVaultID = last.Accounts[0].ID
+	application := &app{win: window, storage: store, settings: settings}
 	content := application.makeApp()
 
 	var unlock *UnlockVault
@@ -536,7 +539,7 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	}
 	require.NotNil(t, chooseAnother, "auto-lock should offer the selector when multiple vaults exist")
 	fynetest.Tap(chooseAnother)
-	require.Equal(t, last.Accounts[0].ID, state.Settings.LastVaultID)
+	require.Equal(t, last.Accounts[0].ID, settings.LastVaultID)
 	require.Nil(t, application.vault)
 	require.Empty(t, application.unlockedVault)
 
@@ -566,9 +569,9 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, selectorCount, "repeated selection should replace, not stack, the selector")
-	require.Equal(t, last.Accounts[0].ID, state.Settings.LastVaultID)
+	require.Equal(t, last.Accounts[0].ID, settings.LastVaultID)
 
-	state.Settings.LastVaultID = "missing"
+	settings.LastVaultID = "missing"
 	content = application.makeApp()
 	var selectorFound bool
 	for _, object := range fynetest.LaidOutObjects(content) {

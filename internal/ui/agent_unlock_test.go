@@ -291,7 +291,7 @@ func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne
 	application := &app{
 		win:           window,
 		main:          container.NewVScroll(previousMainContent),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		unlockedVault: map[string]*model.Vault{currentVault.Accounts[0].ID: currentVault},
 		agentSessions: make(map[string]string),

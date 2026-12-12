@@ -15,11 +15,11 @@ import (
 
 // runClone receives a vault from a peer and creates a local copy.
 func (cmd *SyncCmd) runClone(ctx context.Context) (result error) {
-	state, err := cmd.storage.LoadAppState()
+	settings, err := cmd.storage.LoadSettings()
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
-	host := state.Settings.DeviceName
+	host := settings.DeviceName
 	var manager pawsync.Manager
 	session, err := manager.StartClone(ctx, cmd.storage, host, cmd.link == "")
 	if err != nil {

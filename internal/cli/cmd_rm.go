@@ -60,11 +60,6 @@ func (cmd *RemoveCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 func (cmd *RemoveCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	base := cmd.command
 	s := base.storage
-	appState, err := s.LoadAppState()
-	if err != nil {
-		return err
-	}
-
 	key, err := cmd.loadVaultKey(cmd.vaultName, cmd.sessionID)
 	if err != nil {
 		return err
@@ -124,11 +119,5 @@ func (cmd *RemoveCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		warningErr = base.Warnf("could not remove SSH key from the agent: %v\n", agentRemovalErr)
 	}
 
-	now := base.now().UTC()
-	appState.Modified = now
-	err = s.StoreAppState(appState)
-	if err != nil {
-		return err
-	}
 	return warningErr
 }

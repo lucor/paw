@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	urfave "github.com/urfave/cli/v3"
 	"go.lucor.dev/cxf"
@@ -302,11 +301,11 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 // Run loads, updates, and stores a CXF item.
 func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	s := cmd.storage
-	appState, err := s.LoadAppState()
+	settings, err := s.ReadSettings()
 	if err != nil {
 		return err
 	}
-	cmd.passwordSettings = &appState.Settings.Password
+	cmd.passwordSettings = &settings.Password
 	var key *paw.Key
 	if cmd.apiKey.stdin || cmd.creditCard.hasStdin() || cmd.wifi.passphraseStdin {
 		info, resolveErr := cmd.resolveVaultInfo(cmd.vaultName)
@@ -405,10 +404,6 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 		if warningErr == nil {
 			warningErr = addWarningErr
 		}
-	}
-	appState.Modified = time.Unix(int64(now), 0).UTC()
-	if err := s.StoreAppState(appState); err != nil {
-		return err
 	}
 	return warningErr
 }

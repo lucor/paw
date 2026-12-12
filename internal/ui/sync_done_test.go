@@ -120,7 +120,7 @@ func TestSyncDoneRefreshesVaultItems(t *testing.T) {
 		storage:       store,
 		vault:         vault,
 		vaultID:       vaultID,
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: map[string]*model.Vault{vaultID: vault},
 		syncRun:       run,

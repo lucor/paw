@@ -6,6 +6,8 @@ package cli
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,6 +50,8 @@ func TestRemoveWithYesNeedsNoTerminalAndProducesNoOutput(t *testing.T) {
 	require.NoError(t, err)
 	_, err = loaded.FindItem("Memo", model.NoteItemType)
 	require.Error(t, err)
+	_, err = os.Stat(filepath.Join(base.storage.Root(), "paw.json"))
+	require.True(t, os.IsNotExist(err), "deleting an item must not create settings")
 }
 
 func TestRemoveConfirmationAndCancellation(t *testing.T) {

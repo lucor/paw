@@ -63,7 +63,7 @@ func TestNoteEditSavePersistsUnchangedRawCredentialAndShowsDetail(t *testing.T) 
 		storage:       store,
 		vault:         vault,
 		vaultID:       vault.Accounts[0].ID,
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		main:          container.NewScroll(nil),
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),

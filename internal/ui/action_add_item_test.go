@@ -30,10 +30,10 @@ func TestAddPasswordItemOpensGenerator(t *testing.T) {
 	vault, err := model.NewVault(key, "Personal")
 	require.NoError(t, err)
 	application := &app{
-		win:   window,
-		main:  nil,
-		state: &model.AppState{Settings: model.NewDefaultSettings()},
-		vault: vault,
+		win:      window,
+		main:     nil,
+		settings: model.NewDefaultSettings(),
+		vault:    vault,
 	}
 	application.addItem(model.PasswordItemType)
 
@@ -104,8 +104,8 @@ func TestLoginEditorSettingsActionOpensTOTPDialog(t *testing.T) {
 				require.NoError(t, err)
 			}
 			application := &app{
-				win:   window,
-				state: &model.AppState{Settings: model.NewDefaultSettings()},
+				win:      window,
+				settings: model.NewDefaultSettings(),
 			}
 			view := application.makeLoginEditView(item, isNew)
 			window.SetContent(view)

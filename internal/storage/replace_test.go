@@ -138,10 +138,10 @@ func TestFileStorageRootRejectsSymlinkEscape(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	if err := store.root.Symlink(filepath.Join(target, "sentinel"), appStateFileName); err != nil {
+	if err := store.root.Symlink(filepath.Join(target, "sentinel"), settingsFileName); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	_, err = store.LoadAppState()
+	_, err = store.LoadSettings()
 	require.Error(t, err)
 	data, err := os.ReadFile(sentinel)
 	require.NoError(t, err)

@@ -81,16 +81,16 @@ func TestItemTypeIsZero(t *testing.T) {
 }
 
 func TestSettingsCompatibility(t *testing.T) {
-	var state AppState
-	require.NoError(t, json.Unmarshal([]byte(`{"settings":{"theme":"dark","auto_lock":"1m","password":{"random":{"default_length":27,"default_format":15}}}}`), &state))
-	require.Equal(t, ThemeDark, state.Settings.Theme)
-	require.Equal(t, AutoLockOneMinute, state.Settings.AutoLock)
-	require.Equal(t, 27, state.Settings.Password.Random.DefaultLength)
-	data, err := json.Marshal(&state, json.Deterministic(true))
+	var settings Settings
+	require.NoError(t, json.Unmarshal([]byte(`{"theme":"dark","auto_lock":"1m","password":{"random":{"default_length":27,"default_format":15}}}`), &settings))
+	require.Equal(t, ThemeDark, settings.Theme)
+	require.Equal(t, AutoLockOneMinute, settings.AutoLock)
+	require.Equal(t, 27, settings.Password.Random.DefaultLength)
+	data, err := json.Marshal(&settings, json.Deterministic(true))
 	require.NoError(t, err)
-	var restored AppState
+	var restored Settings
 	require.NoError(t, json.Unmarshal(data, &restored))
-	require.Equal(t, state, restored)
+	require.Equal(t, settings, restored)
 	defaults := NewDefaultSettings()
 	require.Equal(t, AutoLockNever, defaults.AutoLock)
 	require.Equal(t, paw.RandomPasswordDefaultLength, defaults.Password.Random.DefaultLength)

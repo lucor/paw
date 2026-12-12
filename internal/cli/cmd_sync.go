@@ -135,11 +135,11 @@ func (cmd *SyncCmd) Run(ctx context.Context, _ *urfave.Command) (runErr error) {
 		return fmt.Errorf("load SSH keys before Sync: %w", err)
 	}
 	vaultID := vault.Accounts[0].ID
-	state, err := cmd.storage.LoadAppState()
+	settings, err := cmd.storage.LoadSettings()
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
-	host := state.Settings.DeviceName
+	host := settings.DeviceName
 	manager := &pawsync.Manager{}
 	var session *pawsync.Session
 	if cmd.link != "" {

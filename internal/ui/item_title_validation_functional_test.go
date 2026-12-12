@@ -14,8 +14,7 @@ import (
 func TestNoteEditorRejectsDuplicateRenameWithoutChangingItemOrHistory(t *testing.T) {
 	item, err := model.NewNote("Original", "contents")
 	require.NoError(t, err)
-	a, store, vault, window := openFunctionalEditor(t, item)
-	originalAppModified := a.state.Modified
+	_, store, vault, window := openFunctionalEditor(t, item)
 	duplicate, err := model.NewNote("Taken", "other")
 	require.NoError(t, err)
 	require.NoError(t, store.StoreItem(vault, duplicate))
@@ -55,7 +54,6 @@ func TestNoteEditorRejectsDuplicateRenameWithoutChangingItemOrHistory(t *testing
 	afterHistory, err := after.History()
 	require.NoError(t, err)
 	require.Equal(t, originalHistory, afterHistory)
-	require.Equal(t, originalAppModified, a.state.Modified, "rejected rename must not update application state")
 
 	// Close the error dialog and save an available title through the same editor.
 	test.TapUI(t, test.FindButton(t, overlay, "OK"))

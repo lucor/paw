@@ -26,8 +26,8 @@ func TestSettingsAboutNavigationReturnsToSameView(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	state := &model.AppState{Settings: model.NewDefaultSettings()}
-	a := &app{win: window, main: container.NewVScroll(widget.NewLabel("Main")), state: state, storage: store}
+	prefs := model.NewDefaultSettings()
+	a := &app{win: window, main: container.NewVScroll(widget.NewLabel("Main")), settings: prefs, storage: store}
 	settings := a.makeSettingsView()
 	window.SetContent(settings)
 	window.Resize(fyne.NewSize(440, 800))
@@ -60,16 +60,16 @@ func TestVaultSettingsAboutNavigationOpensAboutView(t *testing.T) {
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Settings")
 	t.Cleanup(window.Close)
-	settings := NewSettingsView(&model.AppState{Settings: model.NewDefaultSettings()}, nil, window)
+	view := NewSettingsView(model.NewDefaultSettings(), nil, window)
 	a := &app{win: window}
-	a.connectAboutNavigation(settings)
-	window.SetContent(settings.View)
+	a.connectAboutNavigation(view)
+	window.SetContent(view.View)
 	window.Resize(fyne.NewSize(440, 800))
 	window.Show()
 
-	test.Tap(findNavigationRowButton(t, settings.View, aboutPageTitle))
+	test.Tap(findNavigationRowButton(t, view.View, aboutPageTitle))
 	require.Contains(t, auditTexts(window.Content()), aboutPageTitle)
-	require.NotSame(t, settings.View, window.Content())
+	require.NotSame(t, view.View, window.Content())
 }
 
 func TestAboutPawShowsLogoVersionAndExternalNavigationRows(t *testing.T) {

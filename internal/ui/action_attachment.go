@@ -5,7 +5,6 @@ package ui
 
 import (
 	"fmt"
-	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -124,12 +123,6 @@ func (a *app) attachmentChanged(itemID string, back func()) {
 	}
 	if a.audit != nil {
 		a.audit.MarkStale()
-	}
-	if a.state != nil {
-		a.state.Modified = time.Now().UTC()
-		if err := a.storage.StoreAppState(a.state); err != nil {
-			dialog.ShowError(err, a.win)
-		}
 	}
 	a.refreshCurrentView()
 	a.showItemViewWithBack(item, back)

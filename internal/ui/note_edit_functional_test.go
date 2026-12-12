@@ -143,7 +143,7 @@ func openFunctionalEditor(t *testing.T, item *model.Item) (*app, *storage.FileSt
 		storage:       store,
 		vault:         vault,
 		vaultID:       vault.Accounts[0].ID,
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		main:          container.NewScroll(nil),
 		filter:        make(map[string]*vaultFilterOptions),
 		unlockedVault: make(map[string]*model.Vault),

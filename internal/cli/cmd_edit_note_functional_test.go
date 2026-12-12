@@ -6,6 +6,8 @@ package cli
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,6 +43,13 @@ func TestEditNoteCommandPreservesRawCredentialWhenUnchanged(t *testing.T) {
 // TestEditNoteCommandExplicitlySubmitsUnchangedContent checks an unchanged note submission with a title edit.
 func TestEditNoteCommandExplicitlySubmitsUnchangedContent(t *testing.T) {
 	base, vault := addTestCommand(t)
+	settings, err := base.storage.ReadSettings()
+	require.NoError(t, err)
+	settings.Theme = model.ThemeDark
+	require.NoError(t, base.storage.StoreSettings(settings))
+	settingsPath := filepath.Join(base.storage.Root(), "paw.json")
+	settingsBefore, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
 	item, err := model.NewNote("Memo", "note body")
 	require.NoError(t, err)
 	raw := test.NoteCredentialFixture(t, "note body")
@@ -57,6 +66,9 @@ func TestEditNoteCommandExplicitlySubmitsUnchangedContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Renamed memo", loaded.Title)
 	require.Equal(t, raw, loaded.Credentials[0])
+	settingsAfter, err := os.ReadFile(settingsPath)
+	require.NoError(t, err)
+	require.Equal(t, settingsBefore, settingsAfter, "editing an item must not rewrite settings")
 }
 
 // TestEditNoteCommandChangesAndClearsContentPreservingMetadata checks note edits through the command.

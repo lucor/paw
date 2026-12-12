@@ -1186,9 +1186,9 @@ func TestSyncCannotBeReopenedWhileActiveOrStopping(t *testing.T) {
 		}),
 	}
 	a := &app{
-		win:     window,
-		state:   &model.AppState{Settings: model.NewDefaultSettings()},
-		syncRun: run,
+		win:      window,
+		settings: model.NewDefaultSettings(),
+		syncRun:  run,
 	}
 	shutdownComplete := make(chan struct{})
 	fyne.DoAndWait(func() {
@@ -1369,10 +1369,10 @@ func TestSyncVaultActionOpensConnectForUnlockedVault(t *testing.T) {
 	vault, err := model.NewVault(key, "Personal")
 	require.NoError(t, err)
 	a := &app{
-		win:   window,
-		state: &model.AppState{Settings: model.NewDefaultSettings()},
-		vault: vault,
-		main:  container.NewVScroll(widget.NewLabel("Vault")),
+		win:      window,
+		settings: model.NewDefaultSettings(),
+		vault:    vault,
+		main:     container.NewVScroll(widget.NewLabel("Vault")),
 	}
 
 	var run *syncConnectRun
@@ -1393,7 +1393,7 @@ func TestCloneOpensConnectWithoutLocalVault(t *testing.T) {
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Clone")
 	t.Cleanup(window.Close)
-	a := &app{win: window, state: &model.AppState{Settings: model.NewDefaultSettings()}}
+	a := &app{win: window, settings: model.NewDefaultSettings()}
 
 	var run *syncConnectRun
 	fyne.DoAndWait(func() {

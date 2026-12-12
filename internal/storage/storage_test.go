@@ -262,17 +262,15 @@ func TestVaultsRejectsMalformedMetadata(t *testing.T) {
 	require.ErrorContains(t, err, "invalid metadata")
 }
 
-// TestDefaultAppState checks settings are available before the first settings save.
-func TestDefaultAppState(t *testing.T) {
+// TestDefaultSettings checks settings are available before the first settings save.
+func TestDefaultSettings(t *testing.T) {
 	fileStore := newTestFileStorage(t)
-	state, err := fileStore.LoadAppState()
+	settings, err := fileStore.LoadSettings()
 	require.NoError(t, err)
-	require.NotNil(t, state)
-	require.NotNil(t, state.Settings)
-	require.False(t, state.Modified.IsZero())
-	require.False(t, state.Settings.FaviconDownloader.Disabled)
-	require.Equal(t, paw.RandomPasswordDefaultLength, state.Settings.Password.Random.DefaultLength)
-	require.Equal(t, paw.RandomPasswordDefaultFormat, state.Settings.Password.Random.DefaultFormat)
-	require.Equal(t, paw.PassphrasePasswordDefaultLength, state.Settings.Password.Passphrase.DefaultLength)
-	require.Equal(t, paw.PinPasswordDefaultLength, state.Settings.Password.Pin.DefaultLength)
+	require.NotNil(t, settings)
+	require.False(t, settings.FaviconDownloader.Disabled)
+	require.Equal(t, paw.RandomPasswordDefaultLength, settings.Password.Random.DefaultLength)
+	require.Equal(t, paw.RandomPasswordDefaultFormat, settings.Password.Random.DefaultFormat)
+	require.Equal(t, paw.PassphrasePasswordDefaultLength, settings.Password.Passphrase.DefaultLength)
+	require.Equal(t, paw.PinPasswordDefaultLength, settings.Password.Pin.DefaultLength)
 }

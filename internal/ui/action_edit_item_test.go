@@ -87,7 +87,7 @@ func TestSaveEditedSSHKeyReconcilesAgentAfterStore(t *testing.T) {
 		a := &app{
 			win:           window,
 			main:          main,
-			state:         &model.AppState{Settings: model.NewDefaultSettings()},
+			settings:      model.NewDefaultSettings(),
 			storage:       store,
 			unlockedVault: map[string]*model.Vault{vaultID: vault},
 			vault:         vault,
@@ -305,7 +305,7 @@ func TestSaveEditedSSHKeyDoesNotChangeAgentWhenStoreFails(t *testing.T) {
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(widget.NewLabel("Vault")),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		vault:         vault,
 		vaultID:       vaultID,
@@ -352,7 +352,7 @@ func TestSaveEditedUnrelatedItemDoesNotChangeSSHAgent(t *testing.T) {
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(widget.NewLabel("Vault")),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		vault:         vault,
 		vaultID:       vaultID,

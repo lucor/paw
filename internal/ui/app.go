@@ -36,10 +36,10 @@ const (
 )
 
 type app struct {
-	win     fyne.Window
-	main    *container.Scroll
-	state   *model.AppState
-	storage *storage.FileStorage
+	win      fyne.Window
+	main     *container.Scroll
+	settings *model.Settings
+	storage  *storage.FileStorage
 
 	unlockedVault map[string]*model.Vault
 	agentSessions map[string]string
@@ -73,30 +73,27 @@ type app struct {
 
 // MakeApp builds Paw's main Fyne interface and its GUI agent unlock callback.
 func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string) error) {
-	appState, err := s.LoadAppState()
+	settings, err := s.LoadSettings()
 	if err != nil {
 		dialog.NewError(err, w)
 	}
 
 	a := &app{
-		state:         appState,
+		settings:      settings,
 		filter:        make(map[string]*vaultFilterOptions),
 		storage:       s,
 		unlockedVault: make(map[string]*model.Vault),
 		agentSessions: make(map[string]string),
 		win:           w,
 	}
-	if a.state == nil {
-		a.state = &model.AppState{Settings: model.NewDefaultSettings()}
-	}
-	if a.state.Settings == nil {
-		a.state.Settings = model.NewDefaultSettings()
+	if a.settings == nil {
+		a.settings = model.NewDefaultSettings()
 	}
 	a.autoLock = newBackgroundAutoLock(a.lockAllVaults)
 	if c, err := agent.NewClient(s.SocketPawPath()); err == nil {
 		a.client = c
 	}
-	a.configureAutoLock(a.state.Settings.AutoLock)
+	a.configureAutoLock(a.settings.AutoLock)
 	fyne.CurrentApp().Lifecycle().SetOnExitedForeground(func() { fyne.Do(a.autoLock.exitedForeground) })
 	fyne.CurrentApp().Lifecycle().SetOnEnteredForeground(func() { fyne.Do(a.autoLock.enteredForeground) })
 	fyne.CurrentApp().Lifecycle().SetOnStopped(func() {
@@ -112,8 +109,8 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	})
 
 	a.updateMainMenu()
-	if a.state != nil && a.state.Settings != nil {
-		installPawTheme(a.state.Settings.Theme)
+	if a.settings != nil {
+		installPawTheme(a.settings.Theme)
 	}
 
 	a.main = a.makeApp()
@@ -233,8 +230,8 @@ func (a *app) makeApp() *container.Scroll {
 	case 1:
 		o = a.makeUnlockVaultView(vaults[0], nil, nil)
 	default:
-		if a.state != nil && a.state.Settings != nil && a.state.Settings.StartupVault == model.StartupVaultLastUsed && a.state.Settings.LastVaultID != "" {
-			if info, err := model.FindVaultInfo(vaults, a.state.Settings.LastVaultID); err == nil {
+		if a.settings != nil && a.settings.StartupVault == model.StartupVaultLastUsed && a.settings.LastVaultID != "" {
+			if info, err := model.FindVaultInfo(vaults, a.settings.LastVaultID); err == nil {
 				o = a.makeUnlockVaultView(info, nil, chooseAnother)
 				break
 			}
@@ -356,9 +353,9 @@ func (a *app) setVaultView(vault *model.Vault, vaultID string) {
 		a.authorizeAgentVault(vaultID)
 		a.addSSHKeysToAgent()
 	}
-	if a.state != nil && a.state.Settings != nil && a.state.Settings.LastVaultID != vaultID {
-		a.state.Settings.LastVaultID = vaultID
-		if err := a.storage.StoreAppState(a.state); err != nil {
+	if a.settings != nil && a.settings.LastVaultID != vaultID {
+		a.settings.LastVaultID = vaultID
+		if err := a.storage.StoreSettings(a.settings); err != nil {
 			slog.Warn("could not save last used vault", "component", "ui", "error", err)
 		}
 	}

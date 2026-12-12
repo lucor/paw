@@ -242,9 +242,6 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 							dialog.ShowError(err, a.win)
 							return
 						}
-						now := time.Now().UTC()
-						a.state.Modified = now
-						_ = a.storage.StoreAppState(a.state)
 						a.main.Content = a.makeCurrentVaultView()
 						a.main.Refresh()
 					}
@@ -323,7 +320,7 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 		{ID: "credit_card", Label: "Credit cards", Icon: icons.CreditCard},
 		{ID: "wifi", Label: "Wi-Fi", Icon: icons.WiFi},
 	}
-	settings := NewSettingsView(a.state, a.storage, a.win)
+	settings := NewSettingsView(a.settings, a.storage, a.win)
 	settings.configureAutoLock = a.configureAutoLock
 	settings.openAbout = func() { a.showAboutPawView(a.main) }
 	settings.BackButton.Hide()

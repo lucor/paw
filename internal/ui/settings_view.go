@@ -34,7 +34,7 @@ type SettingsView struct {
 	View              fyne.CanvasObject
 	section           fyne.CanvasObject
 	BackButton        *iconButton
-	state             *model.AppState
+	settings          *model.Settings
 	storage           *storage.FileStorage
 	window            fyne.Window
 	configureAutoLock func(string)
@@ -42,17 +42,14 @@ type SettingsView struct {
 }
 
 // NewSettingsView builds the application's Settings view.
-func NewSettingsView(state *model.AppState, store *storage.FileStorage, window fyne.Window) *SettingsView {
-	if state == nil {
-		state = &model.AppState{}
+func NewSettingsView(settings *model.Settings, store *storage.FileStorage, window fyne.Window) *SettingsView {
+	if settings == nil {
+		settings = model.NewDefaultSettings()
 	}
-	if state.Settings == nil {
-		state.Settings = model.NewDefaultSettings()
-	}
-	e := &SettingsView{state: state, storage: store, window: window}
+	e := &SettingsView{settings: settings, storage: store, window: window}
 	e.BackButton = newIconButton("Back", icons.Back, nil)
 	e.BackButton.Importance = widget.LowImportance
-	p := state.Settings
+	p := settings
 	deviceName := widget.NewEntry()
 	deviceName.SetText(p.DeviceName)
 	deviceName.Validator = devicename.Validate
@@ -184,7 +181,7 @@ func setPawThemeVariant(selected *pawTheme, value string) {
 }
 
 func (e *SettingsView) save() {
-	if err := e.storage.StoreAppState(e.state); err != nil {
+	if err := e.storage.StoreSettings(e.settings); err != nil {
 		dialog.ShowError(err, e.window)
 	}
 }

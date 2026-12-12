@@ -160,6 +160,7 @@ func TestApplicationItemDetailAddsAttachmentThroughPicker(t *testing.T) {
 	persistedContents, err := os.ReadFile(decryptedPath)
 	require.NoError(t, err)
 	require.Equal(t, attachmentContents, persistedContents)
+	require.NoFileExists(t, filepath.Join(store.Root(), "paw.json"), "adding an attachment must not create settings")
 }
 
 // TestApplicationItemDetailSavesAttachmentThroughPicker verifies the Save action writes the exact attachment bytes to the chosen folder.
@@ -283,7 +284,7 @@ func newAttachmentApplication(t *testing.T, item *model.Item) (*app, fyne.Window
 	application := &app{
 		win:           window,
 		main:          container.NewVScroll(widget.NewLabel("Vault")),
-		state:         &model.AppState{Settings: model.NewDefaultSettings()},
+		settings:      model.NewDefaultSettings(),
 		storage:       store,
 		unlockedVault: map[string]*model.Vault{vault.Accounts[0].ID: vault},
 		vault:         vault,

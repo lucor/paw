@@ -9,10 +9,10 @@ import (
 )
 
 func (a *app) makeSettingsView() fyne.CanvasObject {
-	if a.state == nil {
-		a.state = &model.AppState{Settings: model.NewDefaultSettings()}
+	if a.settings == nil {
+		a.settings = model.NewDefaultSettings()
 	}
-	view := NewSettingsView(a.state, a.storage, a.win)
+	view := NewSettingsView(a.settings, a.storage, a.win)
 	view.configureAutoLock = a.configureAutoLock
 	a.connectAboutNavigation(view)
 	view.BackButton.OnTapped = func() {
@@ -25,7 +25,7 @@ func (a *app) makeSettingsView() fyne.CanvasObject {
 }
 
 func (a *app) passwordEstimatorDisabled() bool {
-	return a.state != nil && a.state.Settings != nil && a.state.Settings.PasswordEstimatorDisabled
+	return a.settings != nil && a.settings.PasswordEstimatorDisabled
 }
 
 func (a *app) connectAboutNavigation(view *SettingsView) {

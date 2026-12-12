@@ -10,5 +10,4 @@ const (
 	ListItemsVaultAction uint32 = 4
 	GetLoginItem         uint32 = 5
 	GetTLDPlusOneAction  uint32 = 6
-	GetAppStateAction    uint32 = 7
 )
