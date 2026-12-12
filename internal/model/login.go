@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -20,10 +21,78 @@ func ParseLoginWebsite(value string) (*paw.LoginURL, error) {
 	if err := website.Set(value); err != nil {
 		return nil, fmt.Errorf("enter a valid website address")
 	}
-	if value != "" && (website.String() == "" || website.URL().Scheme != "https") {
+	if value != "" && (website.URL().Scheme != "https" || website.URL().Opaque != "" || website.URL().Hostname() == "") {
 		return nil, fmt.Errorf("website must use HTTPS")
 	}
 	return website, nil
+}
+
+// SetLoginWebsites replaces the websites on a login after validating the list.
+func (item *Item) SetLoginWebsites(values []string) error {
+	if item == nil || item.Metadata.Type != LoginItemType {
+		return fmt.Errorf("item must be a login")
+	}
+	previousCounts := map[string]int{}
+	if item.Scope != nil {
+		for _, value := range item.Scope.URLs {
+			previousCounts[value]++
+		}
+	}
+	urls := make([]string, 0, len(values))
+	retained := map[string]int{}
+	keep := make([]bool, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if retained[value] < previousCounts[value] {
+			retained[value]++
+			keep = append(keep, true)
+			urls = append(urls, value)
+			continue
+		}
+		keep = append(keep, false)
+		urls = append(urls, value)
+	}
+	keys := make(map[string]bool, len(urls))
+	for i, value := range urls {
+		if !keep[i] {
+			continue
+		}
+		website := paw.NewLoginURL()
+		if err := website.Set(value); err == nil {
+			keys[website.String()] = true
+		} else {
+			keys[value] = true
+		}
+	}
+	for i, value := range urls {
+		if keep[i] {
+			continue
+		}
+		website, err := ParseLoginWebsite(value)
+		if err != nil {
+			return err
+		}
+		value = website.String()
+		if keys[value] {
+			return fmt.Errorf("duplicate website address")
+		}
+		keys[value] = true
+		urls[i] = value
+	}
+	if item.Scope == nil {
+		if len(urls) == 0 {
+			return nil
+		}
+		item.Scope = &cxf.CredentialScope{URLs: urls, AndroidApps: []cxf.AndroidAppID{}}
+		return nil
+	}
+	if slices.Equal(urls, item.Scope.URLs) {
+		return nil
+	}
+	item.Scope.URLs = urls
+	return nil
 }
 
 // NewLogin creates a Paw login item with a new ID and current dates.
