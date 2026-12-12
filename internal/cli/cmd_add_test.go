@@ -344,7 +344,7 @@ func TestAddInteractiveGeneratedPasswordUsesConfiguredDefaultsAndMetadata(t *tes
 	settings.Random.DefaultFormat = paw.UppercaseFormat | paw.SymbolsFormat
 	base := &command{
 		passwordSettings: &settings,
-		prompter:         testInteractivePrompter(t, "https://example.test\nalice\n2\n\n\n"),
+		prompter:         testInteractivePrompter(t, "alice\n2\n\n\n", "https://example.test"),
 	}
 	cmd := &AddCmd{command: base, itemPath: itemPath{itemName: "Account", itemType: model.LoginItemType}}
 	item, err := cmd.newLogin()
@@ -517,19 +517,41 @@ func TestAddInteractiveSlashTitle(t *testing.T) {
 
 func TestAddLoginExplicitlyEmptyFieldsSuppressPrompts(t *testing.T) {
 	for _, testCase := range []struct {
-		name     string
-		flags    []string
-		input    string
-		wantUser string
-		wantURL  string
+		name      string
+		flags     []string
+		input     string
+		multiline string
+		wantUser  string
+		wantURL   string
 	}{
-		{name: "omitted flags prompt", input: "https://login.example.test\nalice\n", wantUser: "alice", wantURL: "https://login.example.test"},
-		{name: "prompt normalizes website", input: "login.example.test\nalice\n", wantUser: "alice", wantURL: "https://login.example.test"},
-		{name: "explicit empty flags skip prompts", flags: []string{"--username=", "--url="}, wantUser: "", wantURL: ""},
+		{
+			name:      "omitted flags prompt",
+			input:     "alice\n",
+			multiline: "https://login.example.test",
+			wantUser:  "alice",
+			wantURL:   "https://login.example.test",
+		},
+		{
+			name:      "prompt normalizes website",
+			input:     "alice\n",
+			multiline: "login.example.test",
+			wantUser:  "alice",
+			wantURL:   "https://login.example.test",
+		},
+		{
+			name:     "explicit empty flags skip prompts",
+			flags:    []string{"--username=", "--url="},
+			wantUser: "",
+			wantURL:  "",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			base, vault := addTestCommand(t)
-			base.prompter = testInteractivePrompter(t, testCase.input)
+			if testCase.multiline == "" {
+				base.prompter = testInteractivePrompter(t, testCase.input)
+			} else {
+				base.prompter = testInteractivePrompter(t, testCase.input, testCase.multiline)
+			}
 			if testCase.name == "explicit empty flags skip prompts" {
 				base.prompter.runForm = func(*huh.Form) error {
 					t.Fatal("explicitly empty flags must suppress login prompts")

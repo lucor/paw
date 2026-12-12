@@ -8,6 +8,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -32,6 +33,8 @@ func (item *Item) SetLoginWebsites(values []string) error {
 	if item == nil || item.Metadata.Type != LoginItemType {
 		return fmt.Errorf("item must be a login")
 	}
+	// Retain each matching occurrence as stored, including imported values that
+	// would fail current validation. Additional occurrences are new values.
 	previousCounts := map[string]int{}
 	if item.Scope != nil {
 		for _, value := range item.Scope.URLs {
@@ -54,6 +57,8 @@ func (item *Item) SetLoginWebsites(values []string) error {
 		keep = append(keep, false)
 		urls = append(urls, value)
 	}
+	// Compare new values against normalized retained values without rewriting
+	// the retained representations or rejecting existing duplicates.
 	keys := make(map[string]bool, len(urls))
 	for i, value := range urls {
 		if !keep[i] {
@@ -85,14 +90,34 @@ func (item *Item) SetLoginWebsites(values []string) error {
 		if len(urls) == 0 {
 			return nil
 		}
+		if loginWebsiteHostname(urls) != "" {
+			item.Metadata.Favicon = nil
+		}
 		item.Scope = &cxf.CredentialScope{URLs: urls, AndroidApps: []cxf.AndroidAppID{}}
 		return nil
 	}
 	if slices.Equal(urls, item.Scope.URLs) {
 		return nil
 	}
+	previousURLs := item.Scope.URLs
+	previousHost := loginWebsiteHostname(previousURLs)
+	nextHost := loginWebsiteHostname(urls)
 	item.Scope.URLs = urls
+	if (len(previousURLs) > 0 && len(urls) == 0) || !strings.EqualFold(previousHost, nextHost) {
+		item.Metadata.Favicon = nil
+	}
 	return nil
+}
+
+func loginWebsiteHostname(urls []string) string {
+	if len(urls) == 0 {
+		return ""
+	}
+	website := paw.NewLoginURL()
+	if err := website.Set(urls[0]); err != nil {
+		return ""
+	}
+	return website.URL().Hostname()
 }
 
 // NewLogin creates a Paw login item with a new ID and current dates.

@@ -74,7 +74,7 @@ func TestEditPasswordInteractivelyThroughStandardFields(t *testing.T) {
 
 func TestAddLoginSharesPromptInputWithPasswordGenerator(t *testing.T) {
 	var prompts strings.Builder
-	p := testInteractivePrompter(t, "https://example.com\nalice\n4\n4\nn\n")
+	p := testInteractivePrompter(t, "alice\n4\n4\nn\n", "https://example.com\nhttps://auth.example.com")
 	p.output = &prompts
 	base := &command{prompter: p}
 	item, err := (&AddCmd{command: base, itemPath: itemPath{itemName: "account"}}).newLogin()
@@ -84,7 +84,7 @@ func TestAddLoginSharesPromptInputWithPasswordGenerator(t *testing.T) {
 	note, _, err := item.Note()
 	require.NoError(t, err)
 	require.Equal(t, "alice", auth.Username.Value)
-	require.Equal(t, "https://example.com", item.Scope.URLs[0])
+	require.Equal(t, []string{"https://example.com", "https://auth.example.com"}, item.Scope.URLs)
 	require.Empty(t, note.Content.Value)
 	require.Len(t, auth.Password.Value, 4)
 	require.Contains(t, prompts.String(), "Username")
@@ -121,12 +121,47 @@ func TestInteractiveLoginEditCanKeepPassword(t *testing.T) {
 	item, err := model.NewLogin("account", "alice", "saved password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	item.Scope = &cxf.CredentialScope{URLs: []string{"https://example.com"}}
-	p := testInteractivePrompter(t, "\n\nn\nn\nn\n")
+	p := testInteractivePrompter(t, "\n\nn\nn\nn\n", "https://example.com")
 	cmd := &EditCmd{command: &command{prompter: p}}
 	require.NoError(t, cmd.editLogin(item))
 	credential, _, err := item.BasicAuth()
 	require.NoError(t, err)
 	require.Equal(t, "saved password", credential.Password.Value)
+}
+
+func TestInteractiveLoginEditPreservesUnchangedWebsitesAndCanClearAll(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		initial  []string
+		websites string
+		wantURLs []string
+	}{
+		{
+			name:     "unchanged imported representation",
+			initial:  []string{"http://imported.example/login"},
+			websites: "http://imported.example/login",
+			wantURLs: []string{"http://imported.example/login"},
+		},
+		{
+			name:     "clear all websites",
+			initial:  []string{"https://example.com", "https://auth.example.com"},
+			websites: "",
+			wantURLs: []string{},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			item, err := model.NewLogin("account", "alice", "saved password", model.PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			item.Scope = &cxf.CredentialScope{
+				URLs:        testCase.initial,
+				AndroidApps: []cxf.AndroidAppID{},
+			}
+			p := testInteractivePrompter(t, "\n\nn\nn\nn\n", testCase.websites)
+			cmd := &EditCmd{command: &command{prompter: p}}
+			require.NoError(t, cmd.editLogin(item))
+			require.Equal(t, testCase.wantURLs, item.Scope.URLs)
+		})
+	}
 }
 
 func TestInteractivePasswordEditCanKeepCurrentSecret(t *testing.T) {

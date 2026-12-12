@@ -119,7 +119,7 @@ func TestEditLoginCommandCreatesOptionalNoteAndCompletesTOTPEdit(t *testing.T) {
 	totp := jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6,"issuer":"Old issuer","future":{"keep":true}}`)
 	item.Credentials = append(item.Credentials, totp)
 	require.NoError(t, base.storage.StoreItem(vault, item))
-	base.prompter = testInteractivePrompter(t, "1\n\n\n\nn\ny\ny\nJBSWY3DPEHPK3PXP\ny\n\n\n45\n4\n", "  new note\n    line  \n")
+	base.prompter = testInteractivePrompter(t, "1\n\n\nn\ny\ny\nJBSWY3DPEHPK3PXP\ny\n\n\n45\n4\n", "", "  new note\n    line  \n")
 
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Account"}, newEditCommand, base, "")
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestEditLoginCommandKeepsAbsentNoteWhenInteractiveContentIsEmpty(t *testing
 	item, err := model.NewLogin("Account", "alice", "password", model.PasswordSettings{})
 	require.NoError(t, err)
 	require.NoError(t, base.storage.StoreItem(vault, item))
-	base.prompter = testInteractivePrompter(t, "1\n\n\n\nn\ny\nn\n4\n", "")
+	base.prompter = testInteractivePrompter(t, "1\n\n\nn\ny\nn\n4\n", "", "")
 
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Account"}, newEditCommand, base, "")
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestEditLoginWebsitePersistsNormalizedURL(t *testing.T) {
 		AndroidApps: []cxf.AndroidAppID{},
 	}
 	require.NoError(t, base.storage.StoreItem(vault, item))
-	base.prompter = testInteractivePrompter(t, "1\n\nnew.example/login\n\nn\nn\nn\n4\n")
+	base.prompter = testInteractivePrompter(t, "1\n\n\nn\nn\nn\n4\n", "https://new.example/login\nhttps://other.example")
 	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Account"}, newEditCommand, base, "")
 	require.NoError(t, err)
 	loadedVault, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())

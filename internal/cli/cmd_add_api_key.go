@@ -27,10 +27,19 @@ func parseAPIKeyOptions(command *urfave.Command) apiKeyOptions {
 	return apiKeyOptions{
 		stdin:      command.Bool("key-stdin"),
 		keyType:    optionalStringFlag(command, "key-type"),
-		url:        optionalStringFlag(command, "url"),
 		validFrom:  optionalStringFlag(command, "valid-from"),
 		expiryDate: optionalStringFlag(command, "expiry-date"),
 	}
+}
+
+// optionalURLFlag preserves the API key endpoint's last-value-wins behavior.
+func optionalURLFlag(command *urfave.Command) *string {
+	if !command.IsSet("url") {
+		return nil
+	}
+	values := command.StringSlice("url")
+	value := values[len(values)-1]
+	return &value
 }
 
 // isZero reports whether no API key specific flags were supplied.
@@ -67,6 +76,7 @@ func (cmd *AddCmd) validateAPIKey(ctx context.Context, c *urfave.Command) (conte
 		return ctx, err
 	}
 	cmd.apiKey = parseAPIKeyOptions(c)
+	cmd.apiKey.url = optionalStringFlag(c, "url")
 	cmd.username = optionalStringFlag(c, "username")
 	if cmd.apiKey.stdin {
 		cmd.input = c.Reader

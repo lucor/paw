@@ -26,7 +26,10 @@ func newAddLoginCommand(base *command) *urfave.Command {
 		Action:      cmd.Run,
 		Flags: append(addPasswordFlags(),
 			&urfave.StringFlag{Name: "username", Usage: "Login username"},
-			&urfave.StringFlag{Name: "url", Usage: "Login website"},
+			&repeatedStringFlag{
+				Name:  "url",
+				Usage: "`string` Login website; may be repeated",
+			},
 			&urfave.BoolFlag{Name: "totp-stdin", Usage: "Read a Base32 authenticator secret from stdin"},
 		),
 		OnUsageError:  onUsageError,
@@ -54,40 +57,38 @@ func (cmd *AddCmd) validateLogin(ctx context.Context, c *urfave.Command) (contex
 		cmd.input = c.Reader
 	}
 	cmd.username = optionalStringFlag(c, "username")
-	cmd.loginURL = optionalStringFlag(c, "url")
-	if cmd.loginURL != nil {
-		website, err := model.ParseLoginWebsite(*cmd.loginURL)
-		if err != nil {
+	cmd.loginURLs = nil
+	cmd.loginURLsSet = c.IsSet("url")
+	if cmd.loginURLsSet {
+		cmd.loginURLs = c.StringSlice("url")
+	}
+	for _, value := range cmd.loginURLs {
+		if value == "" {
+			continue
+		}
+		if _, err := model.ParseLoginWebsite(value); err != nil {
 			return ctx, invalidArgumentsError("%w", err)
 		}
-		normalized := website.String()
-		cmd.loginURL = &normalized
 	}
 	return ctx, nil
 }
 
 // newLogin prompts for login fields and builds a CXF item.
 func (cmd *AddCmd) newLogin() (*model.Item, error) {
-	website := ""
-	if cmd.loginURL != nil {
-		website = *cmd.loginURL
-	}
+	websites := append([]string(nil), cmd.loginURLs...)
 	username := ""
 	if cmd.username != nil {
 		username = *cmd.username
 	}
 	var err error
 	if cmd.input == nil && cmd.prompter.interactive {
-		if cmd.loginURL == nil {
-			website, err = cmd.prompter.ask("URL")
+		if !cmd.loginURLsSet {
+			initial := strings.Join(websites, "\n")
+			value, err := cmd.prompter.editMultiline("Website URLs", initial)
 			if err != nil {
 				return nil, err
 			}
-			parsed, err := model.ParseLoginWebsite(website)
-			if err != nil {
-				return nil, err
-			}
-			website = parsed.String()
+			websites = strings.Split(value, "\n")
 		}
 		if cmd.username == nil {
 			username, err = cmd.prompter.ask("Username")
@@ -104,8 +105,8 @@ func (cmd *AddCmd) newLogin() (*model.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	if website != "" {
-		item.Scope = &cxf.CredentialScope{URLs: []string{website}, AndroidApps: []cxf.AndroidAppID{}}
+	if err := item.SetLoginWebsites(websites); err != nil {
+		return nil, err
 	}
 	if cmd.totpStdin {
 		secret, err := readAddSecret(cmd.input)

@@ -37,6 +37,8 @@ type EditCmd struct {
 	totpStdin     bool
 	passwordStdin bool
 	username      *string
+	loginURLs     []string
+	loginURLsSet  bool
 	apiKey        apiKeyOptions
 	creditCard    creditCardOptions
 	wifi          wifiOptions
@@ -57,7 +59,7 @@ func newEditCommand(base *command) *urfave.Command {
 		Name:        "edit",
 		Usage:       "Edit an item",
 		ArgsUsage:   "VAULT/TYPE/ITEM",
-		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags; Wi-Fi items support --passphrase-stdin and Wi-Fi field flags. --password-stdin and --totp-stdin read secrets from stdin.",
+		Description: vaultReferenceHelp + " Use --name to rename, --tag to associate a tag, or --remove with --field or --tag. Login items accept repeated --url flags to replace website URLs. SSH keys support --comment, --input and --generate-key. API keys support --key-stdin and API key field flags; Wi-Fi items support --passphrase-stdin and Wi-Fi field flags. --password-stdin and --totp-stdin read secrets from stdin.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
 			&urfave.StringFlag{Name: "comment", Usage: "Set or clear the comment"},
@@ -128,7 +130,10 @@ func newEditCommand(base *command) *urfave.Command {
 			&urfave.BoolFlag{Name: "password-stdin", Usage: "Read the replacement password from stdin"},
 			&urfave.BoolFlag{Name: "key-stdin", Usage: "Read the replacement API key from stdin"},
 			&urfave.StringFlag{Name: "key-type", Usage: "Set the API key type"},
-			&urfave.StringFlag{Name: "url", Usage: "Set the API endpoint URL"},
+			&repeatedStringFlag{
+				Name:  "url",
+				Usage: "`string` Set a Login website or API endpoint URL; repeat for Login websites",
+			},
 			&urfave.StringFlag{Name: "valid-from", Usage: "Set the valid-from date"},
 			&urfave.StringFlag{Name: "expiry-date", Usage: "Set the expiry date"},
 		},
@@ -186,6 +191,9 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	passwordStdin := c.Bool("password-stdin")
 	sessionID := c.String("session")
 	apiKeyOptions := parseAPIKeyOptions(c)
+	if path.itemType == model.APIKeyItemType {
+		apiKeyOptions.url = optionalURLFlag(c)
+	}
 	creditCardOptions := parseCreditCardOptions(c)
 	wifiOptions := parseWiFiOptions(c)
 	if err := validateStdinConsumers(
@@ -210,6 +218,14 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	}
 	dateFlagsSupplied := apiKeyOptions.expiryDate != nil || apiKeyOptions.validFrom != nil
 	username := optionalStringFlag(c, "username")
+	loginURLsSet := c.IsSet("url")
+	loginURLs := []string(nil)
+	if loginURLsSet {
+		loginURLs = c.StringSlice("url")
+	}
+	if loginURLsSet && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
+		return ctx, invalidArgumentsError("--url is only supported for login and API key items")
+	}
 	if username != nil && path.itemType != model.LoginItemType && path.itemType != model.APIKeyItemType {
 		return ctx, invalidArgumentsError("--username is only supported for login and API key items")
 	}
@@ -271,6 +287,8 @@ func (cmd *EditCmd) Validate(ctx context.Context, c *urfave.Command) (context.Co
 	cmd.totpStdin = totpStdin
 	cmd.passwordStdin = passwordStdin
 	cmd.username = username
+	cmd.loginURLs = loginURLs
+	cmd.loginURLsSet = loginURLsSet
 	cmd.apiKey = apiKeyOptions
 	cmd.creditCard = creditCardOptions
 	cmd.wifi = wifiOptions
@@ -323,6 +341,9 @@ func (cmd *EditCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	}
 	if err == nil && cmd.username != nil && cmd.itemType == model.LoginItemType {
 		err = cmd.editUsername(item, *cmd.username)
+	}
+	if err == nil && cmd.loginURLsSet && cmd.itemType == model.LoginItemType {
+		err = item.SetLoginWebsites(cmd.loginURLs)
 	}
 	if err == nil && cmd.passwordStdin {
 		err = cmd.editPasswordFromStdin(item)
@@ -478,7 +499,7 @@ func (cmd *command) registerSSHKey(itemType model.ItemType, sessionID string, pr
 
 // hasScriptedEdits reports whether flags requested an edit without prompts.
 func (cmd *EditCmd) hasScriptedEdits() bool {
-	return cmd.name != "" || cmd.username != nil || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.creditCard.isZero() || !cmd.wifi.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
+	return cmd.name != "" || cmd.username != nil || cmd.loginURLsSet || cmd.passwordStdin || !cmd.apiKey.isZero() || !cmd.creditCard.isZero() || !cmd.wifi.isZero() || !cmd.sshKey.isZero() || cmd.totpStdin || cmd.field != "" || cmd.tag != ""
 }
 
 // isZero reports whether no SSH-specific edit was requested.
@@ -1047,26 +1068,16 @@ func splitFieldPath(value string) (string, string) {
 
 // editLogin prompts for the fields stored in a CXF Login item.
 func (cmd *EditCmd) editLogin(item *model.Item) error {
-	if item.Scope == nil {
-		item.Scope = &cxf.CredentialScope{URLs: []string{}, AndroidApps: []cxf.AndroidAppID{}}
+	websites := []string(nil)
+	if item.Scope != nil {
+		websites = item.Scope.URLs
 	}
-	url := ""
-	if len(item.Scope.URLs) > 0 {
-		url = item.Scope.URLs[0]
-	}
-	url, err := cmd.prompter.askWithDefault("URL", url)
+	websiteText, err := cmd.prompter.editMultiline("Website URLs", strings.Join(websites, "\n"))
 	if err != nil {
 		return err
 	}
-	parsed, err := model.ParseLoginWebsite(url)
-	if err != nil {
+	if err := item.SetLoginWebsites(strings.Split(websiteText, "\n")); err != nil {
 		return err
-	}
-	url = parsed.String()
-	if len(item.Scope.URLs) == 0 {
-		item.Scope.URLs = []string{url}
-	} else {
-		item.Scope.URLs[0] = url
 	}
 	credential, index, err := item.BasicAuth()
 	if err != nil {

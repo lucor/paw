@@ -1,0 +1,310 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package cli
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
+	"github.com/stretchr/testify/require"
+	urfave "github.com/urfave/cli/v3"
+	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
+)
+
+func TestRepeatedURLFlagCommandLifecycle(t *testing.T) {
+	var got []string
+	var present bool
+	cmd := &urfave.Command{
+		Name: "example",
+		Flags: []urfave.Flag{&repeatedStringFlag{
+			Name: "url",
+		}},
+		Action: func(_ context.Context, command *urfave.Command) error {
+			present = command.IsSet("url")
+			got = append([]string(nil), command.StringSlice("url")...)
+			return nil
+		},
+	}
+	for _, testCase := range []struct {
+		args []string
+		want []string
+		set  bool
+	}{
+		{args: []string{"example", "--url", "first,a", "--url", "second,b"}, want: []string{"first,a", "second,b"}, set: true},
+		{args: []string{"example"}},
+		{args: []string{"example", "--url="}, want: []string{""}, set: true},
+		{args: []string{"example", "--url", "last,c"}, want: []string{"last,c"}, set: true},
+	} {
+		require.NoError(t, cmd.Run(t.Context(), testCase.args))
+		require.Equal(t, testCase.set, present)
+		require.Equal(t, testCase.want, got)
+	}
+}
+
+func TestAddLoginWebsitePromptCancellationDoesNotStore(t *testing.T) {
+	base, vault := addTestCommand(t)
+	base.prompter = testInteractivePrompter(t, "", "")
+	base.prompter.runForm = func(*huh.Form) error { return errCanceled }
+	_, _, err := executeSubcommand(t, []string{
+		"add", "--session", "active", "login", "--generate-password", "--username", "alice", "Personal", "Cancelled",
+	}, newAddCommand, base, "")
+	require.ErrorIs(t, err, errCanceled)
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	_, err = loaded.FindItem("Cancelled", model.LoginItemType)
+	require.Error(t, err)
+}
+
+func TestEditLoginWebsitePromptCancellationDoesNotPersist(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := newCLIWebsiteLogin(t, "Example")
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	base.prompter = testInteractivePrompter(t, "")
+	formCount := 0
+	base.prompter.runForm = func(form *huh.Form) error {
+		formCount++
+		if formCount == 1 {
+			form.Init()
+			form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+			return nil
+		}
+		return errCanceled
+	}
+	_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Example"}, newEditCommand, base, "")
+	require.ErrorIs(t, err, errCanceled)
+	updated := loadLoginForCLI(t, base, vault, "Example")
+	require.Equal(t, item.Scope.URLs, updated.Scope.URLs)
+	require.Equal(t, item.Credentials, updated.Credentials)
+	require.Equal(t, item.ModifiedAt, updated.ModifiedAt)
+}
+
+func TestEditLoginExplicitEmptyURLSuppressesPrompt(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := newCLIWebsiteLogin(t, "Example")
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	base.prompter = testInteractivePrompter(t, "")
+	base.prompter.runForm = func(*huh.Form) error {
+		t.Fatal("an explicit --url flag must suppress the interactive edit")
+		return nil
+	}
+	_, _, err := executeSubcommand(t, []string{"edit", "--session", "active", "--url=", "Personal/login/Example"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	updated := loadLoginForCLI(t, base, vault, "Example")
+	require.Empty(t, loginURLs(updated))
+}
+
+func TestAddLoginStoresRepeatedWebsiteURLs(t *testing.T) {
+	base, vault := addTestCommand(t)
+	args := []string{
+		"add", "--session", "active", "login", "--generate-password",
+		"--url", "example.com/path,part", "--url", "auth.example.com",
+		"--username", "alice", "Personal", "Example", "--tag", "one,two",
+	}
+	_, _, err := executeSubcommand(t, args, newAddCommand, base, "")
+	require.NoError(t, err)
+	item := loadLoginForCLI(t, base, vault, "Example")
+	require.Equal(t, []string{"https://example.com/path,part", "https://auth.example.com"}, item.Scope.URLs)
+	require.Equal(t, []string{"one", "two"}, item.Tags)
+}
+
+func TestLoginWebsiteFlagsUseStandardCLIHelp(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "add login",
+			args: []string{"add", "login", "--help"},
+		},
+		{
+			name: "edit",
+			args: []string{"edit", "--help"},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			output, _, err := executeSubcommand(t, testCase.args, func(base *command) *urfave.Command {
+				if testCase.name == "add login" {
+					return newAddCommand(base)
+				}
+				return newEditCommand(base)
+			}, &command{}, "")
+			require.NoError(t, err)
+			require.Contains(t, output, "--url string")
+			require.Contains(t, output, "repeat")
+		})
+	}
+}
+
+func TestEditLoginWebsiteFlagsReplaceClearAndPreserve(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		flags      []string
+		wantURLs   []string
+		wantUser   string
+		stdin      string
+		wantSecret string
+	}{
+		{
+			name:       "omitted preserves",
+			flags:      []string{"--username", "bob"},
+			wantURLs:   []string{"http://imported.example/login", "https://secondary.example"},
+			wantUser:   "bob",
+			wantSecret: "old-password",
+		},
+		{
+			name:       "replace with commas and password",
+			flags:      []string{"--url", "example.com/a,b", "--url", "login.example.com", "--username", "bob", "--password-stdin"},
+			wantURLs:   []string{"https://example.com/a,b", "https://login.example.com"},
+			wantUser:   "bob",
+			wantSecret: "new-password",
+			stdin:      "new-password\n",
+		},
+		{
+			name:       "clear explicitly",
+			flags:      []string{"--url="},
+			wantURLs:   []string{},
+			wantUser:   "alice",
+			wantSecret: "old-password",
+		},
+		{
+			name:       "unchanged imported URL",
+			flags:      []string{"--url", "http://imported.example/login", "--url", "https://secondary.example"},
+			wantURLs:   []string{"http://imported.example/login", "https://secondary.example"},
+			wantUser:   "alice",
+			wantSecret: "old-password",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item := newCLIWebsiteLogin(t, "Example")
+			require.NoError(t, base.storage.StoreItem(vault, item))
+			args := append([]string{"edit", "--session", "active"}, testCase.flags...)
+			args = append(args, "Personal/login/Example")
+			_, _, err := executeSubcommand(t, args, newEditCommand, base, testCase.stdin)
+			require.NoError(t, err)
+			updated := loadLoginForCLI(t, base, vault, "Example")
+			require.Equal(t, testCase.wantURLs, loginURLs(updated))
+			credential, _, err := updated.BasicAuth()
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantUser, credential.Username.Value)
+			require.Equal(t, testCase.wantSecret, credential.Password.Value)
+		})
+	}
+}
+
+func TestEditLoginWebsiteErrorsDoNotPersist(t *testing.T) {
+	for _, value := range [][]string{{"http://new.example"}, {"example.com", "https://example.com"}, {"new.example", "%"}} {
+		t.Run(strings.Join(value, ","), func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item := newCLIWebsiteLogin(t, "Example")
+			require.NoError(t, base.storage.StoreItem(vault, item))
+			args := []string{"edit", "--session", "active"}
+			for _, url := range value {
+				args = append(args, "--url", url)
+			}
+			args = append(args, "Personal/login/Example")
+			_, _, err := executeSubcommand(t, args, newEditCommand, base, "")
+			require.Error(t, err)
+			updated := loadLoginForCLI(t, base, vault, "Example")
+			require.Equal(t, item.Scope.URLs, updated.Scope.URLs)
+			require.Equal(t, item.Credentials, updated.Credentials)
+			require.Equal(t, item.Metadata, updated.Metadata)
+		})
+	}
+}
+
+func TestEditLoginWebsiteDoesNotPersistWhenPasswordInputFails(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item := newCLIWebsiteLogin(t, "Example")
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	_, _, err := executeSubcommand(t, []string{
+		"edit", "--session", "active", "--url", "new.example", "--password-stdin", "Personal/login/Example",
+	}, newEditCommand, base, "")
+	require.Error(t, err)
+	updated := loadLoginForCLI(t, base, vault, "Example")
+	require.Equal(t, item.Scope.URLs, updated.Scope.URLs)
+	require.Equal(t, item.Credentials, updated.Credentials)
+}
+
+func TestEditLoginWebsiteNoOpDoesNotCreateHistory(t *testing.T) {
+	base, vault := addTestCommand(t)
+	item, err := model.NewLogin("Example", "alice", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, item.SetLoginWebsites([]string{"example.com", "secondary.example"}))
+	require.NoError(t, base.storage.StoreItem(vault, item))
+	_, _, err = executeSubcommand(t, []string{
+		"edit", "--session", "active", "--url", "https://example.com", "--url", "https://secondary.example",
+		"Personal/login/Example",
+	}, newEditCommand, base, "")
+	require.NoError(t, err)
+	updated := loadLoginForCLI(t, base, vault, "Example")
+	history, err := updated.History()
+	require.NoError(t, err)
+	require.Empty(t, history.Entries)
+
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--url", "https://changed.example", "Personal/login/Example"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	updated = loadLoginForCLI(t, base, vault, "Example")
+	history, err = updated.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, 1)
+	require.Equal(t, []string{"https://example.com", "https://secondary.example"}, history.Entries[0].Item.Scope.URLs)
+}
+
+func TestEditURLRejectsUnsupportedItemsAndPreservesAPIKeyComma(t *testing.T) {
+	base, vault := addTestCommand(t)
+	password, err := model.NewPassword("Secret", "value", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, base.storage.StoreItem(vault, password))
+	_, _, err = executeSubcommand(t, []string{"edit", "--url", "https://example.test", "Personal/password/Secret"}, newEditCommand, base, "")
+	require.ErrorContains(t, err, "--url is only supported")
+
+	apiKey := apiKeyTestItem(t, "Service", "key")
+	require.NoError(t, base.storage.StoreItem(vault, apiKey))
+	_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "--url", "https://ignored.example", "--url", "https://api.example.test/a,b", "Personal/api_key/Service"}, newEditCommand, base, "")
+	require.NoError(t, err)
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := loaded.FindItem("Service", model.APIKeyItemType)
+	require.NoError(t, err)
+	updated, err := base.storage.LoadItem(loaded, summary.ID)
+	require.NoError(t, err)
+	credential, _, err := updated.APIKey()
+	require.NoError(t, err)
+	require.Equal(t, "https://api.example.test/a,b", credential.URL.Value)
+}
+
+func newCLIWebsiteLogin(t *testing.T, name string) *model.Item {
+	t.Helper()
+	item, err := model.NewLogin(name, "alice", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Scope = &cxf.CredentialScope{
+		URLs:        []string{"http://imported.example/login", "https://secondary.example"},
+		AndroidApps: []cxf.AndroidAppID{},
+	}
+	return item
+}
+
+func loadLoginForCLI(t *testing.T, base *command, vault *model.Vault, name string) *model.Item {
+	t.Helper()
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := loaded.FindItem(name, model.LoginItemType)
+	require.NoError(t, err)
+	item, err := base.storage.LoadItem(loaded, summary.ID)
+	require.NoError(t, err)
+	return item
+}
+
+func loginURLs(item *model.Item) []string {
+	if item.Scope == nil {
+		return nil
+	}
+	return item.Scope.URLs
+}

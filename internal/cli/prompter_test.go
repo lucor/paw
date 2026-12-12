@@ -143,15 +143,18 @@ func testInteractivePrompter(t *testing.T, input string, multiline ...string) *p
 	p.terminalInput = singleByteReader{p.terminalInput}
 	p.interactive = true
 	// Command tests use scripted answers to exercise the command flow.
+	multilineIndex := 0
 	p.runForm = func(form *huh.Form) error {
 		if field, ok := form.GetFocusedField().(*huh.Text); ok {
-			require.Len(t, multiline, 1)
+			require.Less(t, multilineIndex, len(multiline), "missing multiline test input")
+			value := multiline[multilineIndex]
+			multilineIndex++
 			form.Init()
 			form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnd, Mod: tea.ModCtrl}))
 			for range field.GetValue().(string) {
 				form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
 			}
-			form.Update(tea.PasteMsg{Content: multiline[0]})
+			form.Update(tea.PasteMsg{Content: value})
 			form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 			return nil
 		}

@@ -26,18 +26,19 @@ type AddCmd struct {
 	*command
 	sessionID string
 	itemPath
-	vaultKey   *paw.Key
-	tags       []string
-	username   *string
-	loginURL   *string
-	password   passwordOptions
-	sshKey     addSSHKeyOptions
-	apiKey     apiKeyOptions
-	creditCard creditCardOptions
-	wifi       wifiOptions
-	totpStdin  bool
-	wizard     bool
-	input      io.Reader
+	vaultKey     *paw.Key
+	tags         []string
+	username     *string
+	loginURLs    []string
+	loginURLsSet bool
+	password     passwordOptions
+	sshKey       addSSHKeyOptions
+	apiKey       apiKeyOptions
+	creditCard   creditCardOptions
+	wifi         wifiOptions
+	totpStdin    bool
+	wizard       bool
+	input        io.Reader
 }
 
 // newAddCommand constructs the item-add command.

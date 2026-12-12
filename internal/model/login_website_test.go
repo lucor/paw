@@ -82,6 +82,77 @@ func TestSetLoginWebsitesPreservesExistingDuplicates(t *testing.T) {
 	require.Equal(t, []string{"https://example.com/a%20b"}, item.Scope.URLs)
 }
 
+func TestSetLoginWebsitesReconcilesFavicon(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		previous    []string
+		next        []string
+		wantFavicon bool
+	}{
+		{
+			name:        "secondary URL changes",
+			previous:    []string{"https://example.com/old", "https://secondary.test"},
+			next:        []string{"https://example.com/new", "https://other.test"},
+			wantFavicon: true,
+		},
+		{
+			name:        "primary path changes",
+			previous:    []string{"https://example.com/old"},
+			next:        []string{"https://example.com/new"},
+			wantFavicon: true,
+		},
+		{
+			name:        "hostname case changes",
+			previous:    []string{"https://Example.COM/old"},
+			next:        []string{"https://example.com/new"},
+			wantFavicon: true,
+		},
+		{
+			name:     "hostname changes",
+			previous: []string{"https://example.com"},
+			next:     []string{"https://other.test"},
+		},
+		{
+			name:     "all websites removed",
+			previous: []string{"https://example.com"},
+		},
+		{
+			name:     "malformed imported website removed",
+			previous: []string{"https://[::1"},
+		},
+		{
+			name:        "no-op preserves favicon",
+			previous:    []string{"https://example.com"},
+			next:        []string{"https://example.com"},
+			wantFavicon: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			item, err := NewLogin("Example", "user", "secret", PasswordSettings{Mode: paw.CustomPassword})
+			require.NoError(t, err)
+			item.Scope = &cxf.CredentialScope{
+				URLs:        testCase.previous,
+				AndroidApps: []cxf.AndroidAppID{},
+			}
+			item.Metadata.Favicon = &Favicon{
+				Host:   "example.com",
+				Data:   []byte("icon"),
+				Format: "png",
+			}
+			require.NoError(t, item.SetLoginWebsites(testCase.next))
+			if testCase.wantFavicon {
+				require.Equal(t, &Favicon{
+					Host:   "example.com",
+					Data:   []byte("icon"),
+					Format: "png",
+				}, item.Metadata.Favicon)
+			} else {
+				require.Nil(t, item.Metadata.Favicon)
+			}
+		})
+	}
+}
+
 func TestSetLoginWebsitesHistory(t *testing.T) {
 	previous, err := NewLogin("Example", "user", "secret", PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
