@@ -6,8 +6,6 @@ package paw
 import (
 	json "encoding/json/v2"
 	"net/url"
-
-	"golang.org/x/net/publicsuffix"
 )
 
 func NewLoginURL() *LoginURL {
@@ -17,16 +15,11 @@ func NewLoginURL() *LoginURL {
 }
 
 type LoginURL struct {
-	url        *url.URL `json:"-"`
-	tldPlusOne string   `json:"-"`
+	url *url.URL `json:"-"`
 }
 
 func (u *LoginURL) URL() *url.URL {
 	return u.url
-}
-
-func (u *LoginURL) TLDPlusOne() string {
-	return u.tldPlusOne
 }
 
 func (u *LoginURL) String() string {
@@ -54,12 +47,6 @@ func (u *LoginURL) Set(rawURL string) error {
 		}
 	}
 	u.url = v
-	hostname := v.Hostname()
-	tldPlusOne, err := publicsuffix.EffectiveTLDPlusOne(hostname)
-	if err != nil {
-		u.tldPlusOne = hostname
-	}
-	u.tldPlusOne = tldPlusOne
 	return nil
 }
 

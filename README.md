@@ -30,7 +30,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 * Desktop GUI and CLI modes from the same executable
 * Hybrid post-quantum age encryption (X25519 and ML-KEM-768)
 * Vault synchronization and cloning directly between devices on the local network
-* Vault-integrated SSH agent and browser extension support
+* Vault-integrated SSH agent
 * Password audits for exposed, weak, and reused passwords
 * Authenticator code (TOTP) support
 * File attachments for Login and Secure Note items

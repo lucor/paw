@@ -16,7 +16,6 @@ import (
 
 	urfave "github.com/urfave/cli/v3"
 	"go.lucor.dev/paw/internal/agent"
-	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/icon"
 	"go.lucor.dev/paw/internal/logging"
@@ -37,11 +36,6 @@ func (a *appType) IsCLI() bool {
 // IsGUI returns true if the application is a GUI app
 func (a *appType) IsGUI() bool {
 	return !a.IsCLI()
-}
-
-// IsMessageFromBrowserExtension returns true if the application is a message from the browser extension
-func (a *appType) IsMessageFromBrowserExtension() bool {
-	return len(a.args) > 1 && browser.MessageFromExtension(a.args[1:])
 }
 
 // IsMobile returns true if the application is running on a mobile device
@@ -83,18 +77,6 @@ func run() int {
 	defer s.Close()
 	if logFile := configureLogger(s, at.IsMobile(), os.Stderr); logFile != nil {
 		defer logFile.Close()
-	}
-
-	// Write the native manifests to support browser native messaging for the current OS
-	// TODO: this should be once at installation time
-	if err := browser.WriteNativeManifests(s); err != nil {
-		slog.Warn("could not install browser manifests", "component", "app", "error", err)
-	}
-
-	// Handle message from browser extension
-	if at.IsMessageFromBrowserExtension() {
-		browser.HandleNativeMessage(s)
-		return cli.ExitCodeSuccess
 	}
 
 	if at.IsCLI() {

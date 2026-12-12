@@ -57,6 +57,23 @@ func TestCLIProcessHelper(t *testing.T) {
 	os.Exit(run())
 }
 
+func TestCLIProcessDoesNotInstallBrowserManifests(t *testing.T) {
+	cmd, home := newCLIProcess(t, []string{"version"}, false)
+	cmd.Env = replaceProcessEnv(cmd.Env, "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	require.Contains(t, string(output), "paw cli version")
+
+	for _, path := range []string{
+		".config/google-chrome/NativeMessagingHosts/paw.json",
+		".config/chromium/NativeMessagingHosts/paw.json",
+		".mozilla/native-messaging-hosts/paw.json",
+	} {
+		_, err := os.Lstat(filepath.Join(home, path))
+		require.ErrorIs(t, err, os.ErrNotExist, "%s", path)
+	}
+}
+
 // TestCLIProcessShellCompletion checks native completion through the CLI entry point.
 func TestCLIProcessShellCompletion(t *testing.T) {
 	code, stdout, stderr := runCLIProcess(t, []string{"--generate-shell-completion"}, false)

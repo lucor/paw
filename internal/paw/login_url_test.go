@@ -4,10 +4,12 @@
 package paw
 
 import (
+	json "encoding/json/v2"
 	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoginURL_Set(t *testing.T) {
@@ -17,7 +19,6 @@ func TestLoginURL_Set(t *testing.T) {
 		err := u.Set("https://example.com")
 		assert.NoError(t, err)
 		assert.Equal(t, "https://example.com", u.URL().String())
-		assert.Equal(t, "example.com", u.tldPlusOne)
 	})
 
 	t.Run("Valid URL without scheme", func(t *testing.T) {
@@ -25,7 +26,6 @@ func TestLoginURL_Set(t *testing.T) {
 		err := u.Set("example.com")
 		assert.NoError(t, err)
 		assert.Equal(t, "https://example.com", u.URL().String())
-		assert.Equal(t, "example.com", u.tldPlusOne)
 	})
 
 	t.Run("Invalid URL", func(t *testing.T) {
@@ -33,7 +33,6 @@ func TestLoginURL_Set(t *testing.T) {
 		err := u.Set(":")
 		assert.Error(t, err)
 		assert.Empty(t, u.URL())
-		assert.Empty(t, u.tldPlusOne)
 	})
 
 	t.Run("Empty URL", func(t *testing.T) {
@@ -41,7 +40,6 @@ func TestLoginURL_Set(t *testing.T) {
 		err := u.Set("")
 		assert.NoError(t, err)
 		assert.Empty(t, u.URL())
-		assert.Empty(t, u.tldPlusOne)
 	})
 
 	t.Run("Update with invalid a valid URL", func(t *testing.T) {
@@ -51,7 +49,6 @@ func TestLoginURL_Set(t *testing.T) {
 		err = u.Set(":")
 		assert.Error(t, err)
 		assert.Equal(t, "https://example.com", u.URL().String())
-		assert.Equal(t, "example.com", u.tldPlusOne)
 	})
 }
 func TestLoginURL_MarshalJSON(t *testing.T) {
@@ -78,7 +75,6 @@ func TestLoginURL_UnmarshalJSON(t *testing.T) {
 		err := u.UnmarshalJSON([]byte(`""`))
 		assert.NoError(t, err)
 		assert.Empty(t, u.URL())
-		assert.Empty(t, u.tldPlusOne)
 	})
 
 	t.Run("Valid JSON data", func(t *testing.T) {
@@ -88,7 +84,6 @@ func TestLoginURL_UnmarshalJSON(t *testing.T) {
 		expectedURL, err := url.Parse("https://example.com")
 		assert.NoError(t, err)
 		assert.Equal(t, expectedURL, u.URL())
-		assert.Equal(t, "example.com", u.tldPlusOne)
 	})
 
 	t.Run("Invalid JSON data", func(t *testing.T) {
@@ -96,6 +91,18 @@ func TestLoginURL_UnmarshalJSON(t *testing.T) {
 		err := u.UnmarshalJSON([]byte(`123`))
 		assert.Error(t, err)
 		assert.Empty(t, u.URL())
-		assert.Empty(t, u.tldPlusOne)
 	})
+}
+
+func TestLoginURLJSONRoundTrip(t *testing.T) {
+	website := NewLoginURL()
+	const address = "https://example.com:8443/path%20here?key=value#section"
+	require.NoError(t, website.Set(address))
+
+	data, err := json.Marshal(website)
+	require.NoError(t, err)
+	require.Equal(t, `"`+address+`"`, string(data))
+	var decoded LoginURL
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Equal(t, address, decoded.String())
 }

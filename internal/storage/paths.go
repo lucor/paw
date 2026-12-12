@@ -237,17 +237,6 @@ func (s *FileStorage) prepareUnixSocket(socketName string) error {
 	return nil
 }
 
-// WriteNativeManifest writes a browser integration manifest to its OS-selected location.
-func (s *FileStorage) WriteNativeManifest(path string, data []byte) error {
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("native manifest path must be absolute")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o600)
-}
-
 // isVaultID reports whether value is a canonical Paw 128-bit Base64url ID.
 func isVaultID(value string) bool {
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)

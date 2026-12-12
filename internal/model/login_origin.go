@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package model
 
 import (
@@ -38,7 +41,11 @@ type loginOrigin struct {
 // address. Only IPv4 literals parsed directly by netip are accepted.
 var numericHostLabel = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)
 
+// parseLoginOrigin extracts the comparison host and port from an explicit
+// HTTPS URL. It returns false for invalid or ambiguous inputs.
 func parseLoginOrigin(raw string) (loginOrigin, bool) {
+	// Browsers can discard some whitespace and controls or treat backslashes
+	// as path separators. Reject these before parsing to avoid those rewrites.
 	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, func(r rune) bool {
 		return r == '\\' || r == ' ' || unicode.IsControl(r)
 	}) {
@@ -49,8 +56,8 @@ func parseLoginOrigin(raw string) (loginOrigin, bool) {
 		return loginOrigin{}, false
 	}
 
-	// Check the authority before net/url's unescaping can hide encoded host
-	// characters. An explicit empty port is also invalid.
+	// Inspect the raw authority because net/url decodes some host escapes
+	// and URL.Port returns an empty string for both absent and empty ports.
 	_, authority, _ := strings.Cut(raw, "://")
 	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
 		authority = authority[:end]
@@ -58,7 +65,8 @@ func parseLoginOrigin(raw string) (loginOrigin, bool) {
 	if strings.Contains(authority, "%") || strings.HasSuffix(authority, ":") {
 		return loginOrigin{}, false
 	}
-	// net/url leaves query escapes unchecked.
+	// net/url leaves query escapes unchecked. Reject malformed escapes even
+	// though the query is ignored when comparing origins.
 	if _, err := url.QueryUnescape(u.RawQuery); err != nil {
 		return loginOrigin{}, false
 	}
@@ -80,9 +88,12 @@ func parseLoginOrigin(raw string) (loginOrigin, bool) {
 	}, true
 }
 
+// canonicalLoginHost returns a comparison form for an IP literal or DNS name.
+// bracketed records the original URL syntax because URL.Hostname strips brackets.
 func canonicalLoginHost(host string, bracketed bool) (string, bool) {
 	if addr, err := netip.ParseAddr(host); err == nil {
-		// Brackets are required for IPv6 and forbidden for IPv4.
+		// Brackets are reserved for IPv6. Zone identifiers refer to local
+		// interfaces, so scoped literals are excluded from origin matching.
 		if bracketed == addr.Is6() && addr.Zone() == "" {
 			return addr.String(), true
 		}
@@ -107,6 +118,8 @@ func canonicalLoginHost(host string, bracketed bool) (string, bool) {
 			return "", false
 		}
 	}
+	// Check after IDNA mapping so compatibility characters that become
+	// ASCII digits cannot make a nonstandard IP literal pass as a DNS name.
 	lastLabel := name[strings.LastIndexByte(name, '.')+1:]
 	if numericHostLabel.MatchString(lastLabel) {
 		return "", false
