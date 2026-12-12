@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - feat(cli,ui): add Wi-Fi item support #18
 
+### Dependencies
+
+- Updated:
+  - `github.com/urfave/cli` v3.14.0 → v3.15.0
+
 ## 0.36.0 - 10 Dec 2026
 
 ### Added
