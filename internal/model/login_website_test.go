@@ -6,6 +6,8 @@ package model
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -224,4 +226,230 @@ func TestLoginWebsiteHostnamePreservesStoredURLParsing(t *testing.T) {
 	require.Equal(t, "EXAMPLE.COM", LoginWebsiteHostname("https://EXAMPLE.COM/path"))
 	require.Empty(t, LoginWebsiteHostname("https://"))
 	require.Empty(t, LoginWebsiteHostname(""))
+}
+
+func TestLoginWebsitesMatchOrigin(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		websites []string
+		page     string
+		want     bool
+	}{
+		{
+			name:     "exact",
+			websites: []string{"https://example.com"},
+			page:     "https://example.com",
+			want:     true,
+		},
+		{
+			name:     "path query and fragment",
+			websites: []string{"https://example.com/login?lang=en#form"},
+			page:     "https://example.com/account%20home?next=%2F#top",
+			want:     true,
+		},
+		{
+			name:     "case and default port",
+			websites: []string{"HTTPS://EXAMPLE.Com:443"},
+			page:     "https://example.com",
+			want:     true,
+		},
+		{
+			name:     "explicit default page port",
+			websites: []string{"https://example.com"},
+			page:     "https://example.com:443",
+			want:     true,
+		},
+		{
+			name:     "same nondefault port",
+			websites: []string{"https://example.com:08443"},
+			page:     "https://example.com:8443",
+			want:     true,
+		},
+		{
+			name:     "different nondefault ports",
+			websites: []string{"https://example.com:8443"},
+			page:     "https://example.com:9443",
+		},
+		{
+			name:     "default and nondefault ports",
+			websites: []string{"https://example.com:8443"},
+			page:     "https://example.com",
+		},
+		{
+			name:     "maximum port",
+			websites: []string{"https://example.com:65535"},
+			page:     "https://example.com:65535",
+			want:     true,
+		},
+		{
+			name:     "secondary website",
+			websites: []string{"https://primary.test", "https://secondary.test/login"},
+			page:     "https://secondary.test/home",
+			want:     true,
+		},
+		{
+			name:     "invalid stored values before match",
+			websites: []string{"http://bücher.example", "bücher.example", "HTTPS://BÜCHER.example:443/login"},
+			page:     "https://xn--bcher-kva.example",
+			want:     true,
+		},
+		{
+			name:     "Unicode page hostname",
+			websites: []string{"https://XN--BCHER-KVA.example"},
+			page:     "https://bücher.example",
+			want:     true,
+		},
+		{
+			name:     "different domains",
+			websites: []string{"https://example.com"},
+			page:     "https://another.com",
+		},
+		{
+			name:     "sibling subdomains",
+			websites: []string{"https://login.example.com"},
+			page:     "https://admin.example.com",
+		},
+		{
+			name:     "parent domain",
+			websites: []string{"https://login.example.com"},
+			page:     "https://example.com",
+		},
+		{
+			name:     "subdomain",
+			websites: []string{"https://example.com"},
+			page:     "https://login.example.com",
+		},
+		{
+			name:     "deceptive suffix",
+			websites: []string{"https://example.com"},
+			page:     "https://notexample.com",
+		},
+		{
+			name:     "deceptive prefix",
+			websites: []string{"https://example.com"},
+			page:     "https://example.com.attacker.test",
+		},
+		{
+			name:     "localhost",
+			websites: []string{"https://LOCALHOST:3000"},
+			page:     "https://localhost:3000",
+			want:     true,
+		},
+		{
+			name:     "IPv4",
+			websites: []string{"https://192.0.2.1:443"},
+			page:     "https://192.0.2.1",
+			want:     true,
+		},
+		{
+			name:     "IPv6 equivalent spellings",
+			websites: []string{"https://[2001:0DB8:0:0:0:0:0:1]:8443"},
+			page:     "https://[2001:db8::1]:8443",
+			want:     true,
+		},
+		{
+			name:     "IPv6 with embedded IPv4",
+			websites: []string{"https://[::ffff:192.0.2.1]"},
+			page:     "https://[::ffff:c000:201]",
+			want:     true,
+		},
+		{
+			name:     "mapped IPv6 and IPv4 are distinct",
+			websites: []string{"https://[::ffff:192.0.2.1]"},
+			page:     "https://192.0.2.1",
+		},
+		{
+			name:     "matching root dots",
+			websites: []string{"https://EXAMPLE.COM."},
+			page:     "https://example.com./",
+			want:     true,
+		},
+		{
+			name:     "trailing dot distinction",
+			websites: []string{"https://example.com."},
+			page:     "https://example.com/",
+		},
+		{
+			name:     "empty list",
+			websites: []string{},
+			page:     "https://example.com",
+		},
+		{
+			name: "nil list",
+			page: "https://example.com",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			original := slices.Clone(tt.websites)
+			require.Equal(t, tt.want, LoginWebsitesMatchOrigin(tt.websites, tt.page))
+			require.Equal(t, original, tt.websites)
+		})
+	}
+}
+
+func TestLoginWebsitesMatchOriginRejectsInvalidURLs(t *testing.T) {
+	const valid = "https://example.com"
+	for _, tt := range []struct {
+		name string
+		url  string
+	}{
+		{name: "HTTP", url: "http://example.com"},
+		{name: "unsupported scheme", url: "ftp://example.com"},
+		{name: "host without scheme", url: "example.com"},
+		{name: "scheme relative", url: "//example.com"},
+		{name: "relative path", url: "/example.com"},
+		{name: "empty URL", url: ""},
+		{name: "empty host", url: "https://"},
+		{name: "empty host with port", url: "https://:443"},
+		{name: "path without host", url: "https:///example.com"},
+		{name: "opaque", url: "https:example.com"},
+		{name: "malformed path escape", url: "https://example.com/%zz"},
+		{name: "malformed query escape", url: "https://example.com/?q=%zz"},
+		{name: "malformed fragment escape", url: "https://example.com/#%zz"},
+		{name: "userinfo", url: "https://user:password@example.com"},
+		{name: "empty userinfo", url: "https://@example.com"},
+		{name: "misleading authority", url: "https://example.com@attacker.test"},
+		{name: "encoded ASCII host", url: "https://%65xample.com"},
+		{name: "encoded Unicode host", url: "https://b%C3%BCcher.example"},
+		{name: "invalid port", url: "https://example.com:bad"},
+		{name: "signed port", url: "https://example.com:+443"},
+		{name: "empty port", url: "https://example.com:"},
+		{name: "out of range port", url: "https://example.com:65536"},
+		{name: "duplicate port", url: "https://example.com:443:443"},
+		{name: "unclosed IPv6", url: "https://[::1"},
+		{name: "unbracketed IPv6", url: "https://2001:db8::1:443"},
+		{name: "bracketed IPv4", url: "https://[192.0.2.1]"},
+		{name: "bracketed DNS name", url: "https://[example.com]"},
+		{name: "scoped IPv6", url: "https://[fe80::1%25en0]"},
+		{name: "dotted short IPv4", url: "https://127.1"},
+		{name: "decimal integer IPv4", url: "https://2130706433"},
+		{name: "octal IPv4", url: "https://0177.0.0.1"},
+		{name: "hexadecimal IPv4", url: "https://0x7F000001"},
+		{name: "dotted hexadecimal IPv4", url: "https://0x7f.0x0.0x0.0x1"},
+		{name: "IPv4 with trailing dot", url: "https://127.0.0.1."},
+		{name: "non-ASCII IPv4", url: "https://１２７.０.０.１"},
+		{name: "invalid IPv4", url: "https://999.0.0.1"},
+		{name: "decimal final label", url: "https://example.09"},
+		{name: "hexadecimal final label", url: "https://example.0x"},
+		{name: "wildcard", url: "https://*.example.com"},
+		{name: "underscore", url: "https://login_site.example.com"},
+		{name: "empty DNS label", url: "https://example..com"},
+		{name: "only root dot", url: "https://."},
+		{name: "multiple trailing dots", url: "https://example.com.."},
+		{name: "overlong DNS label", url: "https://" + strings.Repeat("a", 64) + ".test"},
+		{name: "overlong DNS name", url: "https://" + strings.Repeat(strings.Repeat("a", 63)+".", 4) + "test"},
+		{name: "invalid UTF-8", url: "https://example.com/\xff"},
+		{name: "raw space", url: "https://example.com/a b"},
+		{name: "control in host", url: "https://exam\tple.com"},
+		{name: "control in fragment", url: "https://example.com/#\n"},
+		{name: "Unicode control", url: "https://example.com/\u0085"},
+		{name: "backslash in authority", url: `https://example.com\@attacker.test`},
+		{name: "backslash in path", url: `https://example.com/login\form`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.False(t, LoginWebsitesMatchOrigin([]string{tt.url}, tt.url))
+			require.False(t, LoginWebsitesMatchOrigin([]string{tt.url}, valid))
+			require.False(t, LoginWebsitesMatchOrigin([]string{valid}, tt.url))
+		})
+	}
 }
