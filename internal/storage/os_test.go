@@ -57,7 +57,12 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	settings.DeviceName = "Test device"
 	settings.FaviconDownloader.Disabled = true
 	settings.Password.Random.DefaultLength = 24
-	require.NoError(t, storage.StoreSettings(settings))
+	require.NoError(t, storage.UpdateSettings(func(current *model.Settings) error {
+		current.DeviceName = settings.DeviceName
+		current.FaviconDownloader.Disabled = settings.FaviconDownloader.Disabled
+		current.Password.Random.DefaultLength = settings.Password.Random.DefaultLength
+		return nil
+	}))
 	loadedSettings, err := reopened.LoadSettings()
 	require.NoError(t, err)
 	require.Equal(t, settings, loadedSettings)

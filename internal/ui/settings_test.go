@@ -4,11 +4,15 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -135,6 +139,187 @@ func TestSettingsPasswordLengthSteppersUseSharedMaximums(t *testing.T) {
 	}
 }
 
+func TestSettingsPersistenceFailureRestoresControlsAndDefersSideEffects(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	installPawTheme(model.ThemeLight)
+	settings := model.NewDefaultSettings()
+	initialSettings := *settings
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error {
+		current.AutoLock = settings.AutoLock
+		current.Theme = settings.Theme
+		current.Password.Passphrase.DefaultLength = settings.Password.Passphrase.DefaultLength
+		return nil
+	}))
+	window := app.NewWindow("Settings")
+	t.Cleanup(window.Close)
+	view := NewSettingsView(settings, store, window)
+	window.SetContent(view.View)
+	autoLockCalls := 0
+	view.configureAutoLock = func(string) { autoLockCalls++ }
+	var autoLock, startup, appearance *widget.Select
+	var plus *widget.Button
+	var checks []*widget.Check
+	var deviceName *widget.Entry
+	for _, object := range test.LaidOutObjects(view.View) {
+		switch object := object.(type) {
+		case *widget.Select:
+			if len(object.Options) > 3 {
+				autoLock = object
+			} else if len(object.Options) == 3 {
+				appearance = object
+			} else if len(object.Options) == 2 {
+				startup = object
+			}
+		case *widget.Button:
+			if object.Icon == icons.Plus && plus == nil {
+				plus = object
+			}
+		case *widget.Check:
+			checks = append(checks, object)
+		case *widget.Entry:
+			deviceName = object
+		}
+	}
+	require.NotNil(t, autoLock)
+	require.NotNil(t, appearance)
+	require.NotNil(t, startup)
+	require.NotNil(t, plus)
+	require.Len(t, checks, 2)
+	require.NotNil(t, deviceName)
+	previousForeground := app.Settings().Theme().Color(theme.ColorNameForeground, theme.VariantLight)
+	require.NoError(t, os.WriteFile(filepath.Join(store.Root(), "paw.json"), []byte(`{"settings":`), 0600))
+	for _, option := range autoLock.Options {
+		if option != autoLock.Selected {
+			autoLock.SetSelected(option)
+			break
+		}
+	}
+	appearance.SetSelected(settingsThemeDarkLabel)
+	startup.SetSelected(startupVaultChooseLabel)
+	test.Tap(plus)
+	deviceName.SetText("Changed device")
+	test.Tap(checks[0])
+	test.Tap(checks[1])
+	require.Equal(t, initialSettings, *view.settings)
+	require.Equal(t, 0, autoLockCalls)
+	require.Equal(t, settingsThemeSystemLabel, appearance.Selected)
+	require.Equal(t, settings.AutoLock, autoLockKey(autoLock.Selected))
+	require.Equal(t, startupVaultLastUsedLabel, startup.Selected)
+	require.Empty(t, deviceName.Text)
+	require.True(t, checks[0].Checked)
+	require.True(t, checks[1].Checked)
+	require.Equal(t, previousForeground, app.Settings().Theme().Color(theme.ColorNameForeground, theme.VariantLight))
+	require.Equal(t, strconv.Itoa(settings.Password.Passphrase.DefaultLength), stepperValueLabel(view.View, plus).Text)
+}
+
+func TestNumericStepperRejectsValueAndRestoresButtons(t *testing.T) {
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	for _, testCase := range []struct {
+		name      string
+		value     int
+		icon      fyne.Resource
+		candidate int
+	}{
+		{name: "rejected minimum", value: 2, icon: icons.Minus, candidate: 1},
+		{name: "rejected maximum", value: 9, icon: icons.Plus, candidate: 10},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			value := testCase.value
+			calls := 0
+			stepper := newNumericStepper(&value, 1, 10, 1, func(candidate int) bool {
+				calls++
+				require.Equal(t, testCase.candidate, candidate)
+				return false
+			})
+			var button *widget.Button
+			for _, object := range test.LaidOutObjects(stepper) {
+				candidate, ok := object.(*widget.Button)
+				if ok && candidate.Icon == testCase.icon {
+					button = candidate
+				}
+			}
+			require.NotNil(t, button)
+			test.Tap(button)
+			require.Equal(t, 1, calls)
+			require.Equal(t, testCase.value, value)
+			require.Equal(t, strconv.Itoa(testCase.value), stepperValueLabel(stepper, button).Text)
+			for _, object := range test.LaidOutObjects(stepper) {
+				if candidate, ok := object.(*widget.Button); ok && candidate.Icon == icons.Minus {
+					require.False(t, candidate.Disabled())
+				}
+				if candidate, ok := object.(*widget.Button); ok && candidate.Icon == icons.Plus {
+					require.False(t, candidate.Disabled())
+				}
+			}
+		})
+	}
+}
+
+func stepperValueLabel(root fyne.CanvasObject, button *widget.Button) *widget.Label {
+	var containsButton func(fyne.CanvasObject) bool
+	containsButton = func(object fyne.CanvasObject) bool {
+		if object == button {
+			return true
+		}
+		for _, child := range stepperChildren(object) {
+			if containsButton(child) {
+				return true
+			}
+		}
+		return false
+	}
+	var findText func(fyne.CanvasObject) *widget.Label
+	findText = func(object fyne.CanvasObject) *widget.Label {
+		if label, ok := object.(*widget.Label); ok {
+			return label
+		}
+		for _, child := range stepperChildren(object) {
+			if label := findText(child); label != nil {
+				return label
+			}
+		}
+		return nil
+	}
+	var find func(fyne.CanvasObject) *widget.Label
+	find = func(object fyne.CanvasObject) *widget.Label {
+		group, ok := object.(*fyne.Container)
+		if !ok {
+			for _, child := range stepperChildren(object) {
+				if label := find(child); label != nil {
+					return label
+				}
+			}
+			return nil
+		}
+		for _, child := range group.Objects {
+			if label := find(child); label != nil {
+				return label
+			}
+		}
+		if len(group.Objects) == 3 && containsButton(group) {
+			return findText(group.Objects[1])
+		}
+		return nil
+	}
+	return find(root)
+}
+
+func stepperChildren(object fyne.CanvasObject) []fyne.CanvasObject {
+	switch object := object.(type) {
+	case *fyne.Container:
+		return object.Objects
+	case *container.Scroll:
+		return []fyne.CanvasObject{object.Content}
+	default:
+		return nil
+	}
+}
+
 func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
@@ -171,6 +356,10 @@ func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	appearance.SetSelected(settingsThemeDarkLabel)
 	require.Equal(t, model.StartupVaultChooseAtStartup, settings.StartupVault)
 	require.Equal(t, model.ThemeDark, settings.Theme)
+	persisted, err := store.ReadSettings()
+	require.NoError(t, err)
+	require.Equal(t, model.StartupVaultChooseAtStartup, persisted.StartupVault)
+	require.Equal(t, model.ThemeDark, persisted.Theme)
 }
 
 func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
@@ -183,6 +372,11 @@ func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 	window := app.NewWindow("Settings")
 	t.Cleanup(window.Close)
 	view := NewSettingsView(settings, store, window)
+	autoLockUpdates := 0
+	view.configureAutoLock = func(value string) {
+		autoLockUpdates++
+		require.Equal(t, model.AutoLockOneMinute, value)
+	}
 
 	var autoLock *widget.Select
 	for _, object := range test.LaidOutObjects(view.View) {
@@ -195,6 +389,7 @@ func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 	require.NotNil(t, autoLock)
 	autoLock.SetSelected("1 minute")
 	require.Equal(t, model.AutoLockOneMinute, settings.AutoLock)
+	require.Equal(t, 1, autoLockUpdates)
 }
 
 func TestSettingsTypographyFollowsSelectedTheme(t *testing.T) {

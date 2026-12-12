@@ -17,7 +17,7 @@ const (
 	numericStepperValueWidth = 40
 )
 
-func newNumericStepper(value *int, min, max, step int, changed func()) fyne.CanvasObject {
+func newNumericStepper(value *int, min, max, step int, changed func(int) bool) fyne.CanvasObject {
 	label := newText(strconv.Itoa(*value), bodyStyle)
 	label.TextStyle.Monospace = true
 	label.Alignment = fyne.TextAlignCenter
@@ -34,28 +34,28 @@ func newNumericStepper(value *int, min, max, step int, changed func()) fyne.Canv
 			plus.Disable()
 		}
 	}
+	change := func(delta int) {
+		previous := *value
+		next := previous + delta
+		if next < min {
+			next = min
+		}
+		if next > max {
+			next = max
+		}
+		if changed == nil || changed(next) {
+			*value = next
+		}
+		update()
+	}
 	minus.OnTapped = func() {
 		if *value > min {
-			*value -= step
-			if *value < min {
-				*value = min
-			}
-			update()
-			if changed != nil {
-				changed()
-			}
+			change(-step)
 		}
 	}
 	plus.OnTapped = func() {
 		if *value < max {
-			*value += step
-			if *value > max {
-				*value = max
-			}
-			update()
-			if changed != nil {
-				changed()
-			}
+			change(step)
 		}
 	}
 	update()

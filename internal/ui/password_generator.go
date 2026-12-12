@@ -178,9 +178,11 @@ func (pd *pwgenDialog) ShowPasswordGenerator(bind binding.String, password *paw.
 
 func (pd *pwgenDialog) optionsView(password *paw.PasswordSpec, lengths map[paw.PasswordMode]int, regenerate func()) fyne.CanvasObject {
 	min, max, _ := pd.lengthBounds(password.Mode)
-	length := newNumericStepper(&password.Length, min, max, 1, func() {
-		lengths[password.Mode] = password.Length
+	length := newNumericStepper(&password.Length, min, max, 1, func(value int) bool {
+		lengths[password.Mode] = value
+		password.Length = value
 		regenerate()
+		return true
 	})
 	lengthRow := container.NewBorder(nil, nil, nil, length, newText("Length", captionStyle))
 	if password.Mode != paw.RandomPassword {

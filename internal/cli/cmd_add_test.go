@@ -276,7 +276,11 @@ func TestAddGeneratedPasswordsUsePersistedSettingsAndMetadata(t *testing.T) {
 	require.NoError(t, err)
 	settings.Password.Random.DefaultLength = 27
 	settings.Password.Random.DefaultFormat = paw.UppercaseFormat | paw.DigitsFormat
-	require.NoError(t, base.storage.StoreSettings(settings))
+	require.NoError(t, base.storage.UpdateSettings(func(current *model.Settings) error {
+		current.Password.Random.DefaultLength = settings.Password.Random.DefaultLength
+		current.Password.Random.DefaultFormat = settings.Password.Random.DefaultFormat
+		return nil
+	}))
 	settingsPath := filepath.Join(base.storage.Root(), "paw.json")
 	settingsBefore, err := os.ReadFile(settingsPath)
 	require.NoError(t, err)
@@ -322,7 +326,11 @@ func TestEditGeneratedPasswordUsesPersistedSettingsAndMetadata(t *testing.T) {
 	require.NoError(t, err)
 	settings.Password.Random.DefaultLength = 31
 	settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.SymbolsFormat
-	require.NoError(t, base.storage.StoreSettings(settings))
+	require.NoError(t, base.storage.UpdateSettings(func(current *model.Settings) error {
+		current.Password.Random.DefaultLength = settings.Password.Random.DefaultLength
+		current.Password.Random.DefaultFormat = settings.Password.Random.DefaultFormat
+		return nil
+	}))
 	base.passwordSettings = &settings.Password
 	base.prompter = testInteractivePrompter(t, "y\n2\n\n\n")
 	cmd := &EditCmd{command: base, itemPath: itemPath{itemType: model.PasswordItemType}}

@@ -116,11 +116,12 @@ func TestUnlockLifetime(t *testing.T) {
 			store, err := storage.NewFileStorage(t.TempDir())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			settings := &model.Settings{AutoLock: tc.setting}
-			if tc.missingSettings {
-				settings = nil
+			if !tc.missingSettings {
+				require.NoError(t, store.UpdateSettings(func(settings *model.Settings) error {
+					settings.AutoLock = tc.setting
+					return nil
+				}))
 			}
-			require.NoError(t, store.StoreSettings(settings))
 			base := &command{storage: store}
 			unlock := &UnlockCmd{command: base}
 			app := &urfave.Command{

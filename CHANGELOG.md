@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat(cli,ui): support multiple login website URLs
 - feat(cli,ui): add Wi-Fi item support #18
 
+### Fixed
+
+- fix(storage,ui): prevent stale settings overwrites
+
 ### Dependencies
 
 - Updated:

@@ -354,9 +354,13 @@ func (a *app) setVaultView(vault *model.Vault, vaultID string) {
 		a.addSSHKeysToAgent()
 	}
 	if a.settings != nil && a.settings.LastVaultID != vaultID {
-		a.settings.LastVaultID = vaultID
-		if err := a.storage.StoreSettings(a.settings); err != nil {
+		if err := a.storage.UpdateSettings(func(settings *model.Settings) error {
+			settings.LastVaultID = vaultID
+			return nil
+		}); err != nil {
 			slog.Warn("could not save last used vault", "component", "ui", "error", err)
+		} else {
+			a.settings.LastVaultID = vaultID
 		}
 	}
 	a.main.Content = a.makeCurrentVaultView()

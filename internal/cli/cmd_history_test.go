@@ -141,7 +141,7 @@ func TestItemHistoryRestoreUsesNewestFirstIndexAndConfirms(t *testing.T) {
 	settings, err := store.ReadSettings()
 	require.NoError(t, err)
 	settings.Theme = model.ThemeDark
-	require.NoError(t, store.StoreSettings(settings))
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error { current.Theme = settings.Theme; return nil }))
 	settingsPath := filepath.Join(store.Root(), "paw.json")
 	settingsBefore, err := os.ReadFile(settingsPath)
 	require.NoError(t, err)

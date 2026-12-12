@@ -50,65 +50,108 @@ func NewSettingsView(settings *model.Settings, store *storage.FileStorage, windo
 	e.BackButton = newIconButton("Back", icons.Back, nil)
 	e.BackButton.Importance = widget.LowImportance
 	p := settings
+	updating := false
 	deviceName := widget.NewEntry()
 	deviceName.SetText(p.DeviceName)
 	deviceName.Validator = devicename.Validate
 	deviceName.OnChanged = func(value string) {
+		if updating {
+			return
+		}
 		if devicename.Validate(value) != nil {
 			return
 		}
-		p.DeviceName = strings.TrimSpace(value)
-		e.save()
+		previous := p.DeviceName
+		next := strings.TrimSpace(value)
+		if e.save(func(settings *model.Settings) { settings.DeviceName = next }) {
+			return
+		}
+		updating = true
+		deviceName.SetText(previous)
+		updating = false
 	}
 	autoLock := widget.NewSelect(autoLockLabels(), nil)
 	autoLock.Selected = autoLockLabel(p.AutoLock)
 	autoLock.OnChanged = func(label string) {
-		p.AutoLock = autoLockKey(label)
-		e.save()
+		if updating {
+			return
+		}
+		previous := p.AutoLock
+		next := autoLockKey(label)
+		if !e.save(func(settings *model.Settings) { settings.AutoLock = next }) {
+			updating = true
+			autoLock.SetSelected(autoLockLabel(previous))
+			updating = false
+			return
+		}
 		if e.configureAutoLock != nil {
-			e.configureAutoLock(p.AutoLock)
+			e.configureAutoLock(next)
 		}
 	}
 	startup := widget.NewSelect([]string{startupVaultLastUsedLabel, startupVaultChooseLabel}, nil)
-	startup.Selected = startupVaultLastUsedLabel
-	if p.StartupVault == model.StartupVaultChooseAtStartup || p.StartupVault == startupVaultChooseLabel {
-		startup.Selected = startupVaultChooseLabel
-	}
+	startup.Selected = startupVaultLabel(p.StartupVault)
 	startup.OnChanged = func(value string) {
-		p.StartupVault = model.StartupVaultLastUsed
-		if value == startupVaultChooseLabel {
-			p.StartupVault = model.StartupVaultChooseAtStartup
+		if updating {
+			return
 		}
-		e.save()
+		next := model.StartupVaultLastUsed
+		if value == startupVaultChooseLabel {
+			next = model.StartupVaultChooseAtStartup
+		}
+		previous := p.StartupVault
+		if !e.save(func(settings *model.Settings) { settings.StartupVault = next }) {
+			updating = true
+			startup.SetSelected(startupVaultLabel(previous))
+			updating = false
+		}
 	}
 	appearance := widget.NewSelect([]string{settingsThemeSystemLabel, settingsThemeLightLabel, settingsThemeDarkLabel}, nil)
-	appearance.Selected = settingsThemeSystemLabel
-	switch p.Theme {
-	case model.ThemeLight, settingsThemeLightLabel:
-		appearance.Selected = settingsThemeLightLabel
-	case model.ThemeDark, settingsThemeDarkLabel:
-		appearance.Selected = settingsThemeDarkLabel
-	}
+	appearance.Selected = themeLabel(p.Theme)
 	appearance.OnChanged = func(value string) {
+		if updating {
+			return
+		}
+		next := model.ThemeSystem
 		switch value {
 		case settingsThemeLightLabel:
-			p.Theme = model.ThemeLight
+			next = model.ThemeLight
 		case settingsThemeDarkLabel:
-			p.Theme = model.ThemeDark
-		default:
-			p.Theme = model.ThemeSystem
+			next = model.ThemeDark
 		}
-		applySettingsTheme(p.Theme)
-		e.save()
+		previous := p.Theme
+		if !e.save(func(settings *model.Settings) { settings.Theme = next }) {
+			updating = true
+			appearance.SetSelected(themeLabel(previous))
+			updating = false
+			return
+		}
+		applySettingsTheme(next)
 	}
 	favicon := widget.NewCheck("", nil)
 	favicon.Checked = !p.FaviconDownloader.Disabled
-	favicon.OnChanged = func(enabled bool) { p.FaviconDownloader.Disabled = !enabled; e.save() }
+	favicon.OnChanged = func(enabled bool) {
+		if updating {
+			return
+		}
+		previous := !p.FaviconDownloader.Disabled
+		if !e.save(func(settings *model.Settings) { settings.FaviconDownloader.Disabled = !enabled }) {
+			updating = true
+			favicon.SetChecked(previous)
+			updating = false
+		}
+	}
 	estimator := widget.NewCheck("", nil)
 	estimator.Checked = !p.PasswordEstimatorDisabled
 	estimator.OnChanged = func(enabled bool) {
-		p.PasswordEstimatorDisabled = !enabled
-		e.save()
+		if updating {
+			return
+		}
+		previous := !p.PasswordEstimatorDisabled
+		if !e.save(func(settings *model.Settings) { settings.PasswordEstimatorDisabled = !enabled }) {
+			updating = true
+			estimator.SetChecked(previous)
+			updating = false
+		}
 	}
 	about := newNavigationRow(aboutPageTitle, navigationRowIcon(icons.Info), func() {
 		if e.openAbout != nil {
@@ -124,9 +167,27 @@ func NewSettingsView(settings *model.Settings, store *storage.FileStorage, windo
 			e.row("Startup vault", "", icons.Play, startup),
 			e.row("Download favicons", "Download website icons automatically", icons.Image, favicon)),
 		settingsSection("Password generator",
-			e.row("Passphrase", "Words", icons.WholeWord, e.stepper(&p.Password.Passphrase.DefaultLength, paw.PassphrasePasswordMinLength, paw.PassphrasePasswordMaxLength, 1)),
-			e.row("PIN", "Digits", icons.Hash, e.stepper(&p.Password.Pin.DefaultLength, paw.PinPasswordMinLength, paw.PinPasswordMaxLength, 1)),
-			e.row("Random password", "Characters", icons.Password, e.stepper(&p.Password.Random.DefaultLength, paw.RandomPasswordMinLength, paw.RandomPasswordMaxLength, 1))),
+			e.row("Passphrase", "Words", icons.WholeWord, e.stepper(
+				&p.Password.Passphrase.DefaultLength,
+				paw.PassphrasePasswordMinLength,
+				paw.PassphrasePasswordMaxLength,
+				1,
+				func(settings *model.Settings, value int) { settings.Password.Passphrase.DefaultLength = value },
+			)),
+			e.row("PIN", "Digits", icons.Hash, e.stepper(
+				&p.Password.Pin.DefaultLength,
+				paw.PinPasswordMinLength,
+				paw.PinPasswordMaxLength,
+				1,
+				func(settings *model.Settings, value int) { settings.Password.Pin.DefaultLength = value },
+			)),
+			e.row("Random password", "Characters", icons.Password, e.stepper(
+				&p.Password.Random.DefaultLength,
+				paw.RandomPasswordMinLength,
+				paw.RandomPasswordMaxLength,
+				1,
+				func(settings *model.Settings, value int) { settings.Password.Random.DefaultLength = value },
+			))),
 		settingsSection("Appearance", e.row("Theme", "", icons.SunMoon, appearance)),
 		settingsSection("About", about),
 	)
@@ -180,10 +241,19 @@ func setPawThemeVariant(selected *pawTheme, value string) {
 	selected.setVariant(theme.VariantLight, false)
 }
 
-func (e *SettingsView) save() {
-	if err := e.storage.StoreSettings(e.settings); err != nil {
-		dialog.ShowError(err, e.window)
+func (e *SettingsView) save(update func(*model.Settings)) bool {
+	if e.storage == nil {
+		return false
 	}
+	if err := e.storage.UpdateSettings(func(settings *model.Settings) error {
+		update(settings)
+		return nil
+	}); err != nil {
+		dialog.ShowError(err, e.window)
+		return false
+	}
+	update(e.settings)
+	return true
 }
 
 func (e *SettingsView) row(title, description string, icon fyne.Resource, control fyne.CanvasObject) fyne.CanvasObject {
@@ -197,6 +267,26 @@ func (e *SettingsView) row(title, description string, icon fyne.Resource, contro
 	return container.NewBorder(nil, nil, leading, container.NewCenter(control), container.NewVBox(layout.NewSpacer(), text, layout.NewSpacer()))
 }
 
-func (e *SettingsView) stepper(value *int, min, max, step int) fyne.CanvasObject {
-	return newNumericStepper(value, min, max, step, e.save)
+func (e *SettingsView) stepper(value *int, min, max, step int, update func(*model.Settings, int)) fyne.CanvasObject {
+	return newNumericStepper(value, min, max, step, func(next int) bool {
+		return e.save(func(settings *model.Settings) { update(settings, next) })
+	})
+}
+
+func startupVaultLabel(value string) string {
+	if value == model.StartupVaultChooseAtStartup || value == startupVaultChooseLabel {
+		return startupVaultChooseLabel
+	}
+	return startupVaultLastUsedLabel
+}
+
+func themeLabel(value string) string {
+	switch value {
+	case model.ThemeLight, settingsThemeLightLabel:
+		return settingsThemeLightLabel
+	case model.ThemeDark, settingsThemeDarkLabel:
+		return settingsThemeDarkLabel
+	default:
+		return settingsThemeSystemLabel
+	}
 }

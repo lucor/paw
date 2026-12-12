@@ -149,7 +149,10 @@ func TestPwgenUsesPersistedDefaultsAndExplicitFlags(t *testing.T) {
 	settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.DigitsFormat
 	settings.Password.Passphrase.DefaultLength = 6
 	settings.Password.Pin.DefaultLength = 7
-	require.NoError(t, store.StoreSettings(settings))
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error {
+		current.Password = settings.Password
+		return nil
+	}))
 
 	for _, testCase := range []struct {
 		name       string
@@ -197,7 +200,11 @@ func TestPwgenNoSymbolsFlagPreservesConfiguredCharacterClasses(t *testing.T) {
 	settings := model.NewDefaultSettings()
 	settings.Password.Random.DefaultLength = 24
 	settings.Password.Random.DefaultFormat = paw.UppercaseFormat | paw.SymbolsFormat
-	require.NoError(t, store.StoreSettings(settings))
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error {
+		current.Password.Random.DefaultLength = settings.Password.Random.DefaultLength
+		current.Password.Random.DefaultFormat = settings.Password.Random.DefaultFormat
+		return nil
+	}))
 
 	for _, testCase := range []struct {
 		name string
@@ -234,7 +241,10 @@ func TestPwgenRejectsFormatWithoutSupportedCharacters(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	settings := model.NewDefaultSettings()
 	settings.Password.Random.DefaultFormat = paw.SymbolsFormat
-	require.NoError(t, store.StoreSettings(settings))
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error {
+		current.Password.Random.DefaultFormat = settings.Password.Random.DefaultFormat
+		return nil
+	}))
 	_, _, err = executeWithInput(t, []string{"pwgen", "random", "--no-symbols"}, store, "")
 	require.ErrorContains(t, err, "password character set cannot be empty")
 }
@@ -269,7 +279,12 @@ func TestPwgenReadOnlyDoesNotModifyExistingApplicationState(t *testing.T) {
 	settings.DeviceName = ""
 	settings.Password.Random.DefaultLength = 23
 	settings.Password.Random.DefaultFormat = paw.LowercaseFormat | paw.DigitsFormat
-	require.NoError(t, store.StoreSettings(settings))
+	require.NoError(t, store.UpdateSettings(func(current *model.Settings) error {
+		current.DeviceName = settings.DeviceName
+		current.Password.Random.DefaultLength = settings.Password.Random.DefaultLength
+		current.Password.Random.DefaultFormat = settings.Password.Random.DefaultFormat
+		return nil
+	}))
 	statePath := filepath.Join(store.Root(), "paw.json")
 	before, err := os.ReadFile(statePath)
 	require.NoError(t, err)

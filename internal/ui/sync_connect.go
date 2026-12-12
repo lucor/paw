@@ -1677,9 +1677,13 @@ func (a *app) cleanupFailedClone(run *syncConnectRun, session *pawsync.Session) 
 				a.main.Refresh()
 				a.setWindowTitle()
 				if a.settings != nil {
-					a.settings.LastVaultID = run.previousVaultID
-					if err := a.storage.StoreSettings(a.settings); err != nil {
+					if err := a.storage.UpdateSettings(func(settings *model.Settings) error {
+						settings.LastVaultID = run.previousVaultID
+						return nil
+					}); err != nil {
 						slog.Warn("could not restore last used vault after Clone", "component", "ui.sync", "error", err)
+					} else {
+						a.settings.LastVaultID = run.previousVaultID
 					}
 				}
 			})

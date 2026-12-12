@@ -46,7 +46,7 @@ func TestEditNoteCommandExplicitlySubmitsUnchangedContent(t *testing.T) {
 	settings, err := base.storage.ReadSettings()
 	require.NoError(t, err)
 	settings.Theme = model.ThemeDark
-	require.NoError(t, base.storage.StoreSettings(settings))
+	require.NoError(t, base.storage.UpdateSettings(func(current *model.Settings) error { current.Theme = settings.Theme; return nil }))
 	settingsPath := filepath.Join(base.storage.Root(), "paw.json")
 	settingsBefore, err := os.ReadFile(settingsPath)
 	require.NoError(t, err)

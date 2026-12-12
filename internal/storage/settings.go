@@ -92,13 +92,22 @@ func (s *FileStorage) ensureDeviceName(settings *model.Settings) (*model.Setting
 	return settings, nil
 }
 
-// StoreSettings stores settings while holding the storage lock.
-func (s *FileStorage) StoreSettings(settings *model.Settings) error {
+// UpdateSettings reads the latest normalized settings, applies the update, and writes
+// the result while holding the storage lock. The callback must not perform nested
+// storage operations that require the same lock.
+func (s *FileStorage) UpdateSettings(update func(*model.Settings) error) error {
 	lock, err := s.acquireStorageLock()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	settings, err := s.ReadSettings()
+	if err != nil {
+		return err
+	}
+	if err := update(settings); err != nil {
+		return err
+	}
 	return s.writeSettings(settings)
 }
 

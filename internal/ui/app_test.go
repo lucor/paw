@@ -104,6 +104,11 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.UpdateSettings(func(settings *model.Settings) error {
+		settings.Theme = model.ThemeDark
+		settings.FaviconDownloader.Disabled = true
+		return nil
+	}))
 
 	firstKey, err := paw.MakeOneTimeKey()
 	require.NoError(t, err)
@@ -128,6 +133,9 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 	persistedSettings, err := store.ReadSettings()
 	require.NoError(t, err)
 	require.Equal(t, first.Accounts[0].ID, persistedSettings.LastVaultID)
+	require.Equal(t, model.ThemeDark, persistedSettings.Theme)
+	require.True(t, persistedSettings.FaviconDownloader.Disabled)
+	require.Equal(t, first.Accounts[0].ID, a.settings.LastVaultID)
 	a.setVaultView(second, second.Accounts[0].ID)
 	a.setVaultView(first, first.Accounts[0].ID)
 
