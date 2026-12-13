@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"go.lucor.dev/paw/internal/browser"
+	"go.lucor.dev/paw/internal/model"
 )
 
 // browserConsent holds one dialog and a buffered result channel. The buffer lets
@@ -107,6 +108,44 @@ func (a *app) browserOperationBusy() bool {
 		a.win.Canvas().Overlays().Top() != nil
 }
 
+// browserRequestContextCode returns the browser code for a timeout or cancellation.
+func browserRequestContextCode(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return browser.CodeRequestTimeout
+	}
+	return browser.CodeAuthorizationRequired
+}
+
+// browserRequestState checks shared GUI state and reads the current vault catalog once.
+// It runs on the Fyne thread because it reads GUI-owned state. Every request
+// repeats these checks because consent does not freeze vault settings or state.
+func (a *app) browserRequestState(ctx context.Context, generation uint64) ([]model.VaultInfo, string) {
+	if a.browserStopped || generation == 0 || generation != a.browserGeneration {
+		return nil, browser.CodeAuthorizationRequired
+	}
+	if ctx.Err() != nil {
+		return nil, browserRequestContextCode(ctx)
+	}
+	if a.browserConsent != nil || a.browserOperationBusy() {
+		return nil, browser.CodeApplicationBusy
+	}
+	vaults, err := a.storage.Vaults()
+	if ctx.Err() != nil {
+		return nil, browserRequestContextCode(ctx)
+	}
+	if err != nil {
+		a.invalidateBrowserAuthorization()
+		return nil, browser.CodeIntegrationUnavailable
+	}
+	available, _ := a.browserVaultAvailability(vaults)
+	if available {
+		return vaults, ""
+	}
+	// Consent is useful only while a current catalog vault remains unlocked.
+	a.invalidateBrowserAuthorization()
+	return nil, browser.CodeAuthorizationRequired
+}
+
 // resolveBrowserConsent checks vault access again on the Fyne thread before
 // accepting Allow.
 func (a *app) resolveBrowserConsent(ctx context.Context, request *browserConsent, allowed bool) {
@@ -178,22 +217,29 @@ func (a *app) stopBrowserAuthorization() {
 	}
 }
 
-// browserVaultEligibility reads saved vault settings and checks which vaults
-// are unlocked in the GUI. A metadata error or no unlocked vaults clears
-// consent. Changing the browser preference alone does not.
-func (a *app) browserVaultEligibility() (bool, string) {
-	vaults, err := a.storage.Vaults()
-	if err != nil {
-		a.invalidateBrowserAuthorization()
-		return false, browser.CodeIntegrationUnavailable
-	}
-	var available, eligible bool
+// browserVaultAvailability checks unlocked vaults in the current catalog.
+// Any unlocked vault keeps existing consent valid. Initial consent also needs
+// one unlocked vault with browser integration enabled.
+func (a *app) browserVaultAvailability(vaults []model.VaultInfo) (available, eligible bool) {
 	for _, info := range vaults {
 		if a.unlockedVault[info.ID] != nil {
 			available = true
 			eligible = eligible || info.BrowserIntegrationEnabled
 		}
 	}
+	return available, eligible
+}
+
+// browserVaultEligibility checks whether initial consent can start.
+// It needs an unlocked vault with browser integration enabled. A catalog read
+// error or no unlocked vaults clears consent; a preference change alone does not.
+func (a *app) browserVaultEligibility() (bool, string) {
+	vaults, err := a.storage.Vaults()
+	if err != nil {
+		a.invalidateBrowserAuthorization()
+		return false, browser.CodeIntegrationUnavailable
+	}
+	available, eligible := a.browserVaultAvailability(vaults)
 	if !available {
 		a.invalidateBrowserAuthorization()
 		return false, browser.CodeNoEligibleVault

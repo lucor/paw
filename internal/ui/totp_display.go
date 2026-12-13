@@ -12,7 +12,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
-	"go.lucor.dev/paw/internal/otp"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -99,11 +98,7 @@ func (d *TOTPDisplay) codeAt(now time.Time) (string, int64) {
 	if d.codeValue != "" && d.counter == counter {
 		return d.codeValue, counter
 	}
-	hasher, key, err := model.ValidateTOTP(d.settings)
-	if err != nil {
-		return "", 0
-	}
-	value, err := otp.TOTP(hasher, key, now, int(period), int(d.settings.Digits))
+	value, err := model.GenerateTOTPCode(d.settings, now)
 	if err != nil {
 		return "", 0
 	}

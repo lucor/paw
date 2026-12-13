@@ -14,7 +14,6 @@ import (
 	urfave "github.com/urfave/cli/v3"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
-	"go.lucor.dev/paw/internal/otp"
 )
 
 // ShowCmd shows an item details
@@ -744,7 +743,7 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		}
 		add("totp-secret", totp.Secret)
 		if canonicalFieldName(name) == "totp" {
-			code, err := generateTOTPCode(totp, now)
+			code, err := model.GenerateTOTPCode(totp, now)
 			if err != nil {
 				return "", fmt.Errorf("could not generate TOTP code: %w", err)
 			}
@@ -784,13 +783,4 @@ func (cmd *ShowCmd) currentTime() time.Time {
 		return cmd.now()
 	}
 	return time.Now()
-}
-
-// generateTOTPCode returns the current code for an authenticator credential.
-func generateTOTPCode(credential cxf.TOTP, now time.Time) (string, error) {
-	hasher, key, err := model.ValidateTOTP(credential)
-	if err != nil {
-		return "", err
-	}
-	return otp.TOTP(hasher, key, now.UTC(), int(credential.Period), int(credential.Digits))
 }

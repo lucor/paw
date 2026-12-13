@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/browser"
+	"go.lucor.dev/paw/internal/model"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
@@ -30,7 +31,7 @@ func TestAuthorizeBrowserRejectsSearchResult(t *testing.T) {
 		if _, err := io.CopyN(io.Discard, serverConn, int64(binary.BigEndian.Uint32(size[:]))); err != nil {
 			return
 		}
-		payload, err := browser.EncodeSearch(browser.SearchResult{Logins: []browser.Login{}, Theme: "system"})
+		payload, err := browser.EncodeSearch(browser.SearchResult{Logins: []browser.Login{}, Theme: model.DefaultTheme})
 		if err != nil {
 			return
 		}

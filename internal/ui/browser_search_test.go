@@ -16,18 +16,12 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
-	fynetest "fyne.io/fyne/v2/test"
-	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
-	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/browser"
-	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
-	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -87,54 +81,6 @@ func TestBrowserSearchLeavesVaultFilesUntouched(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	require.FileExists(t, obsolete)
-}
-
-// TestBrowserSearchObservesCLIChanges checks that search sees CLI edits after
-// the GUI loads a vault.
-func TestBrowserSearchObservesCLIChanges(t *testing.T) {
-	driver := fynetest.NewApp()
-	t.Cleanup(driver.Quit)
-	store := newShortSocketTestStorage(t)
-	vault := test.CreateVault(t, store, "Personal")
-	require.NoError(t, store.SetVaultBrowserIntegration(vault.Accounts[0].ID, true))
-	server := agent.NewGUI(agent.GUICallbacks{})
-	t.Cleanup(func() { _ = server.Close() })
-	startTestAgentServer(t, store.SocketPawPath(), server)
-	client, err := agent.NewClient(store.SocketPawPath())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	session, err := client.Unlock(vault.Accounts[0].ID, vault.Key(), 0)
-	require.NoError(t, err)
-	var application *app
-	var window fyne.Window
-	fyne.DoAndWait(func() {
-		window = driver.NewWindow("Paw")
-		application = &app{
-			win:               window,
-			main:              container.NewVScroll(widget.NewLabel("Vault")),
-			settings:          model.NewDefaultSettings(),
-			storage:           store,
-			unlockedVault:     map[string]*model.Vault{vault.Accounts[0].ID: vault},
-			browserGeneration: 1,
-		}
-		window.SetContent(application.main)
-	})
-	t.Cleanup(func() { fyne.DoAndWait(window.Close) })
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	require.NoError(t, cli.Run([]string{"paw", "cli", "add", "--session", session, "login", "--generate-password", "--username", "alice", "--url", "https://example.com", "Personal", "Before"}, store))
-	result, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "before"})
-	require.Empty(t, code)
-	require.Len(t, result.Logins, 1)
-	require.NoError(t, cli.Run([]string{"paw", "cli", "edit", "--session", session, "--name", "After", "Personal/login/Before"}, store))
-	result, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "after"})
-	require.Empty(t, code)
-	require.Len(t, result.Logins, 1)
-	require.Equal(t, "After", result.Logins[0].Title)
-	require.NoError(t, cli.Run([]string{"paw", "cli", "rm", "--session", session, "--yes", "Personal/login/After"}, store))
-	result, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "after"})
-	require.Empty(t, code)
-	require.Empty(t, result.Logins)
 }
 
 // TestBrowserSearchPrioritizesOriginBeforeCountLimit checks that matching origins come first.

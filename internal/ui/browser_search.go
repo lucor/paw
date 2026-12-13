@@ -5,7 +5,6 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 
@@ -32,16 +31,8 @@ func (a *app) searchBrowserForAgent(ctx context.Context, generation uint64, para
 	case reply := <-done:
 		return reply.result, reply.code
 	case <-ctx.Done():
-		return browser.SearchResult{}, browserSearchContextCode(ctx)
+		return browser.SearchResult{}, browserRequestContextCode(ctx)
 	}
-}
-
-// browserSearchContextCode returns a browser error code for timeout or cancellation.
-func browserSearchContextCode(ctx context.Context) string {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return browser.CodeRequestTimeout
-	}
-	return browser.CodeAuthorizationRequired
 }
 
 // searchBrowser reads current vault summaries on the Fyne thread. It returns
@@ -50,29 +41,15 @@ func browserSearchContextCode(ctx context.Context) string {
 // enable autofill.
 func (a *app) searchBrowser(ctx context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
 	result := browser.SearchResult{Logins: []browser.Login{}, Theme: a.settings.Theme}
-	if a.browserStopped || generation == 0 || generation != a.browserGeneration {
-		return browser.SearchResult{}, browser.CodeAuthorizationRequired
+	vaults, code := a.browserRequestState(ctx, generation)
+	if code != "" {
+		return browser.SearchResult{}, code
 	}
-	if ctx.Err() != nil {
-		return browser.SearchResult{}, browserSearchContextCode(ctx)
-	}
-	if a.browserConsent != nil || a.browserOperationBusy() {
-		return browser.SearchResult{}, browser.CodeApplicationBusy
-	}
-	vaults, err := a.storage.Vaults()
-	if err != nil {
-		a.invalidateBrowserAuthorization()
-		return browser.SearchResult{}, browser.CodeIntegrationUnavailable
-	}
-	available := false
 	for _, info := range vaults {
 		if ctx.Err() != nil {
-			return browser.SearchResult{}, browserSearchContextCode(ctx)
+			return browser.SearchResult{}, browserRequestContextCode(ctx)
 		}
 		unlocked := a.unlockedVault[info.ID]
-		if unlocked != nil {
-			available = true
-		}
 		if !info.BrowserIntegrationEnabled {
 			continue
 		}
@@ -85,7 +62,7 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 			return browser.SearchResult{}, browser.CodeIntegrationUnavailable
 		}
 		if ctx.Err() != nil {
-			return browser.SearchResult{}, browserSearchContextCode(ctx)
+			return browser.SearchResult{}, browserRequestContextCode(ctx)
 		}
 		items, err := vault.FilterItems(params.Query, model.LoginItemType)
 		if err != nil {
@@ -93,7 +70,7 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 		}
 		for i := range items {
 			if ctx.Err() != nil {
-				return browser.SearchResult{}, browserSearchContextCode(ctx)
+				return browser.SearchResult{}, browserRequestContextCode(ctx)
 			}
 			item := &items[i]
 			metadata, err := model.SummaryMetadata(item)
@@ -123,10 +100,6 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 			}
 			result.Logins = append(result.Logins, login)
 		}
-	}
-	if !available {
-		a.invalidateBrowserAuthorization()
-		return browser.SearchResult{}, browser.CodeAuthorizationRequired
 	}
 	sort.Slice(result.Logins, func(i, j int) bool {
 		left, right := result.Logins[i], result.Logins[j]

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/model"
 )
 
 // TestSearchProtocol checks search parameters and response size. It also checks
@@ -33,7 +34,7 @@ func TestSearchProtocol(t *testing.T) {
 	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"` + strings.Repeat("x", maxPayload) + `"}}`))
 	require.ErrorIs(t, err, ErrInvalidRequest)
 
-	result := SearchResult{Logins: []Login{{Title: "Example", URLs: []string{}}}, Theme: "system"}
+	result := SearchResult{Logins: []Login{{Title: "Example", URLs: []string{}}}, Theme: model.DefaultTheme}
 	data, err := EncodeSearch(result)
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"logins"`)
@@ -122,6 +123,50 @@ func TestDecodePreservesUnknownAction(t *testing.T) {
 	require.Equal(t, "future.action", request.Action)
 }
 
+// TestLoginGetProtocol validates typed get requests and prevents credential truncation.
+func TestLoginGetProtocol(t *testing.T) {
+	valid := `{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","url":"https://example.com/login","fields":["username","password"]}}`
+	request, err := Decode([]byte(valid))
+	require.NoError(t, err)
+	params, err := DecodeLoginGetParams(request)
+	require.NoError(t, err)
+	require.Equal(t, []string{LoginFieldUsername, LoginFieldPassword}, params.Fields)
+
+	for _, input := range []string{
+		`{"action":"login.get","params":{"item_id":"item","mode":"copy","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"","mode":"copy","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"other","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":[]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":["password","password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","url":"https://example.com","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","url":"https://example.com","fields":["password","notes"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":["password"],"extra":true}}`,
+		`{"action":"login.get","params":{"vault_id":null,"item_id":"item","mode":"copy","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":null}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":[null]}}`,
+	} {
+		_, err := Decode([]byte(input))
+		require.ErrorIs(t, err, ErrInvalidRequest, input)
+	}
+
+	data, err := EncodeLoginGet(LoginGetResult{Password: "  secret\n"})
+	require.NoError(t, err)
+	response, err := DecodeResponse(data)
+	require.NoError(t, err)
+	require.Equal(t, "  secret\n", response.Result.Get.Password)
+	_, err = EncodeLoginGet(LoginGetResult{})
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = DecodeResponse([]byte(`{"result":{"username":""}}`))
+	require.Error(t, err)
+	data, err = EncodeLoginGet(LoginGetResult{Password: strings.Repeat("x", MaxResponseSize)})
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Equal(t, CodeResponseTooLarge, response.Error.Code)
+	require.NotContains(t, string(data), strings.Repeat("x", 100))
+}
+
 // TestResponseRequiresExactlyOneValidOutcome checks that each reply has one
 // result or error.
 func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
@@ -134,6 +179,7 @@ func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
 	for _, response := range []Response{
 		{},
 		{Result: &Result{Authorized: true}, Error: &ProtocolError{Code: CodeAuthorizationDenied}},
+		{Result: &Result{Authorized: true, Get: &LoginGetResult{Password: "secret"}}},
 		{Error: &ProtocolError{Code: "private detail"}},
 	} {
 		_, err := Encode(response)

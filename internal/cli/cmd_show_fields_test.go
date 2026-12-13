@@ -211,7 +211,7 @@ func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
 	for _, digits := range []uint16{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
 		for _, period := range []uint16{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum, 47, 61} {
 			for _, algorithm := range []string{"sha1", "sha256", "sha512"} {
-				code, err := generateTOTPCode(cxf.TOTP{
+				code, err := model.GenerateTOTPCode(cxf.TOTP{
 					Secret:    "JBSWY3DPEHPK3PXP",
 					Algorithm: algorithm,
 					Digits:    digits,
@@ -223,7 +223,7 @@ func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
 		}
 	}
 	for _, digits := range []uint16{0, paw.TOTPDigitsMinimum - 1, paw.TOTPDigitsMaximum + 1} {
-		_, err := generateTOTPCode(cxf.TOTP{
+		_, err := model.GenerateTOTPCode(cxf.TOTP{
 			Secret:    "JBSWY3DPEHPK3PXP",
 			Algorithm: "sha1",
 			Digits:    digits,
@@ -236,14 +236,14 @@ func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
 		Algorithm: "sha1",
 		Digits:    6,
 	}
-	_, err := generateTOTPCode(credential, now)
+	_, err := model.GenerateTOTPCode(credential, now)
 	require.EqualError(t, err, "period must be greater than zero")
 	credential.Period = 30
 	credential.Secret = ""
-	_, err = generateTOTPCode(credential, now)
+	_, err = model.GenerateTOTPCode(credential, now)
 	require.EqualError(t, err, "secret is empty")
 	credential.Secret = "!!!!!!!!"
-	_, err = generateTOTPCode(credential, now)
+	_, err = model.GenerateTOTPCode(credential, now)
 	require.EqualError(t, err, "illegal base32 data at input byte 0")
 }
 

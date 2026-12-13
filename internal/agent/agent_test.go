@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/browser"
+	"go.lucor.dev/paw/internal/model"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -131,7 +132,7 @@ func TestBrowserSearchRequiresConnectionConsent(t *testing.T) {
 			}
 			started <- struct{}{}
 			<-release
-			return browser.SearchResult{Logins: []browser.Login{}, Theme: "system"}, ""
+			return browser.SearchResult{Logins: []browser.Login{}, Theme: model.DefaultTheme}, ""
 		},
 	})
 	first := &connectionAgent{Agent: server, owner: "first"}
@@ -197,6 +198,25 @@ func TestBrowserSearchReportsRequestTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, browser.CodeRequestTimeout, response.Error.Code)
 	require.NoError(t, server.Close())
+}
+
+// TestBrowserRequestErrorKeepsAuthorizationPrecedence checks timeout ordering.
+func TestBrowserRequestErrorKeepsAuthorizationPrecedence(t *testing.T) {
+	server := NewGUI(GUICallbacks{
+		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+	})
+	connection := &connectionAgent{Agent: server, owner: "owner"}
+	_, err := connection.browserExtension(mustBrowserRequest(t))
+	require.NoError(t, err)
+	epoch, _, code := connection.browserRequestAuthorization()
+	require.Empty(t, code)
+	expired, cancel := context.WithDeadline(epoch, time.Now().Add(-time.Second))
+	defer cancel()
+
+	require.Equal(t, browser.CodeRequestTimeout, connection.browserRequestError(epoch, expired, ""))
+	require.Equal(t, browser.CodeAuthorizationRequired, connection.browserRequestError(epoch, expired, browser.CodeAuthorizationRequired))
+	require.NoError(t, server.Close())
+	require.Equal(t, browser.CodeAuthorizationRequired, connection.browserRequestError(epoch, expired, ""))
 }
 
 // TestBrowserAuthorizationRequiresConsentAfterReconnect checks that each

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/browser"
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
 	"golang.org/x/crypto/ssh"
@@ -109,7 +110,7 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 	require.Error(t, <-serveResult)
 }
 
-// TestBrowserAuthorizationUsesOnlyPawControlSocket checks consent and search
+// TestBrowserAuthorizationUsesOnlyPawControlSocket checks consent, search, and get
 // on the Paw control socket.
 func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	store := newAgentTestStorage(t)
@@ -127,7 +128,13 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 			if generation != guiGeneration.Load() {
 				return browser.SearchResult{}, browser.CodeAuthorizationRequired
 			}
-			return browser.SearchResult{Logins: []browser.Login{{Title: params.Query, URLs: []string{}}}, Theme: "system"}, ""
+			return browser.SearchResult{Logins: []browser.Login{{Title: params.Query, URLs: []string{}}}, Theme: model.DefaultTheme}, ""
+		},
+		GetLogin: func(_ context.Context, generation uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
+			if generation != guiGeneration.Load() {
+				return browser.LoginGetResult{}, browser.CodeAuthorizationRequired
+			}
+			return browser.LoginGetResult{Username: "alice", Password: "current"}, ""
 		},
 	})
 	server, err := Start(serverAgent, store)
@@ -173,6 +180,16 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	response, err = browser.DecodeResponse(payload)
 	require.NoError(t, err)
 	require.Equal(t, "Example", response.Result.Search.Logins[0].Title)
+	get := []byte(`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","url":"https://example.com/login","fields":["username","password"]}}`)
+	payload, err = control.Extension(browser.Extension, get)
+	require.NoError(t, err)
+	response, err = browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.Nil(t, response.Error, "%+v", response.Error)
+	require.NotNil(t, response.Result)
+	require.NotNil(t, response.Result.Get)
+	require.Equal(t, "alice", response.Result.Get.Username)
+	require.Equal(t, "current", response.Result.Get.Password)
 	guiGeneration.Store(2)
 	payload, err = control.Extension(browser.Extension, search)
 	require.NoError(t, err)

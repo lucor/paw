@@ -29,7 +29,7 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	switch {
 	case err != nil:
 		code = browser.CodeInvalidRequest
-	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch:
+	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet:
 		code = browser.CodeUnsupportedAction
 	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
@@ -45,6 +45,16 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 			return result, nil
 		}
 		code = searchCode
+	case request.Action == browser.ActionLoginGet && c.callbacks.GetLogin != nil:
+		params, _ := browser.DecodeLoginGetParams(request)
+		result, getCode, getErr := c.getLoginConnection(params)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if getCode == "" {
+			return result, nil
+		}
+		code = getCode
 	default:
 		code = browser.CodeIntegrationUnavailable
 	}
@@ -62,43 +72,60 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 // the GUI search. It releases the agent lock before the callback so shutdown
 // can cancel the request.
 func (c *connectionAgent) searchBrowserConnection(params browser.SearchParams) ([]byte, string, error) {
-	c.mu.Lock()
-	epoch := c.browserEpoch
-	if c.browserShutdown || epoch == nil || epoch.Err() != nil || c.browserAuthorizedEpoch != epoch || c.browserGUIGeneration == 0 {
-		c.mu.Unlock()
-		return nil, browser.CodeAuthorizationRequired, nil
+	epoch, generation, code := c.browserRequestAuthorization()
+	if code != "" {
+		return nil, code, nil
 	}
-	generation := c.browserGUIGeneration
-	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(epoch, requestTimeout)
 	defer cancel()
 	result, code := c.callbacks.SearchBrowser(ctx, generation, params)
-	c.mu.Lock()
-	invalidAuthorization := epoch.Err() != nil || c.browserShutdown || c.browserEpoch != epoch || c.browserAuthorizedEpoch != epoch
-	c.mu.Unlock()
-	if invalidAuthorization {
-		return nil, browser.CodeAuthorizationRequired, nil
-	}
-	if code == browser.CodeAuthorizationRequired {
-		return nil, code, nil
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, browser.CodeRequestTimeout, nil
+	if requestCode := c.browserRequestError(epoch, ctx, code); requestCode != "" {
+		return nil, requestCode, nil
 	}
 	var payload []byte
 	var err error
 	if code == "" {
 		payload, err = browser.EncodeSearch(result)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if epoch.Err() != nil || c.browserShutdown || c.browserEpoch != epoch || c.browserAuthorizedEpoch != epoch {
-		return nil, browser.CodeAuthorizationRequired, nil
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, browser.CodeRequestTimeout, nil
+	if requestCode := c.browserRequestError(epoch, ctx, code); requestCode != "" {
+		return nil, requestCode, nil
 	}
 	return payload, code, err
+}
+
+// browserRequestError checks authorization and timeout state around a request.
+// Lost authorization takes priority over a timeout, including an authorization
+// error returned by the GUI callback.
+func (c *connectionAgent) browserRequestError(epoch, ctx context.Context, operationCode string) string {
+	if !c.browserRequestCurrent(epoch) || operationCode == browser.CodeAuthorizationRequired {
+		return browser.CodeAuthorizationRequired
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return browser.CodeRequestTimeout
+	}
+	if ctx.Err() != nil {
+		return browser.CodeAuthorizationRequired
+	}
+	return ""
+}
+
+// browserRequestAuthorization reads the consent epoch and GUI generation under the agent lock.
+// It returns both so the caller can release the lock before calling Fyne.
+func (c *connectionAgent) browserRequestAuthorization() (context.Context, uint64, string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	epoch := c.browserEpoch
+	if c.browserShutdown || epoch == nil || epoch.Err() != nil || c.browserAuthorizedEpoch != epoch || c.browserGUIGeneration == 0 {
+		return nil, 0, browser.CodeAuthorizationRequired
+	}
+	return epoch, c.browserGUIGeneration, ""
+}
+
+// browserRequestCurrent checks consent state under the agent lock after GUI work ends.
+func (c *connectionAgent) browserRequestCurrent(epoch context.Context) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return epoch.Err() == nil && !c.browserShutdown && c.browserEpoch == epoch && c.browserAuthorizedEpoch == epoch
 }
 
 // authorizeBrowserConnection reads consent and its epoch under the mutex. The

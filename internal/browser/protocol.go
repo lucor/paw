@@ -22,9 +22,20 @@ const (
 	// MaxLoginResults limits the number of ordered login summaries in one reply.
 	MaxLoginResults = 100
 	// MaxFaviconSize limits raw stored image data before base64 encoding.
-	MaxFaviconSize             = 32 * 1024
-	ActionAuthorize            = "session.authorize"
-	ActionLoginSearch          = "login.search"
+	MaxFaviconSize    = 32 * 1024
+	ActionAuthorize   = "session.authorize"
+	ActionLoginSearch = "login.search"
+	ActionLoginGet    = "login.get"
+	// LoginFieldUsername names the username value that login.get can return.
+	LoginFieldUsername = "username"
+	// LoginFieldPassword names the password value that login.get can return.
+	LoginFieldPassword = "password"
+	// LoginFieldTOTP names the one-time code value that login.get can return.
+	LoginFieldTOTP = "totp"
+	// LoginModeCopy requests one credential for explicit copying.
+	LoginModeCopy = "copy"
+	// LoginModeFill requests credentials for a matching website.
+	LoginModeFill              = "fill"
 	CodeInvalidRequest         = "invalid_request"
 	CodeUnsupportedAction      = "unsupported_action"
 	CodeIntegrationUnavailable = "browser_integration_unavailable"
@@ -34,9 +45,12 @@ const (
 	CodeAuthorizationTimeout   = "authorization_timeout"
 	CodeApplicationBusy        = "application_busy"
 	CodeAuthorizationRequired  = "authorization_required"
-	// CodeRequestTimeout reports that a search exceeded its request deadline.
-	CodeRequestTimeout   = "request_timeout"
-	CodeResponseTooLarge = "response_too_large"
+	// CodeRequestTimeout reports that a browser request exceeded its deadline.
+	CodeRequestTimeout        = "request_timeout"
+	CodeResponseTooLarge      = "response_too_large"
+	CodeLoginUnavailable      = "login_unavailable"
+	CodeCredentialUnavailable = "credential_unavailable"
+	CodeOriginMismatch        = "origin_mismatch"
 )
 
 // Request carries one browser operation.
@@ -53,8 +67,25 @@ type Response struct {
 
 // Result contains the outcome for one action.
 type Result struct {
-	Authorized bool          `json:"authorized,omitzero"`
-	Search     *SearchResult `json:",embed"`
+	Authorized bool            `json:"authorized,omitzero"`
+	Search     *SearchResult   `json:",embed"`
+	Get        *LoginGetResult `json:",embed"`
+}
+
+// LoginGetParams holds one credential request from a browser connection.
+type LoginGetParams struct {
+	VaultID string   `json:"vault_id"`
+	ItemID  string   `json:"item_id"`
+	Mode    string   `json:"mode"`
+	URL     string   `json:"url,omitempty"`
+	Fields  []string `json:"fields"`
+}
+
+// LoginGetResult contains only requested credentials that are available.
+type LoginGetResult struct {
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	TOTP     string `json:"totp,omitempty"`
 }
 
 // SearchParams holds an optional text query and the page URL. Matching origins
@@ -124,7 +155,55 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionLoginGet {
+		if _, err := DecodeLoginGetParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	return request, nil
+}
+
+// DecodeLoginGetParams validates typed login.get parameters and their field list.
+func DecodeLoginGetParams(request Request) (LoginGetParams, error) {
+	var params LoginGetParams
+	var fields map[string]jsontext.Value
+	if request.Action != ActionLoginGet || request.Params.Kind() != '{' || json.Unmarshal(request.Params, &fields) != nil || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil {
+		return LoginGetParams{}, ErrInvalidRequest
+	}
+	for _, key := range []string{"vault_id", "item_id", "mode", "fields"} {
+		if _, ok := fields[key]; !ok {
+			return LoginGetParams{}, ErrInvalidRequest
+		}
+	}
+	if fields["vault_id"].Kind() != '"' || fields["item_id"].Kind() != '"' || fields["mode"].Kind() != '"' || fields["fields"].Kind() != '[' || params.VaultID == "" || params.ItemID == "" {
+		return LoginGetParams{}, ErrInvalidRequest
+	}
+	if value, ok := fields["url"]; ok && value.Kind() != '"' {
+		return LoginGetParams{}, ErrInvalidRequest
+	}
+	if len(params.Fields) == 0 {
+		return LoginGetParams{}, ErrInvalidRequest
+	}
+	seen := make(map[string]bool, len(params.Fields))
+	for _, field := range params.Fields {
+		if field != LoginFieldUsername && field != LoginFieldPassword && field != LoginFieldTOTP || seen[field] {
+			return LoginGetParams{}, ErrInvalidRequest
+		}
+		seen[field] = true
+	}
+	switch params.Mode {
+	case LoginModeCopy:
+		if len(params.Fields) != 1 || params.URL != "" {
+			return LoginGetParams{}, ErrInvalidRequest
+		}
+	case LoginModeFill:
+		if params.URL == "" {
+			return LoginGetParams{}, ErrInvalidRequest
+		}
+	default:
+		return LoginGetParams{}, ErrInvalidRequest
+	}
+	return params, nil
 }
 
 // EncodeAuthorize constructs an authorization request.
@@ -217,6 +296,15 @@ func EncodeSearch(result SearchResult) ([]byte, error) {
 	return bestData, nil
 }
 
+// EncodeLoginGet encodes every requested credential without truncating values.
+func EncodeLoginGet(result LoginGetResult) ([]byte, error) {
+	data, err := Encode(Response{Result: &Result{Get: &result}})
+	if errors.Is(err, errResponseTooLarge) {
+		return Encode(Response{Error: &ProtocolError{Code: CodeResponseTooLarge}})
+	}
+	return data, err
+}
+
 // DecodeResponse checks a response and rejects fields the protocol does not define.
 func DecodeResponse(data []byte) (Response, error) {
 	var response Response
@@ -229,7 +317,23 @@ func DecodeResponse(data []byte) (Response, error) {
 // valid checks for one outcome and a known error code.
 func (r Response) valid() bool {
 	if r.Error == nil {
-		return r.Result != nil && (r.Result.Authorized != (r.Result.Search != nil))
+		if r.Result == nil {
+			return false
+		}
+		if result := r.Result.Get; result != nil && result.Username == "" && result.Password == "" && result.TOTP == "" {
+			return false
+		}
+		count := 0
+		if r.Result.Authorized {
+			count++
+		}
+		if r.Result.Search != nil {
+			count++
+		}
+		if r.Result.Get != nil {
+			count++
+		}
+		return count == 1
 	}
 	if r.Result != nil {
 		return false
@@ -237,7 +341,8 @@ func (r Response) valid() bool {
 	switch r.Error.Code {
 	case CodeInvalidRequest, CodeUnsupportedAction, CodeIntegrationUnavailable, CodeNoEligibleVault,
 		CodeAuthorizationDenied, CodeAuthorizationCancelled, CodeAuthorizationTimeout, CodeApplicationBusy,
-		CodeAuthorizationRequired, CodeRequestTimeout, CodeResponseTooLarge:
+		CodeAuthorizationRequired, CodeRequestTimeout, CodeResponseTooLarge,
+		CodeLoginUnavailable, CodeCredentialUnavailable, CodeOriginMismatch:
 		return true
 	default:
 		return false
