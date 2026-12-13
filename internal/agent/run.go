@@ -82,7 +82,6 @@ func listenBoth(sshSocketPath, pawSocketPath string) (net.Listener, net.Listener
 
 // Serve accepts SSH and Paw control connections until a listener fails.
 func (s *Server) Serve() error {
-	defer s.agent.Close()
 	c := make(chan os.Signal, 1)
 	done := make(chan struct{})
 	signalDone := make(chan struct{})
@@ -111,6 +110,9 @@ func (s *Server) Serve() error {
 		s.serveListener(s.pawListener, true, serveErr)
 	}()
 	err := <-serveErr
+	// Cancel consent before closing sockets or waiting for synchronous handlers.
+	// Agent.Close remains reusable for SIGHUP while Shutdown is permanent.
+	_ = s.agent.Shutdown()
 	_ = s.sshListener.Close()
 	_ = s.pawListener.Close()
 	close(done)
@@ -119,6 +121,8 @@ func (s *Server) Serve() error {
 	acceptLoops.Wait()
 	s.closeConnections()
 	s.handlers.Wait()
+	// An in-flight SSH unlock may finish after the initial revocation.
+	_ = s.agent.Close()
 	return err
 }
 

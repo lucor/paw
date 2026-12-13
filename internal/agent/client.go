@@ -79,6 +79,15 @@ type client struct {
 
 // NewClient connects to a Paw agent over the SSH agent protocol.
 func NewClient(socketPath string) (PawAgent, error) {
+	c, err := dialClient(socketPath)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// dialClient opens a connection for an SSH or browser agent client.
+func dialClient(socketPath string) (*client, error) {
 	a, err := dialWithTimeout(socketPath, dialTimeout)
 	if err != nil {
 		return nil, err
@@ -97,10 +106,15 @@ func (c *client) Close() error { return c.conn.Close() }
 
 // extension sends one request and marks transport failures for reconnection.
 func (c *client) extension(name string, payload []byte) ([]byte, error) {
+	return c.extensionWithTimeout(name, payload, requestTimeout)
+}
+
+// extensionWithTimeout serializes a request and bounds how long the peer may hold the connection.
+func (c *client) extensionWithTimeout(name string, payload []byte, timeout time.Duration) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	deadline := time.Now().Add(requestTimeout)
+	deadline := time.Now().Add(timeout)
 	if err := c.conn.SetDeadline(deadline); err != nil {
 		_ = c.conn.Close()
 		return nil, fmt.Errorf("%w: set request deadline: %v", ErrConnection, err)

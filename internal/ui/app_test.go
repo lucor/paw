@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"crypto"
 	"errors"
 	"net"
@@ -12,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/agent"
+	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
@@ -208,13 +211,14 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 	}
 }
 
+// TestCLILockDoesNotCloseVaultInGUI preserves GUI state when the CLI locks its session.
 func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
 	store := newShortSocketTestStorage(t)
-	server := agent.NewGUI(nil)
+	server := agent.NewGUI(nil, nil)
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketPawPath(), server)
 	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
@@ -493,6 +497,29 @@ func TestMakeAppShowsStorageErrorInsteadOfExiting(t *testing.T) {
 	content := application.makeApp()
 	require.Equal(t, "Could not load vaults.", content.Content.(*widget.Label).Text)
 	require.Nil(t, application.makeVaultMenuItems())
+}
+
+// TestMakeAppWindowCloseStopsBrowserAuthorization checks the production window callback.
+func TestMakeAppWindowCloseStopsBrowserAuthorization(t *testing.T) {
+	driver := fynetest.NewApp()
+	t.Cleanup(driver.Quit)
+	var window fyne.Window
+	fyne.DoAndWait(func() { window = driver.NewWindow("Paw") })
+	store, err := storage.NewFileStorage(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	var authorizeBrowser agent.BrowserAuthorize
+	fyne.DoAndWait(func() {
+		content, _, authorize := MakeApp(store, window)
+		authorizeBrowser = authorize
+		window.SetContent(content)
+		window.Show()
+		window.Close()
+	})
+
+	generation, code := authorizeBrowser(context.Background(), 0)
+	require.Zero(t, generation)
+	require.Equal(t, browser.CodeIntegrationUnavailable, code)
 }
 
 func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {

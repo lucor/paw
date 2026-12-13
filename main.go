@@ -52,6 +52,7 @@ func main() {
 	os.Exit(run())
 }
 
+// run configures Paw and starts its CLI or GUI entry point.
 func run() int {
 	at := &appType{args: os.Args}
 	// handle application start: CLI, GUI
@@ -112,13 +113,13 @@ func run() int {
 	w := fyneApp.NewWindow(ui.AppTitle)
 	w.SetMaster()
 	w.Resize(fyne.NewSize(ui.DefaultWindowWidth, ui.DefaultWindowHeight))
-	content, unlockVault := ui.MakeApp(s, w)
+	content, unlockVault, authorizeBrowser := ui.MakeApp(s, w)
 	w.SetContent(content)
 	if agentType.IsZero() {
-		guiAgent := agent.NewGUI(unlockVault)
+		guiAgent := agent.NewGUI(unlockVault, authorizeBrowser)
+		defer guiAgent.Close()
 		server, err = agent.Start(guiAgent, s)
 		if err != nil {
-			_ = guiAgent.Close()
 			fmt.Fprintf(os.Stderr, "Paw could not start its agent: %v\n", err)
 			return cli.ExitCodeApplicationError
 		}

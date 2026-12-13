@@ -7,6 +7,7 @@
 package agent
 
 import (
+	"context"
 	"crypto"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/paw"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -58,7 +60,8 @@ func NewCLI() *Agent {
 // without the agent lock held. It must authorize the vault and register its
 // managed keys before returning nil. An error rejects the signing request.
 // Pass nil to disable on-demand unlocking.
-func NewGUI(unlock func(vaultID string, requester Requester) error) *Agent {
+// authorizeBrowser is independent of SSH key authorization. Pass nil to disable it.
+func NewGUI(unlock func(vaultID string, requester Requester) error, authorizeBrowser BrowserAuthorize) *Agent {
 	a := &Agent{
 		keyring:     sshagent.NewKeyring(),
 		lockKeyring: sshagent.NewKeyring(),
@@ -67,6 +70,7 @@ func NewGUI(unlock func(vaultID string, requester Requester) error) *Agent {
 		t:           GUI,
 	}
 	a.unlockVault = unlock
+	a.authorizeBrowser = authorizeBrowser
 	return a
 }
 
@@ -80,12 +84,20 @@ type Agent struct {
 	// even while the agent is locked. It stores the passphrase state without keys.
 	lockKeyring sshagent.Agent
 
-	// mu protects sessions, managedKeys, locked, and operations on both keyrings.
+	// mu protects sessions, managedKeys, browser invalidation, locked, and
+	// operations on both keyrings.
 	// It serializes session transitions with their corresponding key changes.
 	mu       sync.Mutex
 	sessions map[string]session
 	// unlockVault authorizes a vault on demand and registers its managed keys.
-	unlockVault func(vaultID string, requester Requester) error
+	unlockVault      func(vaultID string, requester Requester) error
+	authorizeBrowser BrowserAuthorize
+	// The agent owns the epoch under mu. Close cancels it, and each connection
+	// retains only the epoch in which it was authorized. GUI generations track
+	// vault locks separately from agent lifecycle events.
+	browserEpoch       context.Context
+	cancelBrowserEpoch context.CancelFunc
+	browserShutdown    bool
 	// managedKeys retains public identities after session revocation removes
 	// private keys, so List can still show keys after their vaults lock.
 	managedKeys map[string]managedKey
@@ -109,10 +121,31 @@ type session struct {
 	owner     string
 }
 
-// Close revokes every session and removes its vault-owned keys from the keyring.
+// Close invalidates browser consent and revokes sessions and their vault keys.
 func (a *Agent) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.closeLocked()
+	return nil
+}
+
+// Shutdown permanently rejects browser authorization and revokes agent state.
+// Unlike Close, this is used only when the serving process is stopping.
+func (a *Agent) Shutdown() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.browserShutdown = true
+	a.closeLocked()
+	return nil
+}
+
+// closeLocked revokes keys and cancels consent while the caller holds mu.
+func (a *Agent) closeLocked() {
+	if a.cancelBrowserEpoch != nil {
+		a.cancelBrowserEpoch()
+		a.browserEpoch = nil
+		a.cancelBrowserEpoch = nil
+	}
 	for id := range a.sessions {
 		a.revokeSessionLocked(id)
 	}
@@ -122,7 +155,6 @@ func (a *Agent) Close() error {
 		}
 		delete(a.managedKeys, id)
 	}
-	return nil
 }
 
 /* sshagent.ExtendedAgent implementation */
@@ -473,7 +505,7 @@ func (a *Agent) Extension(extensionType string, contents []byte) ([]byte, error)
 func (a *Agent) serveConn(c net.Conn) {
 	defer c.Close()
 	owner := fmt.Sprintf("%p", c)
-	if err := sshagent.ServeAgent(connectionAgent{Agent: a, owner: owner}, c); err != io.EOF {
+	if err := sshagent.ServeAgent(&connectionAgent{Agent: a, owner: owner}, c); err != io.EOF {
 		log.Println("Agent client connection ended with error:", err)
 	}
 	a.revokeOwner(owner)
@@ -511,14 +543,19 @@ func (sshOnlyAgent) Extension(string, []byte) ([]byte, error) {
 	return nil, sshagent.ErrExtensionUnsupported
 }
 
-// connectionAgent associates GUI-created sessions with their client connection.
+// connectionAgent owns browser consent and GUI-created sessions for one client.
 type connectionAgent struct {
 	*Agent
-	owner string
+	owner                  string
+	browserAuthorizedEpoch context.Context
+	browserGUIGeneration   uint64
 }
 
-// Extension creates connection-owned sessions for GUI unlock requests.
-func (c connectionAgent) Extension(name string, contents []byte) ([]byte, error) {
+// Extension handles Paw operations that require a connection owner.
+func (c *connectionAgent) Extension(name string, contents []byte) ([]byte, error) {
+	if name == browser.Extension {
+		return c.browserExtension(contents)
+	}
 	if name == SessionExtension && len(contents) > 0 && contents[0] == SessionActionUnlock {
 		return c.Agent.createOwnedUnlock(contents[1:], c.owner)
 	}

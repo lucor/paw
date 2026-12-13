@@ -1648,6 +1648,7 @@ func (a *app) executeSyncTransfer(run *syncConnectRun) {
 	})
 }
 
+// cleanupFailedClone removes an unsuccessful clone from storage and unlocked views.
 func (a *app) cleanupFailedClone(run *syncConnectRun, session *pawsync.Session) error {
 	var cleanupErr error
 	if vault := run.cloneCreatedVault; vault != nil {
@@ -1667,7 +1668,7 @@ func (a *app) cleanupFailedClone(run *syncConnectRun, session *pawsync.Session) 
 			run.cloneCleanupFailed = false
 			run.cloneCreatedVault = nil
 			fyne.DoAndWait(func() {
-				delete(a.unlockedVault, vaultID)
+				a.removeUnlockedVault(vaultID)
 				if a.vaultID != vaultID {
 					return
 				}

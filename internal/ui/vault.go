@@ -146,6 +146,7 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 	return u
 }
 
+// unlockVaultForAgent unlocks a vault for SSH signing without invalidating browser consent.
 func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) error {
 	vaults, err := a.storage.Vaults()
 	if err != nil {
@@ -172,7 +173,7 @@ func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) err
 			unlockDone <- errors.New("cannot unlock vault while an attachment operation is running")
 			return
 		}
-		if a.cancelAgentUnlock != nil || a.unlockWorker != nil {
+		if a.cancelAgentUnlock != nil || a.unlockWorker != nil || a.browserConsent != nil {
 			unlockDone <- errors.New("another vault unlock is already pending")
 			return
 		}
@@ -203,6 +204,8 @@ func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) err
 				timer.Stop()
 				a.cancelAgentUnlock = nil
 				a.revokeAgentSession(info.ID)
+				// Temporarily remove the entry to force SSH key registration;
+				// the vault stays unlocked, so browser consent remains valid.
 				delete(a.unlockedVault, info.ID)
 				a.vaultSection = 0
 				a.setVaultView(vault, info.ID)

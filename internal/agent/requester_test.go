@@ -110,7 +110,7 @@ func TestSSHRequesterIsScopedToConcurrentConnections(t *testing.T) {
 		}
 		<-release
 		return errors.New("vault unlock cancelled")
-	})
+	}, nil)
 	defer server.Close()
 	releaseHandlers := sync.OnceFunc(func() { close(release) })
 	defer releaseHandlers()

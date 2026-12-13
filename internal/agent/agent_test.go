@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -11,16 +12,19 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/browser"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
+// TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses verifies owner cleanup on disconnect.
 func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
-	server := NewGUI(nil)
+	server := NewGUI(nil, nil)
 	serverConn, clientConn := net.Pipe()
 	owner := fmt.Sprintf("%p", serverConn)
 	done := make(chan struct{})
@@ -51,8 +55,102 @@ func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestBrowserAuthorizationBelongsToOneControlConnection checks ownership and Close invalidation.
+func TestBrowserAuthorizationBelongsToOneControlConnection(t *testing.T) {
+	var consents atomic.Int32
+	server := NewGUI(nil, func(_ context.Context, previous uint64) (uint64, string) {
+		if previous == 0 {
+			consents.Add(1)
+		}
+		return 1, ""
+	})
+	connections := make([]net.Conn, 2)
+	clients := make([]sshagent.ExtendedAgent, 2)
+	done := make([]chan struct{}, 2)
+	for i := range connections {
+		serverConn, clientConn := net.Pipe()
+		connections[i] = clientConn
+		clients[i] = sshagent.NewClient(clientConn)
+		done[i] = make(chan struct{})
+		go func(conn net.Conn, ended chan struct{}) {
+			server.serveConn(conn)
+			close(ended)
+		}(serverConn, done[i])
+		t.Cleanup(func() {
+			_ = clientConn.Close()
+			select {
+			case <-done[i]:
+			case <-time.After(5 * time.Second):
+				t.Error("connection handler did not stop")
+			}
+		})
+	}
+	payload, err := browser.EncodeAuthorize(1)
+	require.NoError(t, err)
+	for attempt := 0; attempt < 2; attempt++ {
+		response, err := clients[0].Extension(browser.Extension, payload)
+		require.NoError(t, err)
+		decoded, err := browser.DecodeResponse(response, 1)
+		require.NoError(t, err)
+		require.True(t, decoded.Result.Authorized)
+	}
+	_, err = clients[1].Extension(browser.Extension, payload)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, consents.Load())
+	require.NoError(t, server.Close())
+	response, err := clients[0].Extension(browser.Extension, payload)
+	require.NoError(t, err)
+	decoded, err := browser.DecodeResponse(response, 1)
+	require.NoError(t, err)
+	require.True(t, decoded.Result.Authorized)
+	require.EqualValues(t, 3, consents.Load(), "Close must require fresh consent on an already authorized connection")
+	for i, conn := range connections {
+		_ = conn.Close()
+		<-done[i]
+	}
+
+}
+
+// TestBrowserAuthorizationRequiresConsentAfterReconnect checks that consent cannot move connections.
+func TestBrowserAuthorizationRequiresConsentAfterReconnect(t *testing.T) {
+	var consents atomic.Int32
+	server := NewGUI(nil, func(_ context.Context, previous uint64) (uint64, string) {
+		if previous == 0 {
+			consents.Add(1)
+		}
+		return 1, ""
+	})
+	authorize := func() (net.Conn, <-chan struct{}) {
+		serverConn, clientConn := net.Pipe()
+		done := make(chan struct{})
+		go func() { server.serveConn(serverConn); close(done) }()
+		payload, err := sshagent.NewClient(clientConn).Extension(browser.Extension, mustBrowserRequest(t))
+		require.NoError(t, err)
+		response, err := browser.DecodeResponse(payload, 1)
+		require.NoError(t, err)
+		require.True(t, response.Result.Authorized)
+		return clientConn, done
+	}
+	first, firstDone := authorize()
+	_ = first.Close()
+	<-firstDone
+	second, secondDone := authorize()
+	_ = second.Close()
+	<-secondDone
+	require.EqualValues(t, 2, consents.Load())
+}
+
+// mustBrowserRequest produces a valid request for connection tests.
+func mustBrowserRequest(t *testing.T) []byte {
+	t.Helper()
+	request, err := browser.EncodeAuthorize(1)
+	require.NoError(t, err)
+	return request
+}
+
+// TestSSHOnlyConnectionSupportsStandardOperationsAndRejectsPawExtensions checks the SSH-only socket.
 func TestSSHOnlyConnectionSupportsStandardOperationsAndRejectsPawExtensions(t *testing.T) {
-	server := NewGUI(nil)
+	server := NewGUI(nil, nil)
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
 	go func() {
@@ -78,12 +176,192 @@ func TestSSHOnlyConnectionSupportsStandardOperationsAndRejectsPawExtensions(t *t
 	require.NoError(t, err)
 	require.NoError(t, publicKey.Verify(data, signature))
 
-	for _, extension := range []string{SessionExtension, ManagedKeyExtension, TypeExtension} {
+	for _, extension := range []string{SessionExtension, ManagedKeyExtension, TypeExtension, browser.Extension} {
 		_, err := client.Extension(extension, nil)
 		require.ErrorIs(t, err, sshagent.ErrExtensionUnsupported, extension)
 	}
 }
 
+// TestBrowserAuthorizationRejectsCLIAndUnownedCalls checks the agent's trust boundary.
+func TestBrowserAuthorizationRejectsCLIAndUnownedCalls(t *testing.T) {
+	request, err := browser.EncodeAuthorize(1)
+	require.NoError(t, err)
+	cli := NewCLI()
+	cliConnection := &connectionAgent{Agent: cli, owner: "cli-owner"}
+	response, err := cliConnection.Extension(browser.Extension, request)
+	require.NoError(t, err)
+	decoded, err := browser.DecodeResponse(response, 1)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeIntegrationUnavailable, decoded.Error.Code)
+
+	gui := NewGUI(nil, func(context.Context, uint64) (uint64, string) { return 1, "" })
+	_, err = gui.Extension(browser.Extension, request)
+	require.Error(t, err, "direct agent extension has no connection owner")
+
+	gui = NewGUI(nil, func(context.Context, uint64) (uint64, string) { return 1, "" })
+	unsupported := []byte(`{"id":8,"action":"login.search","params":{}}`)
+	response, err = (&connectionAgent{Agent: gui, owner: "owner"}).Extension(browser.Extension, unsupported)
+	require.NoError(t, err)
+	decoded, err = browser.DecodeResponse(response, 8)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeUnsupportedAction, decoded.Error.Code)
+}
+
+// TestBrowserProtocolErrorsDoNotReflectRequestContents keeps request contents out of replies.
+func TestBrowserProtocolErrorsDoNotReflectRequestContents(t *testing.T) {
+	const secretMarker = "private-request-marker"
+	request := []byte(`{"id":9,"action":"session.authorize","params":{"value":"` + secretMarker + `"}}`)
+	server := NewGUI(nil, func(context.Context, uint64) (uint64, string) { return 1, "" })
+	connection := &connectionAgent{Agent: server, owner: "connection"}
+	response, err := connection.Extension(browser.Extension, request)
+	require.NoError(t, err)
+	require.NotContains(t, string(response), secretMarker)
+	decoded, err := browser.DecodeResponse(response, 9)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeInvalidRequest, decoded.Error.Code)
+}
+
+// TestAgentCloseCancelsPendingBrowserAuthorization checks cancellation of a pending callback.
+func TestAgentCloseCancelsPendingBrowserAuthorization(t *testing.T) {
+	started := make(chan struct{})
+	server := NewGUI(nil, func(ctx context.Context, _ uint64) (uint64, string) {
+		close(started)
+		<-ctx.Done()
+		return 0, browser.CodeAuthorizationCancelled
+	})
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() { server.serveConn(serverConn); close(done) }()
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = clientConn.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("pending authorization handler did not stop")
+		}
+	})
+	client := sshagent.NewClient(clientConn)
+	request, err := browser.EncodeAuthorize(1)
+	require.NoError(t, err)
+	response := make(chan []byte, 1)
+	go func() {
+		payload, requestErr := client.Extension(browser.Extension, request)
+		if requestErr == nil {
+			response <- payload
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending authorization did not start")
+	}
+	require.NoError(t, server.Close())
+	var payload []byte
+	select {
+	case payload = <-response:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending authorization did not finish")
+	}
+	decoded, err := browser.DecodeResponse(payload, 1)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeAuthorizationCancelled, decoded.Error.Code)
+	_ = clientConn.Close()
+	<-done
+}
+
+// TestAgentCloseRejectsLateConsentAndRequiresFreshConsent checks epoch cancellation.
+func TestAgentCloseRejectsLateConsentAndRequiresFreshConsent(t *testing.T) {
+	started := make(chan uint64, 1)
+	allow := make(chan struct{})
+	var calls atomic.Int32
+	server := NewGUI(nil, func(_ context.Context, previous uint64) (uint64, string) {
+		if calls.Add(1) == 1 {
+			started <- previous
+			<-allow
+			return 5, ""
+		}
+		started <- previous
+		return 6, ""
+	})
+	serverConn, clientConn := net.Pipe()
+	serverDone := make(chan struct{})
+	go func() { server.serveConn(serverConn); close(serverDone) }()
+	var release sync.Once
+	t.Cleanup(func() {
+		release.Do(func() { close(allow) })
+		_ = clientConn.Close()
+		select {
+		case <-serverDone:
+		case <-time.After(5 * time.Second):
+			t.Error("agent handler did not stop during cleanup")
+		}
+	})
+	client := sshagent.NewClient(clientConn)
+	request := mustBrowserRequest(t)
+	firstResult := make(chan []byte, 1)
+	firstError := make(chan error, 1)
+	go func() {
+		response, err := client.Extension(browser.Extension, request)
+		if err != nil {
+			firstError <- err
+			return
+		}
+		firstResult <- response
+	}()
+	select {
+	case previous := <-started:
+		require.Zero(t, previous)
+	case <-time.After(5 * time.Second):
+		t.Fatal("consent callback did not start")
+	}
+	require.NoError(t, server.Close())
+	release.Do(func() { close(allow) })
+	select {
+	case response := <-firstResult:
+		decoded, err := browser.DecodeResponse(response, 1)
+		require.NoError(t, err)
+		require.Equal(t, browser.CodeAuthorizationCancelled, decoded.Error.Code)
+	case err := <-firstError:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("late consent callback did not finish")
+	}
+	secondResult := make(chan []byte, 1)
+	secondError := make(chan error, 1)
+	go func() {
+		response, err := client.Extension(browser.Extension, request)
+		if err != nil {
+			secondError <- err
+			return
+		}
+		secondResult <- response
+	}()
+	select {
+	case previous := <-started:
+		require.Zero(t, previous, "Agent.Close must discard previous GUI consent")
+	case <-time.After(5 * time.Second):
+		t.Fatal("fresh consent callback did not start")
+	}
+	select {
+	case response := <-secondResult:
+		decoded, err := browser.DecodeResponse(response, 1)
+		require.NoError(t, err)
+		require.True(t, decoded.Result.Authorized)
+	case err := <-secondError:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("fresh consent callback did not finish")
+	}
+	_ = clientConn.Close()
+	select {
+	case <-serverDone:
+	case <-time.After(time.Second):
+		t.Fatal("agent connection handler did not stop")
+	}
+}
+
+// TestSSHOnlyConnectionSupportsOnDemandUnlock verifies signing can unlock its managed key.
 func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -100,7 +378,7 @@ func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
 			return err
 		}
 		return server.addManagedKey(private, "managed", requestedVaultID, string(sessionID))
-	})
+	}, nil)
 	prepareInactiveManagedKey(t, server, publicKey, private, vaultID)
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
@@ -119,6 +397,7 @@ func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
 	require.NoError(t, publicKey.Verify(data, signature))
 }
 
+// TestGUIManagedKeySigningUnlocksVaultOnDemand checks vault authorization before signing.
 func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -135,7 +414,7 @@ func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
 			return err
 		}
 		return server.addManagedKey(private, "managed", requestedVaultID, string(sessionID))
-	})
+	}, nil)
 	prepareInactiveManagedKey(t, server, publicKey, private, vaultID)
 
 	data := []byte("on-demand unlock")
@@ -145,6 +424,7 @@ func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
 	require.Equal(t, 1, unlockCalls)
 }
 
+// TestGUIManagedKeySigningRejectsFailedOrMissingUnlock checks fail-closed signing behavior.
 func TestGUIManagedKeySigningRejectsFailedOrMissingUnlock(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
@@ -164,9 +444,9 @@ func TestGUIManagedKeySigningRejectsFailedOrMissingUnlock(t *testing.T) {
 				server = NewGUI(func(string, Requester) error {
 					unlockCalls++
 					return errors.New("unlock rejected")
-				})
+				}, nil)
 			} else {
-				server = NewGUI(nil)
+				server = NewGUI(nil, nil)
 			}
 			prepareInactiveManagedKey(t, server, publicKey, private, "vault-id")
 
@@ -182,6 +462,7 @@ func TestGUIManagedKeySigningRejectsFailedOrMissingUnlock(t *testing.T) {
 	}
 }
 
+// TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock rejects stale authorization.
 func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
@@ -191,7 +472,7 @@ func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
 	server := NewGUI(func(string, Requester) error {
 		unlockCalls++
 		return nil
-	})
+	}, nil)
 	prepareInactiveManagedKey(t, server, publicKey, private, "vault-id")
 
 	_, err = server.Sign(publicKey, []byte("not authorized after unlock"))
@@ -199,12 +480,13 @@ func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
 	require.Equal(t, 1, unlockCalls)
 }
 
+// TestGUIAgentDoesNotUnlockForOtherSigningRequests limits unlock to managed keys.
 func TestGUIAgentDoesNotUnlockForOtherSigningRequests(t *testing.T) {
 	unlockCalls := 0
 	server := NewGUI(func(string, Requester) error {
 		unlockCalls++
 		return nil
-	})
+	}, nil)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	publicKey, err := ssh.NewPublicKey(public)

@@ -5,7 +5,10 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"crypto"
+	"encoding/base32"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"os"
@@ -21,6 +24,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/agent"
+	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
@@ -123,6 +127,28 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.Equal(t, "session:"+targetVaultID, application.agentSessions[targetVaultID])
 	require.Same(t, application.main, window.Content())
 	require.Equal(t, 1, strings.Count(logs.String(), "could not load SSH key for agent"))
+}
+
+// TestAgentUnlockKeepsBrowserConsent verifies that SSH registration is not a vault lock.
+func TestAgentUnlockKeepsBrowserConsent(t *testing.T) {
+	application, _, targetVault, window := newAgentUnlockTestApp(t)
+	id := targetVault.Accounts[0].ID
+	fyne.DoAndWait(func() {
+		application.unlockedVault = map[string]*model.Vault{id: targetVault}
+		application.browserGeneration = 7
+	})
+	result := startAgentVaultUnlock(t, application, id, agent.Requester{})
+	var unlock *UnlockVault
+	fyne.DoAndWait(func() {
+		unlock = window.Canvas().Content().(*UnlockVault)
+		unlock.password.SetText("unlock password")
+		fynetest.Tap(unlock.button)
+	})
+	waitForUnlock(t, unlock)
+	require.NoError(t, <-result)
+	var generation uint64
+	fyne.DoAndWait(func() { generation = application.browserGeneration })
+	require.EqualValues(t, 7, generation)
 }
 
 func TestAgentUnlockCallbackCancellationPreservesGUIState(t *testing.T) {
@@ -381,12 +407,370 @@ func TestAgentUnlockCallbackRejectsUnknownVaultID(t *testing.T) {
 	require.Same(t, previousWindowContent, window.Content())
 }
 
+// TestBrowserAuthorizationPromptsAndDenyCompletesRequest checks the visible consent flow.
+func TestBrowserAuthorizationPromptsAndDenyCompletesRequest(t *testing.T) {
+	application, currentVault, _, window := newAgentUnlockTestApp(t)
+	vaultID := currentVault.Accounts[0].ID
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(vaultID, true))
+	result := make(chan browserConsentResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		result <- browserConsentResult{generation: generation, code: code}
+	}()
+	fyne.DoAndWait(func() {})
+	require.Eventually(t, func() bool {
+		var visible bool
+		fyne.DoAndWait(func() { visible = application.browserConsent != nil })
+		return visible
+	}, time.Second, time.Millisecond*10)
+	var consent *browserConsent
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	require.NotNil(t, consent)
+	var dialogWidth float32
+	var events []string
+	fyne.DoAndWait(func() {
+		dialogWidth = consent.dialog.MinSize().Width
+		events = append(events, application.win.(*agentUnlockTestWindow).events...)
+		consent.dialog.Hide()
+	})
+	require.True(t, dialogWidth > 0)
+	require.Equal(t, []string{"show", "focus"}, events)
+	response := <-result
+	require.Zero(t, response.generation)
+	require.Equal(t, browser.CodeAuthorizationDenied, response.code)
+	fyne.DoAndWait(func() {
+		require.Nil(t, application.browserConsent)
+		require.Same(t, window, application.win.(*agentUnlockTestWindow).Window)
+	})
+}
+
+// TestBrowserAuthorizationIgnoresLateAllowAfterDenial rejects a stale dialog callback.
+func TestBrowserAuthorizationIgnoresLateAllowAfterDenial(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan browserConsentResult, 1)
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		result <- browserConsentResult{generation: generation, code: code}
+	}()
+	waitForBrowserConsent(t, application)
+	var consent *browserConsent
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	fyne.DoAndWait(func() { consent.dialog.Hide() })
+	response := <-result
+	require.Equal(t, browser.CodeAuthorizationDenied, response.code)
+	fyne.DoAndWait(func() {
+		application.resolveBrowserConsent(ctx, consent, true)
+		require.Zero(t, application.browserGeneration)
+		require.Nil(t, application.browserConsent)
+	})
+}
+
+// TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication checks eligibility and busy state.
+func TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	result := startBrowserAuthorization(t, application)
+	response := <-result
+	require.Zero(t, response.generation)
+	require.Equal(t, browser.CodeNoEligibleVault, response.code)
+
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
+	fyne.DoAndWait(func() { application.attachmentBusy = true })
+	result = startBrowserAuthorization(t, application)
+	response = <-result
+	require.Zero(t, response.generation)
+	require.Equal(t, browser.CodeApplicationBusy, response.code)
+}
+
+// TestBrowserAuthorizationRejectsOtherBusyOperations covers incompatible GUI operations.
+func TestBrowserAuthorizationRejectsOtherBusyOperations(t *testing.T) {
+	cases := []struct {
+		name string
+		busy func(*app)
+	}{
+		{name: "Sync", busy: func(a *app) { a.syncRun = &syncConnectRun{} }},
+		{name: "vault deletion", busy: func(a *app) { a.deletingVault = true }},
+		{name: "password change", busy: func(a *app) { a.passwordChange = &masterPasswordView{} }},
+		{name: "pending lock", busy: func(a *app) { a.pendingLock = true }},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			application, vault, _, _ := newAgentUnlockTestApp(t)
+			require.NoError(t, application.storage.SetVaultBrowserIntegration(vault.Accounts[0].ID, true))
+			fyne.DoAndWait(func() { testCase.busy(application) })
+			response := <-startBrowserAuthorization(t, application)
+			require.Zero(t, response.generation)
+			require.Equal(t, browser.CodeApplicationBusy, response.code)
+		})
+	}
+}
+
+// TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata rejects unreadable catalog state.
+func TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	vaultID := currentVault.Accounts[0].ID
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(vaultID, true))
+	decodedID, err := base64.RawURLEncoding.Strict().DecodeString(vaultID)
+	require.NoError(t, err)
+	filesystemID := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(decodedID))
+	metadataPath := filepath.Join(application.storage.Root(), "storage", filesystemID, "metadata.json")
+	require.NoError(t, os.WriteFile(metadataPath, []byte("not json"), 0o600))
+	result := startBrowserAuthorization(t, application)
+	response := <-result
+	require.Zero(t, response.generation)
+	require.Equal(t, browser.CodeIntegrationUnavailable, response.code)
+	var dialogVisible bool
+	fyne.DoAndWait(func() { dialogVisible = application.browserConsent != nil })
+	require.False(t, dialogVisible)
+}
+
+// TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration requires consent after relocking.
+func TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	vaultID := currentVault.Accounts[0].ID
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(vaultID, true))
+	result := startBrowserAuthorization(t, application)
+	var consent *browserConsent
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	require.NotNil(t, consent)
+	fyne.DoAndWait(func() { consent.dialog.Confirm() })
+	response := <-result
+	require.Empty(t, response.code)
+	require.NotZero(t, response.generation)
+	var guiGeneration uint64
+	fyne.DoAndWait(func() { guiGeneration = application.browserGeneration })
+	require.Equal(t, response.generation, guiGeneration)
+	authorizedGeneration := response.generation
+
+	fyne.DoAndWait(application.lockAllVaults)
+	fyne.DoAndWait(func() { guiGeneration = application.browserGeneration })
+	require.Greater(t, guiGeneration, response.generation)
+
+	rejected := startBrowserAuthorization(t, application)
+	response = <-rejected
+	require.Equal(t, browser.CodeNoEligibleVault, response.code)
+	fyne.DoAndWait(func() { application.unlockedVault[vaultID] = currentVault })
+	reauthorized := startBrowserAuthorizationGeneration(t, application, authorizedGeneration)
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	require.NotNil(t, consent, "unlocking a vault after lock all requires new consent")
+	fyne.DoAndWait(func() { consent.dialog.Confirm() })
+	response = <-reauthorized
+	require.Empty(t, response.code)
+	require.Greater(t, response.generation, authorizedGeneration)
+	fyne.DoAndWait(func() { guiGeneration = application.browserGeneration })
+	require.Equal(t, response.generation, guiGeneration)
+}
+
+// TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults preserves consent with a vault open.
+func TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults(t *testing.T) {
+	application, firstVault, secondVault, _ := newAgentUnlockTestApp(t)
+	firstID := firstVault.Accounts[0].ID
+	secondID := secondVault.Accounts[0].ID
+	fyne.DoAndWait(func() { application.unlockedVault[secondID] = secondVault })
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(firstID, true))
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(secondID, true))
+	result := startBrowserAuthorization(t, application)
+	var consent *browserConsent
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	require.NotNil(t, consent)
+	fyne.DoAndWait(func() { consent.dialog.Confirm() })
+	authorized := <-result
+	require.Empty(t, authorized.code)
+
+	fyne.DoAndWait(func() { application.removeUnlockedVault(firstID) })
+	var secondVaultUnlocked bool
+	var guiGeneration uint64
+	fyne.DoAndWait(func() {
+		_, secondVaultUnlocked = application.unlockedVault[secondID]
+		guiGeneration = application.browserGeneration
+	})
+	require.True(t, secondVaultUnlocked)
+	require.Equal(t, authorized.generation, guiGeneration)
+	reused := make(chan browserConsentResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(ctx, authorized.generation)
+		reused <- browserConsentResult{generation: generation, code: code}
+	}()
+	response := <-reused
+	require.Empty(t, response.code)
+	require.Equal(t, authorized.generation, response.generation)
+}
+
+// TestBrowserAuthorizationCancellationTimeoutAndOverlap checks completion of concurrent requests.
+func TestBrowserAuthorizationCancellationTimeoutAndOverlap(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelled := make(chan browserConsentResult, 1)
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(cancelCtx, 0)
+		cancelled <- browserConsentResult{generation: generation, code: code}
+	}()
+	waitForBrowserConsent(t, application)
+	var cancelledConsent *browserConsent
+	fyne.DoAndWait(func() { cancelledConsent = application.browserConsent })
+	cancel()
+	require.Equal(t, browser.CodeAuthorizationCancelled, (<-cancelled).code)
+	fyne.DoAndWait(func() {
+		application.resolveBrowserConsent(cancelCtx, cancelledConsent, true)
+		require.Nil(t, application.browserConsent)
+		require.Zero(t, application.browserGeneration)
+	})
+
+	timeoutCtx := newBrowserDeadlineContext()
+	timedOut := make(chan browserConsentResult, 1)
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(timeoutCtx, 0)
+		timedOut <- browserConsentResult{generation: generation, code: code}
+	}()
+	waitForBrowserConsent(t, application)
+	var timedOutConsent *browserConsent
+	fyne.DoAndWait(func() { timedOutConsent = application.browserConsent })
+	timeoutCtx.expire()
+	require.Equal(t, browser.CodeAuthorizationTimeout, (<-timedOut).code)
+	fyne.DoAndWait(func() {
+		application.resolveBrowserConsent(timeoutCtx, timedOutConsent, true)
+		require.Nil(t, application.browserConsent)
+		require.Zero(t, application.browserGeneration)
+	})
+
+	first := startBrowserAuthorization(t, application)
+	var consent *browserConsent
+	fyne.DoAndWait(func() { consent = application.browserConsent })
+	require.NotNil(t, consent)
+	second := startBrowserAuthorization(t, application)
+	require.Equal(t, browser.CodeApplicationBusy, (<-second).code)
+	fyne.DoAndWait(func() { consent.dialog.Hide() })
+	require.Equal(t, browser.CodeAuthorizationDenied, (<-first).code)
+}
+
+// TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation rejects stale consent.
+func TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan browserConsentResult, 1)
+	go func() {
+		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		result <- browserConsentResult{generation: generation, code: code}
+	}()
+	waitForBrowserConsent(t, application)
+	var consent *browserConsent
+	fyne.DoAndWait(func() {
+		consent = application.browserConsent
+		application.lockAllVaults()
+	})
+	require.Equal(t, browser.CodeAuthorizationCancelled, (<-result).code)
+	var generation uint64
+	fyne.DoAndWait(func() {
+		generation = application.browserGeneration
+		application.resolveBrowserConsent(ctx, consent, true)
+		require.Nil(t, application.browserConsent)
+		require.Equal(t, generation, application.browserGeneration)
+	})
+}
+
+// browserDeadlineContext lets the test expire a consent deadline deterministically.
+type browserDeadlineContext struct {
+	done chan struct{}
+}
+
+// newBrowserDeadlineContext creates a deadline controlled by the test.
+func newBrowserDeadlineContext() *browserDeadlineContext {
+	return &browserDeadlineContext{done: make(chan struct{})}
+}
+
+// Deadline reports the test deadline required by context.Context.
+func (c *browserDeadlineContext) Deadline() (time.Time, bool) {
+	return time.Unix(1, 0), true
+}
+
+// Done closes when the test expires the context.
+func (c *browserDeadlineContext) Done() <-chan struct{} { return c.done }
+
+// Err reports deadline expiry after Done closes.
+func (c *browserDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// Value supplies no context values.
+func (*browserDeadlineContext) Value(any) any { return nil }
+
+// expire releases the waiting request as a deadline failure.
+func (c *browserDeadlineContext) expire() { close(c.done) }
+
+// TestBrowserAuthorizationShutdownCancelsPendingDialog checks GUI shutdown cancellation.
+func TestBrowserAuthorizationShutdownCancelsPendingDialog(t *testing.T) {
+	application, currentVault, _, _ := newAgentUnlockTestApp(t)
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
+	result := startBrowserAuthorization(t, application)
+	var before uint64
+	fyne.DoAndWait(func() { before = application.browserGeneration })
+	fyne.DoAndWait(application.stopBrowserAuthorization)
+	response := <-result
+	require.Zero(t, response.generation)
+	require.Equal(t, browser.CodeAuthorizationCancelled, response.code)
+	fyne.DoAndWait(func() {
+		require.True(t, application.browserStopped)
+		require.Greater(t, application.browserGeneration, before)
+		require.Nil(t, application.browserConsent)
+	})
+}
+
+// waitForBrowserConsent observes the dialog on the Fyne thread with a bounded wait.
+func waitForBrowserConsent(t *testing.T, application *app) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var pending bool
+		fyne.DoAndWait(func() { pending = application.browserConsent != nil })
+		return pending
+	}, time.Second, time.Millisecond*10)
+}
+
+// startBrowserAuthorization starts a request that has no prior consent.
+func startBrowserAuthorization(t *testing.T, application *app) <-chan browserConsentResult {
+	return startBrowserAuthorizationGeneration(t, application, 0)
+}
+
+// startBrowserAuthorizationGeneration starts a request with a prior GUI generation.
+func startBrowserAuthorizationGeneration(t *testing.T, application *app, generation uint64) <-chan browserConsentResult {
+	t.Helper()
+	result := make(chan browserConsentResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	t.Cleanup(cancel)
+	go func() {
+		resultGeneration, code := application.authorizeBrowserForAgent(ctx, generation)
+		result <- browserConsentResult{generation: resultGeneration, code: code}
+	}()
+	fyne.DoAndWait(func() {})
+	require.Eventually(t, func() bool {
+		var pending bool
+		fyne.DoAndWait(func() { pending = application.browserConsent != nil })
+		return pending || len(result) != 0
+	}, time.Second, time.Millisecond*10)
+	return result
+}
+
 func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne.Window) {
 	t.Helper()
 	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
-	window := driver.NewWindow("Paw")
-	t.Cleanup(window.Close)
+	var window fyne.Window
+	fyne.DoAndWait(func() { window = driver.NewWindow("Paw") })
+	t.Cleanup(func() { fyne.DoAndWait(window.Close) })
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -394,26 +778,29 @@ func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne
 	targetVault := test.CreateVaultWithPassword(t, store, "Target", "unlock password")
 	previousMainContent := widget.NewLabel("current vault view")
 	client := &unlockLifecycleAgent{}
-	application := &app{
-		win:           window,
-		main:          container.NewVScroll(previousMainContent),
-		settings:      model.NewDefaultSettings(),
-		storage:       store,
-		unlockedVault: map[string]*model.Vault{currentVault.Accounts[0].ID: currentVault},
-		agentSessions: make(map[string]string),
-		vault:         currentVault,
-		vaultID:       currentVault.Accounts[0].ID,
-		filter:        make(map[string]*vaultFilterOptions),
-		client:        client,
-	}
+	var application *app
 	viewInstalled := make(chan struct{}, 1)
-	application.win = &agentUnlockTestWindow{
-		Window:        window,
-		viewInstalled: viewInstalled,
-	}
-	window.SetContent(application.main)
-	window.Resize(fyne.NewSize(440, 650))
-	window.Show()
+	fyne.DoAndWait(func() {
+		application = &app{
+			win:           window,
+			main:          container.NewVScroll(previousMainContent),
+			settings:      model.NewDefaultSettings(),
+			storage:       store,
+			unlockedVault: map[string]*model.Vault{currentVault.Accounts[0].ID: currentVault},
+			agentSessions: make(map[string]string),
+			vault:         currentVault,
+			vaultID:       currentVault.Accounts[0].ID,
+			filter:        make(map[string]*vaultFilterOptions),
+			client:        client,
+		}
+		application.win = &agentUnlockTestWindow{
+			Window:        window,
+			viewInstalled: viewInstalled,
+		}
+		window.SetContent(application.main)
+		window.Resize(fyne.NewSize(440, 650))
+		window.Show()
+	})
 	return application, currentVault, targetVault, window
 }
 

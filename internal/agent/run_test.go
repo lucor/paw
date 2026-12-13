@@ -4,15 +4,18 @@
 package agent
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"os"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
 	"golang.org/x/crypto/ssh"
@@ -33,6 +36,7 @@ func TestRunClosesSSHListenerWhenPawListenerCannotBind(t *testing.T) {
 	require.NoError(t, sshListener.Close())
 }
 
+// TestSeparateAgentSocketsShareState verifies both sockets use the same agent state.
 func TestSeparateAgentSocketsShareState(t *testing.T) {
 	store := newAgentTestStorage(t)
 	serverAgent := NewCLI()
@@ -56,7 +60,21 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 		require.Nil(t, startupLock)
 	}
 	serveResult := make(chan error, 1)
-	go func() { serveResult <- server.Serve() }()
+	serveDone := make(chan struct{})
+	go func() {
+		serveResult <- server.Serve()
+		close(serveDone)
+	}()
+	t.Cleanup(func() {
+		_ = serverAgent.Shutdown()
+		_ = server.sshListener.Close()
+		_ = server.pawListener.Close()
+		select {
+		case <-serveDone:
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop during test cleanup")
+		}
+	})
 
 	controlClient, err := NewClient(store.SocketPawPath())
 	require.NoError(t, err)
@@ -91,6 +109,120 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 	require.Error(t, <-serveResult)
 }
 
+// TestBrowserAuthorizationUsesOnlyPawControlSocket verifies both real socket endpoints.
+func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
+	store := newAgentTestStorage(t)
+	var consents atomic.Int32
+	serverAgent := NewGUI(nil, func(_ context.Context, previous uint64) (uint64, string) {
+		if previous == 0 {
+			consents.Add(1)
+		}
+		return 1, ""
+	})
+	server, err := Start(serverAgent, store)
+	require.NoError(t, err)
+	serveResult := make(chan error, 1)
+	serveDone := make(chan struct{})
+	go func() {
+		serveResult <- server.Serve()
+		close(serveDone)
+	}()
+	t.Cleanup(func() {
+		_ = serverAgent.Shutdown()
+		_ = server.sshListener.Close()
+		_ = server.pawListener.Close()
+		select {
+		case <-serveDone:
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop during test cleanup")
+		}
+	})
+	browserClient, err := NewBrowserClient(store.SocketPawPath())
+	require.NoError(t, err)
+	defer browserClient.Close()
+	require.NoError(t, browserClient.AuthorizeBrowser(1))
+	require.NoError(t, browserClient.AuthorizeBrowser(2))
+	require.EqualValues(t, 1, consents.Load())
+
+	sshConn, err := dialWithTimeout(store.SocketAgentPath(), time.Second)
+	require.NoError(t, err)
+	defer sshConn.Close()
+	_, err = sshagent.NewClient(sshConn).Extension(browser.Extension, mustBrowserRequest(t))
+	require.ErrorIs(t, err, sshagent.ErrExtensionUnsupported)
+}
+
+// TestServerShutdownCancelsPendingBrowserAuthorization verifies shutdown with a pending peer.
+func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
+	store := newAgentTestStorage(t)
+	callbackStarted := make(chan struct{}, 1)
+	var callbackCalls atomic.Int32
+	serverAgent := NewGUI(nil, func(ctx context.Context, _ uint64) (uint64, string) {
+		callbackCalls.Add(1)
+		callbackStarted <- struct{}{}
+		<-ctx.Done()
+		return 0, browser.CodeAuthorizationCancelled
+	})
+	server, err := Start(serverAgent, store)
+	require.NoError(t, err)
+	serveResult := make(chan error, 1)
+	serveDone := make(chan struct{})
+	go func() {
+		serveResult <- server.Serve()
+		close(serveDone)
+	}()
+	t.Cleanup(func() {
+		_ = serverAgent.Shutdown()
+		_ = server.sshListener.Close()
+		_ = server.pawListener.Close()
+		select {
+		case <-serveDone:
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop during test cleanup")
+		}
+	})
+
+	client, err := NewBrowserClient(store.SocketPawPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	requestResult := make(chan error, 1)
+	go func() { requestResult <- client.AuthorizeBrowser(1) }()
+	select {
+	case <-callbackStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("browser consent callback did not start")
+	}
+	require.NoError(t, client.Close())
+	select {
+	case err := <-requestResult:
+		require.Error(t, err, "closing BrowserClient should unblock its pending request")
+	case <-time.After(time.Second):
+		t.Fatal("closing BrowserClient did not unblock authorization")
+	}
+	require.Error(t, client.AuthorizeBrowser(2), "a closed browser client must not reconnect")
+	require.EqualValues(t, 1, callbackCalls.Load())
+
+	require.NoError(t, server.sshListener.Close())
+	require.Eventually(t, func() bool {
+		serverAgent.mu.Lock()
+		defer serverAgent.mu.Unlock()
+		return serverAgent.browserShutdown
+	}, time.Second, time.Millisecond*10)
+
+	response, err := (&connectionAgent{Agent: serverAgent, owner: "new-connection"}).Extension(browser.Extension, mustBrowserRequest(t))
+	require.NoError(t, err)
+	decoded, err := browser.DecodeResponse(response, 1)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeIntegrationUnavailable, decoded.Error.Code)
+
+	select {
+	case <-serveDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("server waited for the browser confirmation timeout")
+	}
+	<-serveResult
+}
+
+// TestCompositeSSHKeyManagedAgentLifecycle verifies SSH signing through both sockets.
 func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	store := newAgentTestStorage(t)
 	generated, err := sshkey.GenerateKey()
@@ -110,7 +242,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 		}
 		unlocked <- requestedVaultID
 		return nil
-	})
+	}, nil)
 	t.Cleanup(func() { require.NoError(t, serverAgent.Close()) })
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
@@ -167,6 +299,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	require.Empty(t, unlocked)
 }
 
+// TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock preserves shutdown cleanup ordering.
 func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T) {
 	store := newAgentTestStorage(t)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -185,7 +318,7 @@ func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T)
 			return err
 		}
 		return serverAgent.addManagedKey(private, "managed", vaultID, string(sessionID))
-	})
+	}, nil)
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
 	serveResult := make(chan error, 1)

@@ -249,6 +249,7 @@ func (a *app) showVaultSettings() {
 	b.load()
 }
 
+// confirmDeleteVault deletes the selected vault and removes its unlocked state.
 func (a *app) confirmDeleteVault(vaultID, name string) {
 	if a.vault == nil || a.vaultID != vaultID || a.settingsVaultID != vaultID || a.deletingVault {
 		return
@@ -279,7 +280,7 @@ func (a *app) confirmDeleteVault(vaultID, name string) {
 			dialog.ShowError(cleanupMessage, a.win)
 		}
 		delete(a.agentSessions, vaultID)
-		delete(a.unlockedVault, vaultID)
+		a.removeUnlockedVault(vaultID)
 		vaults, err := a.storage.Vaults()
 		if err != nil {
 			a.main.Content = NewAddVault(AddVaultOptions{

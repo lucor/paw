@@ -35,6 +35,7 @@ const (
 	DefaultWindowHeight = 640
 )
 
+// app owns Paw's Fyne-thread state, including browser consent and vault views.
 type app struct {
 	win      fyne.Window
 	main     *container.Scroll
@@ -75,10 +76,14 @@ type app struct {
 	// Paw agent client
 	client            agent.PawAgent
 	cancelAgentUnlock func(error, bool)
+	// Browser consent fields belong to the Fyne thread.
+	browserConsent    *browserConsent
+	browserGeneration uint64
+	browserStopped    bool
 }
 
-// MakeApp builds Paw's main Fyne interface and its GUI agent unlock callback.
-func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string, requester agent.Requester) error) {
+// MakeApp builds Paw's main Fyne interface and its GUI agent callbacks.
+func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string, requester agent.Requester) error, agent.BrowserAuthorize) {
 	settings, err := s.LoadSettings()
 	if err != nil {
 		dialog.NewError(err, w)
@@ -112,12 +117,14 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	fyne.CurrentApp().Lifecycle().SetOnEnteredForeground(enteredForeground)
 	// Close the password prompt even if the driver stops dispatching shortly afterward.
 	w.SetOnClosed(func() {
+		a.stopBrowserAuthorization()
 		a.unlockClosed = true
 		a.clearUnlockPassword()
 		a.closeBiometricSetting()
 	})
 	fyne.CurrentApp().Lifecycle().SetOnStopped(func() {
 		fyne.Do(func() {
+			a.stopBrowserAuthorization()
 			a.unlockClosed = true
 			a.clearUnlockPassword()
 			a.closeBiometricSetting()
@@ -139,7 +146,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	a.main = a.makeApp()
 	a.makeSysTray()
 
-	return a.main, a.unlockVaultForAgent
+	return a.main, a.unlockVaultForAgent, a.authorizeBrowserForAgent
 }
 
 // agentClient returns the configured agent client when it is available.
@@ -221,7 +228,10 @@ func (a *app) makeSysTray() {
 			slog.Warn("systray not available", "component", "ui", "error", err)
 			return
 		}
-		a.win.SetCloseIntercept(a.win.Hide) // don't close the window if system tray used
+		a.win.SetCloseIntercept(func() {
+			a.cancelBrowserConsent()
+			a.win.Hide()
+		})
 		menu := fyne.NewMenu("Vaults", a.makeVaultMenuItems()...)
 		desk.SetSystemTrayMenu(menu)
 		desk.SetSystemTrayIcon(icon.PawSystray)
@@ -486,7 +496,7 @@ func (a *app) lockVault() {
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	a.closeCodesView()
-	delete(a.unlockedVault, a.vaultID)
+	a.removeUnlockedVault(a.vaultID)
 	a.vault = nil
 	a.vaultID = ""
 	a.win.SetContent(a.main)
@@ -499,7 +509,7 @@ func (a *app) configureAutoLock(key string) {
 	}
 }
 
-// lockAllVaults locks every open vault and cancels pending prompts.
+// lockAllVaults locks every open vault and invalidates browser consent.
 func (a *app) lockAllVaults() {
 	if a.attachmentBusy {
 		a.pendingLock = true
@@ -525,6 +535,7 @@ func (a *app) lockAllVaults() {
 	a.closePasswordAudit()
 	a.closeCodesView()
 	a.unlockedVault = make(map[string]*model.Vault)
+	a.invalidateBrowserAuthorization()
 	a.vault = nil
 	a.vaultID = ""
 	a.main.Content = a.makeApp().Content

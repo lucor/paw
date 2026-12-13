@@ -58,8 +58,9 @@ func TestExtensionTimeoutClosesConnectionAndClassifiesConnectionError(t *testing
 	}
 }
 
+// TestExtensionClearsDeadlineBetweenConcurrentHealthyRequests keeps later calls usable.
 func TestExtensionClearsDeadlineBetweenConcurrentHealthyRequests(t *testing.T) {
-	server := NewGUI(nil)
+	server := NewGUI(nil, nil)
 	serverConn, clientSide := net.Pipe()
 	trackedConn := &deadlineTrackingConn{Conn: clientSide}
 	serverDone := make(chan struct{})
