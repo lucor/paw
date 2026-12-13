@@ -103,14 +103,14 @@ func TestSSHRequesterIsScopedToConcurrentConnections(t *testing.T) {
 	}
 	requests := make(chan request, 2)
 	release := make(chan struct{})
-	server := NewGUI(func(vaultID string, requester Requester) error {
+	server := NewGUI(GUICallbacks{UnlockVault: func(vaultID string, requester Requester) error {
 		requests <- request{
 			vaultID:   vaultID,
 			requester: requester,
 		}
 		<-release
 		return errors.New("vault unlock cancelled")
-	}, nil)
+	}})
 	defer server.Close()
 	releaseHandlers := sync.OnceFunc(func() { close(release) })
 	defer releaseHandlers()

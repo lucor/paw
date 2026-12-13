@@ -109,15 +109,26 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 	require.Error(t, <-serveResult)
 }
 
-// TestBrowserAuthorizationUsesOnlyPawControlSocket verifies both real socket endpoints.
+// TestBrowserAuthorizationUsesOnlyPawControlSocket checks consent and search
+// on the Paw control socket.
 func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	store := newAgentTestStorage(t)
 	var consents atomic.Int32
-	serverAgent := NewGUI(nil, func(_ context.Context, previous uint64) (uint64, string) {
-		if previous == 0 {
-			consents.Add(1)
-		}
-		return 1, ""
+	var guiGeneration atomic.Uint64
+	guiGeneration.Store(1)
+	serverAgent := NewGUI(GUICallbacks{
+		AuthorizeBrowser: func(_ context.Context, previous uint64) (uint64, string) {
+			if previous == 0 {
+				consents.Add(1)
+			}
+			return 1, ""
+		},
+		SearchBrowser: func(_ context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
+			if generation != guiGeneration.Load() {
+				return browser.SearchResult{}, browser.CodeAuthorizationRequired
+			}
+			return browser.SearchResult{Logins: []browser.Login{{Title: params.Query, URLs: []string{}}}, Theme: "system"}, ""
+		},
 	})
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
@@ -140,9 +151,41 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	browserClient, err := NewBrowserClient(store.SocketPawPath())
 	require.NoError(t, err)
 	defer browserClient.Close()
-	require.NoError(t, browserClient.AuthorizeBrowser(1))
-	require.NoError(t, browserClient.AuthorizeBrowser(2))
+	require.NoError(t, browserClient.AuthorizeBrowser())
+	require.NoError(t, browserClient.AuthorizeBrowser())
 	require.EqualValues(t, 1, consents.Load())
+
+	controlConn, err := dialWithTimeout(store.SocketPawPath(), time.Second)
+	require.NoError(t, err)
+	defer controlConn.Close()
+	control := sshagent.NewClient(controlConn)
+	search := []byte(`{"action":"login.search","params":{"query":"Example"}}`)
+	payload, err := control.Extension(browser.Extension, search)
+	require.NoError(t, err)
+	response, err := browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeAuthorizationRequired, response.Error.Code)
+	require.EqualValues(t, 1, consents.Load())
+	_, err = control.Extension(browser.Extension, mustBrowserRequest(t))
+	require.NoError(t, err)
+	payload, err = control.Extension(browser.Extension, search)
+	require.NoError(t, err)
+	response, err = browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.Equal(t, "Example", response.Result.Search.Logins[0].Title)
+	guiGeneration.Store(2)
+	payload, err = control.Extension(browser.Extension, search)
+	require.NoError(t, err)
+	response, err = browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeAuthorizationRequired, response.Error.Code)
+	require.EqualValues(t, 2, consents.Load())
+	require.NoError(t, serverAgent.Close())
+	payload, err = control.Extension(browser.Extension, search)
+	require.NoError(t, err)
+	response, err = browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeAuthorizationRequired, response.Error.Code)
 
 	sshConn, err := dialWithTimeout(store.SocketAgentPath(), time.Second)
 	require.NoError(t, err)
@@ -151,17 +194,18 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	require.ErrorIs(t, err, sshagent.ErrExtensionUnsupported)
 }
 
-// TestServerShutdownCancelsPendingBrowserAuthorization verifies shutdown with a pending peer.
+// TestServerShutdownCancelsPendingBrowserAuthorization checks that shutdown
+// cancels pending consent.
 func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	store := newAgentTestStorage(t)
 	callbackStarted := make(chan struct{}, 1)
 	var callbackCalls atomic.Int32
-	serverAgent := NewGUI(nil, func(ctx context.Context, _ uint64) (uint64, string) {
+	serverAgent := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64) (uint64, string) {
 		callbackCalls.Add(1)
 		callbackStarted <- struct{}{}
 		<-ctx.Done()
 		return 0, browser.CodeAuthorizationCancelled
-	})
+	}})
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
 	serveResult := make(chan error, 1)
@@ -185,7 +229,7 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	requestResult := make(chan error, 1)
-	go func() { requestResult <- client.AuthorizeBrowser(1) }()
+	go func() { requestResult <- client.AuthorizeBrowser() }()
 	select {
 	case <-callbackStarted:
 	case <-time.After(5 * time.Second):
@@ -198,7 +242,7 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("closing BrowserClient did not unblock authorization")
 	}
-	require.Error(t, client.AuthorizeBrowser(2), "a closed browser client must not reconnect")
+	require.Error(t, client.AuthorizeBrowser(), "a closed browser client must not reconnect")
 	require.EqualValues(t, 1, callbackCalls.Load())
 
 	require.NoError(t, server.sshListener.Close())
@@ -210,7 +254,7 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 
 	response, err := (&connectionAgent{Agent: serverAgent, owner: "new-connection"}).Extension(browser.Extension, mustBrowserRequest(t))
 	require.NoError(t, err)
-	decoded, err := browser.DecodeResponse(response, 1)
+	decoded, err := browser.DecodeResponse(response)
 	require.NoError(t, err)
 	require.Equal(t, browser.CodeIntegrationUnavailable, decoded.Error.Code)
 
@@ -232,7 +276,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	const comment = "managed composite key"
 	unlocked := make(chan string, 1)
 	var serverAgent *Agent
-	serverAgent = NewGUI(func(requestedVaultID string, _ Requester) error {
+	serverAgent = NewGUI(GUICallbacks{UnlockVault: func(requestedVaultID string, _ Requester) error {
 		sessionID, err := serverAgent.createSession(&Session{Vault: requestedVaultID})
 		if err != nil {
 			return err
@@ -242,7 +286,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 		}
 		unlocked <- requestedVaultID
 		return nil
-	}, nil)
+	}})
 	t.Cleanup(func() { require.NoError(t, serverAgent.Close()) })
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
@@ -299,7 +343,8 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	require.Empty(t, unlocked)
 }
 
-// TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock preserves shutdown cleanup ordering.
+// TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock checks that
+// shutdown waits for unlock to finish before closing clients.
 func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T) {
 	store := newAgentTestStorage(t)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -310,7 +355,7 @@ func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T)
 	unlockStarted := make(chan struct{})
 	continueUnlock := make(chan struct{})
 	var serverAgent *Agent
-	serverAgent = NewGUI(func(vaultID string, _ Requester) error {
+	serverAgent = NewGUI(GUICallbacks{UnlockVault: func(vaultID string, _ Requester) error {
 		close(unlockStarted)
 		<-continueUnlock
 		sessionID, err := serverAgent.createSession(&Session{Vault: vaultID})
@@ -318,7 +363,7 @@ func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T)
 			return err
 		}
 		return serverAgent.addManagedKey(private, "managed", vaultID, string(sessionID))
-	}, nil)
+	}})
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
 	serveResult := make(chan error, 1)

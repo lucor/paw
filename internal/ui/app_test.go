@@ -218,7 +218,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
 	store := newShortSocketTestStorage(t)
-	server := agent.NewGUI(nil, nil)
+	server := agent.NewGUI(agent.GUICallbacks{})
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketPawPath(), server)
 	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
@@ -510,8 +510,8 @@ func TestMakeAppWindowCloseStopsBrowserAuthorization(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	var authorizeBrowser agent.BrowserAuthorize
 	fyne.DoAndWait(func() {
-		content, _, authorize := MakeApp(store, window)
-		authorizeBrowser = authorize
+		content, callbacks := MakeApp(store, window)
+		authorizeBrowser = callbacks.AuthorizeBrowser
 		window.SetContent(content)
 		window.Show()
 		window.Close()

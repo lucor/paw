@@ -26,11 +26,12 @@ func ValidateItemTitle(title string) error {
 
 // ItemTypeOf reads Paw's item category from a CXF summary extension.
 func ItemTypeOf(item *cxf.Item) (ItemType, error) {
-	metadata, err := summaryItemMetadata(item)
+	metadata, err := SummaryMetadata(item)
 	return metadata.Type, err
 }
 
-func summaryItemMetadata(item *cxf.Item) (ItemMetadata, error) {
+// SummaryMetadata reads Paw's stored summary extension without loading credentials.
+func SummaryMetadata(item *cxf.Item) (ItemMetadata, error) {
 	raw, err := summaryItemExtension(item)
 	if err != nil {
 		return ItemMetadata{}, err

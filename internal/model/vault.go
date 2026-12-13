@@ -145,7 +145,7 @@ func (vault *Vault) filterItems(name string, itemType ItemType, onlyAddToAgent b
 		if len(tag) > 0 && tag[0] != "" && !slices.Contains(item.Tags, tag[0]) {
 			continue
 		}
-		metadata, err := summaryItemMetadata(item)
+		metadata, err := SummaryMetadata(item)
 		if err != nil {
 			return nil, err
 		}

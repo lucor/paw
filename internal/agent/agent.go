@@ -55,22 +55,30 @@ func NewCLI() *Agent {
 	}
 }
 
+// GUICallbacks contains the operations that the GUI provides to the agent.
+// Nil UnlockVault disables on-demand vault unlocking. Nil AuthorizeBrowser
+// disables browser authorization. Nil SearchBrowser disables browser search.
+type GUICallbacks struct {
+	// UnlockVault receives the canonical vault ID and requester metadata. It runs
+	// without the agent lock and must authorize the vault and register its managed
+	// keys before returning nil. An error rejects the signing request.
+	UnlockVault func(vaultID string, requester Requester) error
+	// AuthorizeBrowser checks existing consent or asks the user for consent.
+	AuthorizeBrowser BrowserAuthorize
+	// SearchBrowser returns login summaries after consent.
+	SearchBrowser BrowserSearch
+}
+
 // NewGUI creates an agent for the graphical application.
-// unlock receives the canonical vault ID and informational requester metadata
-// without the agent lock held. It must authorize the vault and register its
-// managed keys before returning nil. An error rejects the signing request.
-// Pass nil to disable on-demand unlocking.
-// authorizeBrowser is independent of SSH key authorization. Pass nil to disable it.
-func NewGUI(unlock func(vaultID string, requester Requester) error, authorizeBrowser BrowserAuthorize) *Agent {
+func NewGUI(callbacks GUICallbacks) *Agent {
 	a := &Agent{
 		keyring:     sshagent.NewKeyring(),
 		lockKeyring: sshagent.NewKeyring(),
 		sessions:    make(map[string]session),
 		managedKeys: make(map[string]managedKey),
 		t:           GUI,
+		callbacks:   callbacks,
 	}
-	a.unlockVault = unlock
-	a.authorizeBrowser = authorizeBrowser
 	return a
 }
 
@@ -89,9 +97,8 @@ type Agent struct {
 	// It serializes session transitions with their corresponding key changes.
 	mu       sync.Mutex
 	sessions map[string]session
-	// unlockVault authorizes a vault on demand and registers its managed keys.
-	unlockVault      func(vaultID string, requester Requester) error
-	authorizeBrowser BrowserAuthorize
+	// callbacks supplies optional GUI operations to the agent.
+	callbacks GUICallbacks
 	// The agent owns the epoch under mu. Close cancels it, and each connection
 	// retains only the epoch in which it was authorized. GUI generations track
 	// vault locks separately from agent lifecycle events.
@@ -365,7 +372,7 @@ func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFla
 	}
 	// Expiration processing removes inactive IDs from managed.sessions.
 	if ok && len(managed.sessions) == 0 {
-		unlockVault := a.unlockVault
+		unlockVault := a.callbacks.UnlockVault
 		vaultID := managed.vaultID
 		if unlockVault == nil {
 			a.mu.Unlock()

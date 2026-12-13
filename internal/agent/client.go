@@ -109,7 +109,7 @@ func (c *client) extension(name string, payload []byte) ([]byte, error) {
 	return c.extensionWithTimeout(name, payload, requestTimeout)
 }
 
-// extensionWithTimeout serializes a request and bounds how long the peer may hold the connection.
+// extensionWithTimeout serializes a request and sets a maximum time for the peer to respond.
 func (c *client) extensionWithTimeout(name string, payload []byte, timeout time.Duration) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

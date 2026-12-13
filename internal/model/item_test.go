@@ -9,6 +9,19 @@ import (
 	"go.lucor.dev/cxf"
 )
 
+func TestSummaryMetadataReadsStoredFavicon(t *testing.T) {
+	summary := &cxf.Item{Extensions: []jsontext.Value{
+		jsontext.Value(`{"name":"paw.pm/item","type":8,"favicon":{"format":"svg","data":"aWNvbg=="},"future":"opaque"}`),
+	}}
+	metadata, err := SummaryMetadata(summary)
+	require.NoError(t, err)
+	require.Equal(t, LoginItemType, metadata.Type)
+	require.Equal(t, "svg", metadata.Favicon.Format)
+	require.Equal(t, []byte("icon"), metadata.Favicon.Data)
+	_, err = SummaryMetadata(nil)
+	require.Error(t, err)
+}
+
 func TestLoginTOTPPeriod(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

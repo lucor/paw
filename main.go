@@ -113,10 +113,10 @@ func run() int {
 	w := fyneApp.NewWindow(ui.AppTitle)
 	w.SetMaster()
 	w.Resize(fyne.NewSize(ui.DefaultWindowWidth, ui.DefaultWindowHeight))
-	content, unlockVault, authorizeBrowser := ui.MakeApp(s, w)
+	content, callbacks := ui.MakeApp(s, w)
 	w.SetContent(content)
 	if agentType.IsZero() {
-		guiAgent := agent.NewGUI(unlockVault, authorizeBrowser)
+		guiAgent := agent.NewGUI(callbacks)
 		defer guiAgent.Close()
 		server, err = agent.Start(guiAgent, s)
 		if err != nil {

@@ -12,8 +12,41 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/browser"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
+
+// TestAuthorizeBrowserRejectsSearchResult prevents an unrelated response from granting consent.
+func TestAuthorizeBrowserRejectsSearchResult(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer serverConn.Close()
+		var size [4]byte
+		if _, err := io.ReadFull(serverConn, size[:]); err != nil {
+			return
+		}
+		if _, err := io.CopyN(io.Discard, serverConn, int64(binary.BigEndian.Uint32(size[:]))); err != nil {
+			return
+		}
+		payload, err := browser.EncodeSearch(browser.SearchResult{Logins: []browser.Login{}, Theme: "system"})
+		if err != nil {
+			return
+		}
+		binary.BigEndian.PutUint32(size[:], uint32(len(payload)))
+		_, _ = serverConn.Write(size[:])
+		_, _ = serverConn.Write(payload)
+		_, _ = io.Copy(io.Discard, serverConn)
+	}()
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+		<-done
+	})
+	c := &client{sshclient: sshagent.NewClient(clientConn), conn: clientConn}
+	require.ErrorContains(t, c.AuthorizeBrowser(), "invalid browser authorization response")
+}
 
 func TestExtensionTimeoutClosesConnectionAndClassifiesConnectionError(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
@@ -60,7 +93,7 @@ func TestExtensionTimeoutClosesConnectionAndClassifiesConnectionError(t *testing
 
 // TestExtensionClearsDeadlineBetweenConcurrentHealthyRequests keeps later calls usable.
 func TestExtensionClearsDeadlineBetweenConcurrentHealthyRequests(t *testing.T) {
-	server := NewGUI(nil, nil)
+	server := NewGUI(GUICallbacks{})
 	serverConn, clientSide := net.Pipe()
 	trackedConn := &deadlineTrackingConn{Conn: clientSide}
 	serverDone := make(chan struct{})

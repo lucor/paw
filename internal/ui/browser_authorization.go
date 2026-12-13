@@ -13,21 +13,23 @@ import (
 	"go.lucor.dev/paw/internal/browser"
 )
 
-// browserConsent owns one dialog and its single buffered result on the Fyne thread.
+// browserConsent holds one dialog and a buffered result channel. The buffer lets
+// the Fyne thread send a result without waiting for the agent.
 type browserConsent struct {
 	dialog *dialog.ConfirmDialog
 	done   chan browserConsentResult
 	escape *desktop.CustomShortcut
 }
 
-// browserConsentResult carries either the GUI generation or an error code.
+// browserConsentResult holds the GUI generation or an error code.
 type browserConsentResult struct {
 	generation uint64
 	code       string
 }
 
-// authorizeBrowserForAgent bridges the synchronous agent request to the Fyne
-// thread. Its context bounds the wait even if Fyne cannot service the queue.
+// authorizeBrowserForAgent sends the synchronous agent request to the Fyne
+// thread and waits for a result. The context limits how long the agent waits
+// for the GUI.
 func (a *app) authorizeBrowserForAgent(ctx context.Context, generation uint64) (uint64, string) {
 	request := &browserConsent{done: make(chan browserConsentResult, 1)}
 	fyne.Do(func() { a.beginBrowserConsent(ctx, request, generation) })
@@ -41,7 +43,8 @@ func (a *app) authorizeBrowserForAgent(ctx context.Context, generation uint64) (
 	}
 }
 
-// browserContextCode translates cancellation without exposing internal errors.
+// browserContextCode returns a browser error code for timeout or cancellation.
+// Internal errors stay private.
 func browserContextCode(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return browser.CodeAuthorizationTimeout
@@ -69,8 +72,8 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 		request.done <- browserConsentResult{code: code}
 		return
 	case generation != 0 && generation == a.browserGeneration:
-		// Future login operations must independently check persisted
-		// preferences and unlocked vaults on every request.
+		// Each login search must read the saved preference and current unlocked
+		// vaults again. Earlier consent does not replace these checks.
 		request.done <- browserConsentResult{generation: generation}
 		return
 	case !eligible:
@@ -96,14 +99,16 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 	request.dialog.Show()
 }
 
-// browserOperationBusy rejects consent while another interactive operation owns the GUI.
+// browserOperationBusy blocks consent while another interactive operation
+// uses the GUI.
 func (a *app) browserOperationBusy() bool {
 	return a.syncRun != nil || a.attachmentBusy || a.pendingLock || a.deletingVault ||
 		a.passwordChange != nil || a.cancelAgentUnlock != nil ||
 		a.win.Canvas().Overlays().Top() != nil
 }
 
-// resolveBrowserConsent rechecks eligibility on the Fyne thread before accepting Allow.
+// resolveBrowserConsent checks vault access again on the Fyne thread before
+// accepting Allow.
 func (a *app) resolveBrowserConsent(ctx context.Context, request *browserConsent, allowed bool) {
 	if a.browserConsent != request {
 		return
@@ -135,7 +140,8 @@ func (a *app) resolveBrowserConsent(ctx context.Context, request *browserConsent
 	a.finishBrowserConsent(request, result)
 }
 
-// finishBrowserConsent completes only the currently owned dialog on the Fyne thread.
+// finishBrowserConsent finishes the pending dialog only if it is still current.
+// It runs on the Fyne thread.
 func (a *app) finishBrowserConsent(request *browserConsent, result browserConsentResult) {
 	if a.browserConsent != request {
 		return
@@ -150,14 +156,15 @@ func (a *app) finishBrowserConsent(request *browserConsent, result browserConsen
 	request.done <- result
 }
 
-// cancelBrowserConsent dismisses a pending request when GUI state becomes invalid.
+// cancelBrowserConsent dismisses a request when GUI state becomes invalid.
 func (a *app) cancelBrowserConsent() {
 	if request := a.browserConsent; request != nil {
 		a.finishBrowserConsent(request, browserConsentResult{code: browser.CodeAuthorizationCancelled})
 	}
 }
 
-// invalidateBrowserAuthorization advances the GUI generation when unlocked vaults disappear.
+// invalidateBrowserAuthorization changes the GUI generation when unlocked
+// vaults disappear.
 func (a *app) invalidateBrowserAuthorization() {
 	a.browserGeneration++
 	a.cancelBrowserConsent()
@@ -171,9 +178,9 @@ func (a *app) stopBrowserAuthorization() {
 	}
 }
 
-// browserVaultEligibility reads persisted metadata and intersects it with the
-// GUI's unlocked vaults. Catalog failures and loss of all available unlocked
-// vaults invalidate consent. A preference change alone does not.
+// browserVaultEligibility reads saved vault settings and checks which vaults
+// are unlocked in the GUI. A metadata error or no unlocked vaults clears
+// consent. Changing the browser preference alone does not.
 func (a *app) browserVaultEligibility() (bool, string) {
 	vaults, err := a.storage.Vaults()
 	if err != nil {
@@ -194,8 +201,8 @@ func (a *app) browserVaultEligibility() (bool, string) {
 	return eligible, ""
 }
 
-// removeUnlockedVault keeps consent alive when another available vault
-// remains unlocked, even if that vault has browser integration disabled.
+// removeUnlockedVault keeps consent while another vault stays unlocked, even
+// if browser integration is disabled for that vault.
 func (a *app) removeUnlockedVault(vaultID string) {
 	delete(a.unlockedVault, vaultID)
 	if len(a.unlockedVault) == 0 {

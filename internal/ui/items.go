@@ -4,8 +4,6 @@
 package ui
 
 import (
-	json "encoding/json/v2"
-
 	"fyne.io/fyne/v2"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
@@ -14,20 +12,13 @@ import (
 
 // summaryIcon uses a stored login favicon or the entry type's icon.
 func summaryIcon(item *cxf.Item) fyne.Resource {
-	kind, err := model.ItemTypeOf(item)
+	metadata, err := model.SummaryMetadata(item)
 	if err != nil {
 		return icons.Vault
 	}
-	if kind == model.LoginItemType {
-		for _, raw := range item.Extensions {
-			var extension struct {
-				Name    string         `json:"name"`
-				Favicon *model.Favicon `json:"favicon"`
-			}
-			if json.Unmarshal(raw, &extension) == nil && extension.Name == "paw.pm/item" && extension.Favicon.HasData() {
-				return extension.Favicon
-			}
-		}
+	kind := metadata.Type
+	if kind == model.LoginItemType && metadata.Favicon.HasData() {
+		return metadata.Favicon
 	}
 	switch kind {
 	case model.NoteItemType:

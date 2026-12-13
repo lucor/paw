@@ -7,13 +7,37 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/test"
 )
+
+// TestReadVaultPreservesObsoleteVersions verifies that read-only access does not run cleanup.
+func TestReadVaultPreservesObsoleteVersions(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	id := vault.Accounts[0].ID
+	dir := filepath.Join(vaultRootPath(store, id), itemsDirectoryName, filesystemID("AAAAAAAAAAAAAAAAAAAAAA"))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	obsolete := filepath.Join(dir, strings.Repeat("a", 64)+".age")
+	require.NoError(t, os.WriteFile(obsolete, []byte("obsolete"), 0o600))
+	before, err := os.ReadFile(vaultPath(store, id))
+	require.NoError(t, err)
+	loaded, err := store.ReadVault(id, vault.Key())
+	require.NoError(t, err)
+	require.Equal(t, id, loaded.Accounts[0].ID)
+	require.FileExists(t, obsolete)
+	after, err := os.ReadFile(vaultPath(store, id))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	_, err = store.LoadVault(id, vault.Key())
+	require.NoError(t, err)
+	require.NoFileExists(t, obsolete)
+}
 
 func TestVaultBrowserIntegrationPersistsByID(t *testing.T) {
 	store, vault := newItemStoreVault(t)

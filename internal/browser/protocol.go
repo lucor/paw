@@ -14,10 +14,17 @@ import (
 const (
 	Extension           = "browser@paw"
 	ConfirmationTimeout = 2 * time.Minute
-	// Authorization needs only a small payload. The SSH agent independently caps
-	// incoming frames and outgoing replies at 16 MiB in x/crypto v0.60.0.
-	maxPayload                 = 4096
+	// Authorization needs only a small payload. The SSH agent also limits
+	// incoming messages and outgoing replies to 16 MiB.
+	maxPayload = 4096
+	// MaxResponseSize limits the encoded reply, including base64 expansion.
+	MaxResponseSize = 512 * 1024
+	// MaxLoginResults limits the number of ordered login summaries in one reply.
+	MaxLoginResults = 100
+	// MaxFaviconSize limits raw stored image data before base64 encoding.
+	MaxFaviconSize             = 32 * 1024
 	ActionAuthorize            = "session.authorize"
+	ActionLoginSearch          = "login.search"
 	CodeInvalidRequest         = "invalid_request"
 	CodeUnsupportedAction      = "unsupported_action"
 	CodeIntegrationUnavailable = "browser_integration_unavailable"
@@ -26,28 +33,65 @@ const (
 	CodeAuthorizationCancelled = "authorization_cancelled"
 	CodeAuthorizationTimeout   = "authorization_timeout"
 	CodeApplicationBusy        = "application_busy"
+	CodeAuthorizationRequired  = "authorization_required"
+	// CodeRequestTimeout reports that a search exceeded its request deadline.
+	CodeRequestTimeout   = "request_timeout"
+	CodeResponseTooLarge = "response_too_large"
 )
 
-// Request carries one browser operation and its caller-provided identifier.
+// Request carries one browser operation.
 type Request struct {
-	ID     int64          `json:"id"`
 	Action string         `json:"action"`
 	Params jsontext.Value `json:"params"`
 }
 
-// Response contains exactly one authorization result or protocol error.
+// Response contains either an operation result or a protocol error.
 type Response struct {
-	ID     int64          `json:"id"`
 	Result *Result        `json:"result,omitempty"`
 	Error  *ProtocolError `json:"error,omitempty"`
 }
 
-// Result records successful authorization of the current connection.
+// Result contains the outcome for one action.
 type Result struct {
-	Authorized bool `json:"authorized"`
+	Authorized bool          `json:"authorized,omitzero"`
+	Search     *SearchResult `json:",embed"`
 }
 
-// ProtocolError exposes a stable code without internal error details.
+// SearchParams holds an optional text query and the page URL. Matching origins
+// appear first, but other logins remain in the results.
+type SearchParams struct {
+	Query string `json:"query,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+// SearchResult contains login summaries and current application state.
+type SearchResult struct {
+	Logins          []Login `json:"logins"`
+	HasLockedVaults bool    `json:"has_locked_vaults"`
+	Theme           string  `json:"theme"`
+	Truncated       bool    `json:"truncated"`
+}
+
+// Login contains the fields used to choose a login. It contains no credentials.
+type Login struct {
+	VaultID       string   `json:"vault_id"`
+	ItemID        string   `json:"item_id"`
+	VaultName     string   `json:"vault_name"`
+	Title         string   `json:"title"`
+	Subtitle      string   `json:"subtitle,omitempty"`
+	URLs          []string `json:"urls"`
+	MatchesOrigin bool     `json:"matches_origin"`
+	Favicon       *Favicon `json:"favicon,omitempty"`
+}
+
+// Favicon holds image data, including SVG, that JSON encodes as base64. Display
+// the data as an image. Never insert it as inline SVG or HTML.
+type Favicon struct {
+	Format string `json:"format"`
+	Data   []byte `json:"data"`
+}
+
+// ProtocolError contains a stable code without internal error details.
 type ProtocolError struct {
 	Code string `json:"code"`
 }
@@ -57,10 +101,13 @@ func (e *ProtocolError) Error() string { return e.Code }
 
 var ErrInvalidRequest = errors.New("invalid browser request")
 
-// Decode validates the envelope. A zero ID identifies an undecodable request.
+// errResponseTooLarge distinguishes response size errors from JSON encoding errors.
+var errResponseTooLarge = errors.New("browser response exceeds size limit")
+
+// Decode checks a request and rejects fields the protocol does not define.
 func Decode(data []byte) (Request, error) {
 	var request Request
-	if len(data) > maxPayload || json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil || request.ID <= 0 {
+	if len(data) > maxPayload || json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil {
 		return Request{}, ErrInvalidRequest
 	}
 	if request.Action == "" || request.Params.Kind() != '{' {
@@ -72,49 +119,125 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionLoginSearch {
+		if _, err := DecodeSearchParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	return request, nil
 }
 
-// EncodeAuthorize constructs the sole supported browser request.
-func EncodeAuthorize(id int64) ([]byte, error) {
-	if id <= 0 {
-		return nil, ErrInvalidRequest
-	}
+// EncodeAuthorize constructs an authorization request.
+func EncodeAuthorize() ([]byte, error) {
 	return json.Marshal(Request{
-		ID:     id,
 		Action: ActionAuthorize,
 		Params: jsontext.Value("{}"),
 	})
 }
 
-// Encode serializes a protocol response deterministically.
+// DecodeSearchParams decodes the search parameters into typed values.
+func DecodeSearchParams(request Request) (SearchParams, error) {
+	var params SearchParams
+	var fields map[string]jsontext.Value
+	if request.Action != ActionLoginSearch || request.Params.Kind() != '{' || json.Unmarshal(request.Params, &fields) != nil || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil {
+		return SearchParams{}, ErrInvalidRequest
+	}
+	// JSON null decodes to an empty Go string, so check the JSON type first.
+	for _, value := range fields {
+		if value.Kind() != '"' {
+			return SearchParams{}, ErrInvalidRequest
+		}
+	}
+	return params, nil
+}
+
+// Encode serializes a protocol response in a stable order.
 func Encode(response Response) ([]byte, error) {
 	if !response.valid() {
 		return nil, ErrInvalidRequest
 	}
-	return json.Marshal(response, json.Deterministic(true))
+	data, err := json.Marshal(response, json.Deterministic(true))
+	if err == nil && len(data) > MaxResponseSize {
+		return nil, errResponseTooLarge
+	}
+	return data, err
 }
 
-// DecodeResponse validates the response and matches its request identifier.
-func DecodeResponse(data []byte, id int64) (Response, error) {
+// EncodeSearch keeps the response under the maximum size. It drops favicons
+// before dropping login summaries when needed.
+func EncodeSearch(result SearchResult) ([]byte, error) {
+	loginCount := len(result.Logins)
+	if loginCount > MaxLoginResults {
+		loginCount = MaxLoginResults
+		result.Truncated = true
+	}
+	result.Logins = append([]Login{}, result.Logins[:loginCount]...)
+	for i := range result.Logins {
+		if result.Logins[i].Favicon != nil && len(result.Logins[i].Favicon.Data) > MaxFaviconSize {
+			result.Logins[i].Favicon = nil
+		}
+	}
+	response := Response{Result: &Result{Search: &result}}
+	data, err := Encode(response)
+	if err == nil {
+		return data, nil
+	}
+	if !errors.Is(err, errResponseTooLarge) {
+		return nil, err
+	}
+	// Drop every optional favicon before reducing the ordered login list.
+	for i := range result.Logins {
+		result.Logins[i].Favicon = nil
+	}
+	logins := result.Logins
+	baseTruncated := result.Truncated
+	low, high := 0, len(logins)
+	bestCount := -1
+	var bestData []byte
+	for low <= high {
+		count := low + (high-low)/2
+		result.Logins = logins[:count]
+		result.Truncated = baseTruncated || count < len(logins)
+		response.Result.Search = &result
+		data, err = Encode(response)
+		if err == nil {
+			bestCount = count
+			bestData = data
+			low = count + 1
+			continue
+		}
+		if !errors.Is(err, errResponseTooLarge) {
+			return nil, err
+		}
+		high = count - 1
+	}
+	if bestCount < 0 || (bestCount == 0 && len(logins) > 0) {
+		return Encode(Response{Error: &ProtocolError{Code: CodeResponseTooLarge}})
+	}
+	return bestData, nil
+}
+
+// DecodeResponse checks a response and rejects fields the protocol does not define.
+func DecodeResponse(data []byte) (Response, error) {
 	var response Response
-	if len(data) > maxPayload || json.Unmarshal(data, &response, json.RejectUnknownMembers(true)) != nil || response.ID != id || !response.valid() {
+	if len(data) > MaxResponseSize || json.Unmarshal(data, &response, json.RejectUnknownMembers(true)) != nil || !response.valid() {
 		return Response{}, errors.New("invalid browser response")
 	}
 	return response, nil
 }
 
-// valid enforces mutually exclusive outcomes and the finite error vocabulary.
+// valid checks for one outcome and a known error code.
 func (r Response) valid() bool {
 	if r.Error == nil {
-		return r.ID > 0 && r.Result != nil && r.Result.Authorized
+		return r.Result != nil && (r.Result.Authorized != (r.Result.Search != nil))
 	}
-	if r.Result != nil || r.ID < 0 || (r.ID == 0 && r.Error.Code != CodeInvalidRequest) {
+	if r.Result != nil {
 		return false
 	}
 	switch r.Error.Code {
 	case CodeInvalidRequest, CodeUnsupportedAction, CodeIntegrationUnavailable, CodeNoEligibleVault,
-		CodeAuthorizationDenied, CodeAuthorizationCancelled, CodeAuthorizationTimeout, CodeApplicationBusy:
+		CodeAuthorizationDenied, CodeAuthorizationCancelled, CodeAuthorizationTimeout, CodeApplicationBusy,
+		CodeAuthorizationRequired, CodeRequestTimeout, CodeResponseTooLarge:
 		return true
 	default:
 		return false

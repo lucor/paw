@@ -4,55 +4,141 @@
 package browser
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// TestDecodeRequest checks valid and malformed browser envelopes.
-func TestDecodeRequest(t *testing.T) {
-	request, err := Decode([]byte(`{"id":1,"action":"session.authorize","params":{}}`))
+// TestSearchProtocol checks search parameters and response size. It also checks
+// that results contain no credentials.
+func TestSearchProtocol(t *testing.T) {
+	request, err := Decode([]byte(`{"action":"login.search","params":{}}`))
 	require.NoError(t, err)
-	require.Equal(t, int64(1), request.ID)
+	params, err := DecodeSearchParams(request)
+	require.NoError(t, err)
+	require.Empty(t, params.Query)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"extra":true}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"query":42}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"url":[]}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"query":null}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"url":null}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"","url":""}}`))
+	require.NoError(t, err)
+	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"` + strings.Repeat("x", maxPayload) + `"}}`))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+
+	result := SearchResult{Logins: []Login{{Title: "Example", URLs: []string{}}}, Theme: "system"}
+	data, err := EncodeSearch(result)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"logins"`)
+	require.NotContains(t, string(data), `"authorized"`)
+	response, err := DecodeResponse(data)
+	require.NoError(t, err)
+	require.Equal(t, "Example", response.Result.Search.Logins[0].Title)
+	result.Logins[0].Favicon = &Favicon{Format: "png", Data: []byte("icon")}
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"data":"aWNvbg=="`)
+
+	result.Logins = make([]Login, MaxLoginResults+1)
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Len(t, response.Result.Search.Logins, MaxLoginResults)
+	require.True(t, response.Result.Search.Truncated)
+
+	result.Logins = []Login{
+		{Title: strings.Repeat("a", 300000), Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize)}},
+		{Title: strings.Repeat("b", 220000), Favicon: &Favicon{Format: "svg", Data: make([]byte, MaxFaviconSize)}},
+	}
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Len(t, response.Result.Search.Logins, 2)
+	require.Nil(t, response.Result.Search.Logins[0].Favicon)
+	require.False(t, response.Result.Search.Truncated)
+	result.Logins = []Login{{Title: "icon", Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize+1)}}}
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Nil(t, response.Result.Search.Logins[0].Favicon)
+	require.False(t, response.Result.Search.Truncated)
+	result.Logins = []Login{
+		{Title: strings.Repeat("a", 300000), Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize)}},
+		{Title: strings.Repeat("b", 220000), Favicon: &Favicon{Format: "svg", Data: make([]byte, MaxFaviconSize)}},
+	}
+	result.Logins[0].Title = strings.Repeat("a", 400000)
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Len(t, response.Result.Search.Logins, 1)
+	require.True(t, response.Result.Search.Truncated)
+
+	result.Logins = []Login{{Title: strings.Repeat("x", MaxResponseSize)}}
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Equal(t, CodeResponseTooLarge, response.Error.Code)
+	_, err = EncodeSearch(SearchResult{Logins: []Login{{Title: string([]byte{0xff})}}})
+	require.Error(t, err)
+}
+
+// TestDecodeRequest checks valid and invalid browser requests.
+func TestDecodeRequest(t *testing.T) {
+	request, err := Decode([]byte(`{"action":"session.authorize","params":{}}`))
+	require.NoError(t, err)
 	require.Equal(t, ActionAuthorize, request.Action)
 
 	for _, input := range []string{
 		`{`,
-		`{"id":0,"action":"session.authorize","params":{}}`,
-		`{"id":1,"action":"session.authorize","params":{"unexpected":true}}`,
-		`{"id":1,"action":"session.authorize","params":[]}`,
-		`{"id":1,"action":"session.authorize","params":null}`,
-		`{"id":1,"action":"session.authorize","params":{"x":1}}`,
-		`{"id":1,"action":"session.authorize","params":{},"extra":true}`,
-		`{"id":1,"action":false,"params":{}}`,
+		`{"action":"session.authorize","params":{"unexpected":true}}`,
+		`{"action":"session.authorize","params":[]}`,
+		`{"action":"session.authorize","params":null}`,
+		`{"action":"session.authorize","params":{"x":1}}`,
+		`{"action":"session.authorize","params":{},"extra":true}`,
+		`{"action":false,"params":{}}`,
+		`{"id":1,"action":"session.authorize","params":{}}`,
 	} {
 		_, err := Decode([]byte(input))
 		require.ErrorIs(t, err, ErrInvalidRequest, input)
 	}
 }
 
-// TestDecodePreservesValidRequestIDAndUnknownAction leaves dispatch to the agent.
-func TestDecodePreservesValidRequestIDAndUnknownAction(t *testing.T) {
-	request, err := Decode([]byte(`{"id":42,"action":"future.action","params":{}}`))
+// TestDecodePreservesUnknownAction keeps unknown actions for agent error replies.
+func TestDecodePreservesUnknownAction(t *testing.T) {
+	request, err := Decode([]byte(`{"action":"future.action","params":{}}`))
 	require.NoError(t, err)
-	require.Equal(t, int64(42), request.ID)
 	require.Equal(t, "future.action", request.Action)
 }
 
-// TestResponseRequiresExactlyOneValidOutcome rejects ambiguous protocol replies.
+// TestResponseRequiresExactlyOneValidOutcome checks that each reply has one
+// result or error.
 func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
-	payload, err := Encode(Response{ID: 1, Result: &Result{Authorized: true}})
+	payload, err := Encode(Response{Result: &Result{Authorized: true}})
 	require.NoError(t, err)
-	response, err := DecodeResponse(payload, 1)
+	response, err := DecodeResponse(payload)
 	require.NoError(t, err)
 	require.True(t, response.Result.Authorized)
 
 	for _, response := range []Response{
-		{ID: 1},
-		{ID: 1, Result: &Result{Authorized: true}, Error: &ProtocolError{Code: CodeAuthorizationDenied}},
-		{ID: 1, Error: &ProtocolError{Code: "private detail"}},
+		{},
+		{Result: &Result{Authorized: true}, Error: &ProtocolError{Code: CodeAuthorizationDenied}},
+		{Error: &ProtocolError{Code: "private detail"}},
 	} {
 		_, err := Encode(response)
 		require.ErrorIs(t, err, ErrInvalidRequest)
 	}
+	_, err = DecodeResponse([]byte(`{"id":1,"result":{"authorized":true}}`))
+	require.Error(t, err, "responses must reject the removed id field")
 }

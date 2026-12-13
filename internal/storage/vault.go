@@ -311,6 +311,28 @@ func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, err
 	if lockErr == nil {
 		defer lock.Close()
 	}
+	vault, err := s.ReadVault(vaultID, key)
+	if err != nil {
+		return nil, err
+	}
+	if errors.Is(lockErr, ErrStorageBusy) {
+		return vault, nil
+	}
+	root, err := s.openVaultRoot(vaultID)
+	if err != nil {
+		return nil, err
+	}
+	s.cleanupItemVersionsBestEffort(root, vault)
+	_ = root.Close()
+	return vault, nil
+}
+
+// ReadVault reads and validates the persisted vault without performing maintenance.
+// This allows consumers to inspect current summaries without changing storage.
+func (s *FileStorage) ReadVault(vaultID string, key *paw.Key) (*model.Vault, error) {
+	if !isVaultID(vaultID) {
+		return nil, fmt.Errorf("invalid vault ID")
+	}
 	data, err := s.readVaultData(vaultID, key)
 	if err != nil {
 		return nil, err
@@ -325,15 +347,6 @@ func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, err
 	if err := s.validateItemLayout(vault); err != nil {
 		return nil, fmt.Errorf("could not validate vault item storage: %w", err)
 	}
-	if errors.Is(lockErr, ErrStorageBusy) {
-		return vault, nil
-	}
-	root, err := s.openVaultRoot(vaultID)
-	if err != nil {
-		return nil, err
-	}
-	s.cleanupItemVersionsBestEffort(root, vault)
-	_ = root.Close()
 	return vault, nil
 }
 

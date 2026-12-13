@@ -129,7 +129,7 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.Equal(t, 1, strings.Count(logs.String(), "could not load SSH key for agent"))
 }
 
-// TestAgentUnlockKeepsBrowserConsent verifies that SSH registration is not a vault lock.
+// TestAgentUnlockKeepsBrowserConsent checks that adding SSH keys does not end browser consent.
 func TestAgentUnlockKeepsBrowserConsent(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
 	id := targetVault.Accounts[0].ID
@@ -446,7 +446,7 @@ func TestBrowserAuthorizationPromptsAndDenyCompletesRequest(t *testing.T) {
 	})
 }
 
-// TestBrowserAuthorizationIgnoresLateAllowAfterDenial rejects a stale dialog callback.
+// TestBrowserAuthorizationIgnoresLateAllowAfterDenial ignores a late allow after denial.
 func TestBrowserAuthorizationIgnoresLateAllowAfterDenial(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
@@ -470,7 +470,8 @@ func TestBrowserAuthorizationIgnoresLateAllowAfterDenial(t *testing.T) {
 	})
 }
 
-// TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication checks eligibility and busy state.
+// TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication checks
+// when authorization is unavailable.
 func TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	result := startBrowserAuthorization(t, application)
@@ -486,7 +487,8 @@ func TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication(t *test
 	require.Equal(t, browser.CodeApplicationBusy, response.code)
 }
 
-// TestBrowserAuthorizationRejectsOtherBusyOperations covers incompatible GUI operations.
+// TestBrowserAuthorizationRejectsOtherBusyOperations checks other GUI
+// operations that block authorization.
 func TestBrowserAuthorizationRejectsOtherBusyOperations(t *testing.T) {
 	cases := []struct {
 		name string
@@ -509,7 +511,7 @@ func TestBrowserAuthorizationRejectsOtherBusyOperations(t *testing.T) {
 	}
 }
 
-// TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata rejects unreadable catalog state.
+// TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata stops when it cannot read vault metadata.
 func TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	vaultID := currentVault.Accounts[0].ID
@@ -528,7 +530,8 @@ func TestBrowserAuthorizationFailsClosedOnMalformedVaultMetadata(t *testing.T) {
 	require.False(t, dialogVisible)
 }
 
-// TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration requires consent after relocking.
+// TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration checks that
+// locking all vaults requires new consent.
 func TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	vaultID := currentVault.Accounts[0].ID
@@ -565,7 +568,8 @@ func TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration(t *testing.T) 
 	require.Equal(t, response.generation, guiGeneration)
 }
 
-// TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults preserves consent with a vault open.
+// TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults keeps consent
+// while another vault stays open.
 func TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults(t *testing.T) {
 	application, firstVault, secondVault, _ := newAgentUnlockTestApp(t)
 	firstID := firstVault.Accounts[0].ID
@@ -602,7 +606,8 @@ func TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults(t *testing.T)
 	require.Equal(t, authorized.generation, response.generation)
 }
 
-// TestBrowserAuthorizationCancellationTimeoutAndOverlap checks completion of concurrent requests.
+// TestBrowserAuthorizationCancellationTimeoutAndOverlap checks cancellation,
+// timeouts, and simultaneous requests.
 func TestBrowserAuthorizationCancellationTimeoutAndOverlap(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
@@ -651,7 +656,8 @@ func TestBrowserAuthorizationCancellationTimeoutAndOverlap(t *testing.T) {
 	require.Equal(t, browser.CodeAuthorizationDenied, (<-first).code)
 }
 
-// TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation rejects stale consent.
+// TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation ignores
+// consent after the generation changes.
 func TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation(t *testing.T) {
 	application, currentVault, _, _ := newAgentUnlockTestApp(t)
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
@@ -678,12 +684,12 @@ func TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation(t *test
 	})
 }
 
-// browserDeadlineContext lets the test expire a consent deadline deterministically.
+// browserDeadlineContext lets a test trigger a consent deadline.
 type browserDeadlineContext struct {
 	done chan struct{}
 }
 
-// newBrowserDeadlineContext creates a deadline controlled by the test.
+// newBrowserDeadlineContext creates a context whose deadline the test can trigger.
 func newBrowserDeadlineContext() *browserDeadlineContext {
 	return &browserDeadlineContext{done: make(chan struct{})}
 }
@@ -709,7 +715,7 @@ func (c *browserDeadlineContext) Err() error {
 // Value supplies no context values.
 func (*browserDeadlineContext) Value(any) any { return nil }
 
-// expire releases the waiting request as a deadline failure.
+// expire makes the context report a deadline error.
 func (c *browserDeadlineContext) expire() { close(c.done) }
 
 // TestBrowserAuthorizationShutdownCancelsPendingDialog checks GUI shutdown cancellation.
@@ -730,7 +736,7 @@ func TestBrowserAuthorizationShutdownCancelsPendingDialog(t *testing.T) {
 	})
 }
 
-// waitForBrowserConsent observes the dialog on the Fyne thread with a bounded wait.
+// waitForBrowserConsent checks for the dialog on the Fyne thread with a timeout.
 func waitForBrowserConsent(t *testing.T, application *app) {
 	t.Helper()
 	require.Eventually(t, func() bool {

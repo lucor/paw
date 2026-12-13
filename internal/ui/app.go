@@ -82,8 +82,8 @@ type app struct {
 	browserStopped    bool
 }
 
-// MakeApp builds Paw's main Fyne interface and its GUI agent callbacks.
-func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string, requester agent.Requester) error, agent.BrowserAuthorize) {
+// MakeApp builds Paw's main Fyne interface and returns its GUI agent callbacks.
+func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, agent.GUICallbacks) {
 	settings, err := s.LoadSettings()
 	if err != nil {
 		dialog.NewError(err, w)
@@ -146,7 +146,11 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	a.main = a.makeApp()
 	a.makeSysTray()
 
-	return a.main, a.unlockVaultForAgent, a.authorizeBrowserForAgent
+	return a.main, agent.GUICallbacks{
+		UnlockVault:      a.unlockVaultForAgent,
+		AuthorizeBrowser: a.authorizeBrowserForAgent,
+		SearchBrowser:    a.searchBrowserForAgent,
+	}
 }
 
 // agentClient returns the configured agent client when it is available.

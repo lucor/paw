@@ -143,7 +143,7 @@ func (s *Server) serveListener(listener net.Listener, control bool, serveErr cha
 			return
 		}
 		var requester Requester
-		if !control && s.agent.unlockVault != nil {
+		if !control && s.agent.callbacks.UnlockVault != nil {
 			// Snapshot before shutdown can close the tracked connection.
 			// A go-winio pipe's Fd is valid only while the pipe stays open.
 			requester = identifyRequester(conn)
@@ -171,7 +171,8 @@ func (s *Server) untrackConnection(conn net.Conn) {
 	s.connectionsMu.Unlock()
 }
 
-// closeConnections closes a snapshot of all established client connections.
+// closeConnections copies the established client connections under lock, then
+// closes each one.
 func (s *Server) closeConnections() {
 	s.connectionsMu.Lock()
 	connections := make([]net.Conn, 0, len(s.connections))

@@ -11,39 +11,99 @@ import (
 	"go.lucor.dev/paw/internal/browser"
 )
 
-// BrowserAuthorize checks an existing GUI generation or obtains fresh consent.
+// BrowserAuthorize checks an existing GUI generation or asks for consent.
 // A zero generation requires consent. The callback runs without the agent lock
-// and must marshal GUI reads and dialog operations onto the GUI thread.
+// and must run GUI reads and dialogs on the Fyne thread.
 type BrowserAuthorize func(ctx context.Context, generation uint64) (uint64, string)
 
-// browserExtension maps one connection-owned request to a protocol response.
+// BrowserSearch checks the GUI generation and searches on the Fyne thread.
+// It does not ask for consent.
+type BrowserSearch func(context.Context, uint64, browser.SearchParams) (browser.SearchResult, string)
+
+// browserExtension handles one request from a control connection. The socket
+// serializes requests, so its reply does not need a request ID.
 func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	request, err := browser.Decode(payload)
-	response := browser.Response{ID: request.ID}
+	response := browser.Response{}
 	var code string
 	switch {
 	case err != nil:
 		code = browser.CodeInvalidRequest
-	case request.Action != browser.ActionAuthorize:
+	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch:
 		code = browser.CodeUnsupportedAction
-	case c.t != GUI || c.authorizeBrowser == nil:
+	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
-	default:
+	case request.Action == browser.ActionAuthorize && c.callbacks.AuthorizeBrowser != nil:
 		code = c.authorizeBrowserConnection()
+	case request.Action == browser.ActionLoginSearch && c.callbacks.SearchBrowser != nil:
+		params, _ := browser.DecodeSearchParams(request)
+		result, searchCode, searchErr := c.searchBrowserConnection(params)
+		if searchErr != nil {
+			return nil, searchErr
+		}
+		if searchCode == "" {
+			return result, nil
+		}
+		code = searchCode
+	default:
+		code = browser.CodeIntegrationUnavailable
 	}
 	if code != "" {
 		response.Error = &browser.ProtocolError{Code: code}
 	} else {
 		response.Result = &browser.Result{Authorized: true}
 	}
-	// x/crypto serves these bytes verbatim. The leading JSON '{' cannot be
-	// mistaken for an SSH agent failure byte by Extension.
+	// x/crypto returns these bytes directly. Starting with '{' keeps the reply
+	// from being read as an SSH agent failure byte.
 	return browser.Encode(response)
 }
 
-// authorizeBrowserConnection snapshots consent and its epoch atomically. The
-// GUI callback runs without mu so user interaction cannot block agent cleanup.
-// Cancellation is checked under mu before recording any successful result.
+// searchBrowserConnection checks consent and the agent epoch before and after
+// the GUI search. It releases the agent lock before the callback so shutdown
+// can cancel the request.
+func (c *connectionAgent) searchBrowserConnection(params browser.SearchParams) ([]byte, string, error) {
+	c.mu.Lock()
+	epoch := c.browserEpoch
+	if c.browserShutdown || epoch == nil || epoch.Err() != nil || c.browserAuthorizedEpoch != epoch || c.browserGUIGeneration == 0 {
+		c.mu.Unlock()
+		return nil, browser.CodeAuthorizationRequired, nil
+	}
+	generation := c.browserGUIGeneration
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(epoch, requestTimeout)
+	defer cancel()
+	result, code := c.callbacks.SearchBrowser(ctx, generation, params)
+	c.mu.Lock()
+	invalidAuthorization := epoch.Err() != nil || c.browserShutdown || c.browserEpoch != epoch || c.browserAuthorizedEpoch != epoch
+	c.mu.Unlock()
+	if invalidAuthorization {
+		return nil, browser.CodeAuthorizationRequired, nil
+	}
+	if code == browser.CodeAuthorizationRequired {
+		return nil, code, nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, browser.CodeRequestTimeout, nil
+	}
+	var payload []byte
+	var err error
+	if code == "" {
+		payload, err = browser.EncodeSearch(result)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if epoch.Err() != nil || c.browserShutdown || c.browserEpoch != epoch || c.browserAuthorizedEpoch != epoch {
+		return nil, browser.CodeAuthorizationRequired, nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, browser.CodeRequestTimeout, nil
+	}
+	return payload, code, err
+}
+
+// authorizeBrowserConnection reads consent and its epoch under the mutex. The
+// GUI callback runs without the mutex so a dialog cannot block agent cleanup.
+// It checks cancellation before recording a successful result.
 func (c *connectionAgent) authorizeBrowserConnection() string {
 	c.mu.Lock()
 	if c.browserShutdown {
@@ -60,12 +120,12 @@ func (c *connectionAgent) authorizeBrowserConnection() string {
 	}
 	c.mu.Unlock()
 
-	// ServeAgent processes one request at a time and cannot see a peer
-	// disconnect during consent. The bounded wait and connection-local state
-	// ensure any late response dies with the requesting connection.
+	// ServeAgent handles one request at a time, so it cannot notice a disconnect
+	// while consent is open. A timeout and connection-local state keep a late
+	// reply from authorizing another connection.
 	ctx, cancel := context.WithTimeout(epoch, browser.ConfirmationTimeout)
 	defer cancel()
-	guiGeneration, code := c.authorizeBrowser(ctx, previous)
+	guiGeneration, code := c.callbacks.AuthorizeBrowser(ctx, previous)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -93,7 +153,8 @@ const browserRequestTimeout = browser.ConfirmationTimeout + 5*time.Second
 
 // BrowserClient authorizes one connection to the Paw control socket.
 type BrowserClient interface {
-	AuthorizeBrowser(id int64) error
+	// AuthorizeBrowser requests consent on this connection.
+	AuthorizeBrowser() error
 	Close() error
 }
 
@@ -107,8 +168,8 @@ func NewBrowserClient(socketPath string) (BrowserClient, error) {
 }
 
 // AuthorizeBrowser requests consent on this connection without reconnecting.
-func (c *client) AuthorizeBrowser(id int64) error {
-	payload, err := browser.EncodeAuthorize(id)
+func (c *client) AuthorizeBrowser() error {
+	payload, err := browser.EncodeAuthorize()
 	if err != nil {
 		return err
 	}
@@ -116,12 +177,15 @@ func (c *client) AuthorizeBrowser(id int64) error {
 	if err != nil {
 		return err
 	}
-	response, err := browser.DecodeResponse(reply, id)
+	response, err := browser.DecodeResponse(reply)
 	if err != nil {
 		return err
 	}
 	if response.Error != nil {
 		return response.Error
+	}
+	if response.Result == nil || !response.Result.Authorized {
+		return errors.New("invalid browser authorization response")
 	}
 	return nil
 }
