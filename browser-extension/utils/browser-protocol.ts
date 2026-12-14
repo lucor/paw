@@ -1,32 +1,56 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-/** TypeScript representation of Paw's browser wire protocol; Go is authoritative. */
+/**
+ * Paw's TypeScript browser wire protocol follows the authoritative Go contract.
+ */
 
-/** Maximum serialized outgoing request size, measured in UTF-8 bytes. */
+/**
+ * MAX_REQUEST_SIZE defines the 4,096-byte limit for serialized outgoing
+ * requests, measured as UTF-8.
+ */
 export const MAX_REQUEST_SIZE = 4096;
-/** Maximum number of ordered login summaries in a search response. */
+/**
+ * MAX_LOGIN_RESULTS defines the maximum of 100 ordered login summaries in a
+ * search response.
+ */
 export const MAX_LOGIN_RESULTS = 100;
-/** Maximum decoded favicon image payload size, measured in bytes. */
+/**
+ * MAX_FAVICON_SIZE defines the maximum decoded favicon image payload in bytes:
+ * 32 KiB.
+ */
 export const MAX_FAVICON_SIZE = 32 * 1024;
 
-/** Authorization action defined by Paw's Go browser protocol. */
+/**
+ * ACTION_AUTHORIZE defines the authorization action in Paw's Go protocol.
+ */
 export const ACTION_AUTHORIZE = "session.authorize";
-/** Search action defined by Paw's Go browser protocol. */
+/**
+ * ACTION_LOGIN_SEARCH defines the login search action in Paw's Go protocol.
+ */
 export const ACTION_LOGIN_SEARCH = "login.search";
-/** Credential retrieval action defined by Paw's Go browser protocol. */
+/**
+ * ACTION_LOGIN_GET defines the credential retrieval action in Paw's Go
+ * protocol.
+ */
 export const ACTION_LOGIN_GET = "login.get";
 
-/** Credential fields that login.get may return. */
+/**
+ * CREDENTIAL_FIELDS defines the credential names that login.get may return.
+ */
 export const CREDENTIAL_FIELDS = [
   "username",
   "password",
   "totp",
 ] as const;
-/** A credential field supported by the browser protocol. */
+/**
+ * CredentialField names one credential supported by the browser protocol.
+ */
 export type CredentialField = (typeof CREDENTIAL_FIELDS)[number];
 
-/** Stable error codes defined by Paw's Go browser protocol. */
+/**
+ * PROTOCOL_ERROR_CODES defines the stable errors emitted by Paw's Go protocol.
+ */
 export const PROTOCOL_ERROR_CODES = [
   "invalid_request",
   "unsupported_action",
@@ -43,16 +67,23 @@ export const PROTOCOL_ERROR_CODES = [
   "credential_unavailable",
   "origin_mismatch",
 ] as const;
-/** A stable backend protocol error code. */
+/**
+ * ProtocolErrorCode names one stable error emitted by the backend protocol.
+ */
 export type ProtocolErrorCode = (typeof PROTOCOL_ERROR_CODES)[number];
 
-/** An authorization request with no parameters. */
+/**
+ * AuthorizeRequest represents an authorization request with no parameters.
+ */
 export type AuthorizeRequest = {
   action: typeof ACTION_AUTHORIZE;
   params: Record<string, never>;
 };
 
-/** A search request with optional text and page URL filters. */
+/**
+ * SearchRequest represents a search request with optional text and page URL
+ * filters.
+ */
 export type SearchRequest = {
   action: typeof ACTION_LOGIN_SEARCH;
   params: {
@@ -66,7 +97,10 @@ type LoginGetBase = {
   item_id: string;
 };
 
-/** A request to copy exactly one credential without a URL parameter. */
+/**
+ * CopyRequest represents a request to copy exactly one credential without a
+ * URL parameter.
+ */
 export type CopyRequest = {
   action: typeof ACTION_LOGIN_GET;
   params: LoginGetBase & {
@@ -77,7 +111,10 @@ export type CopyRequest = {
   };
 };
 
-/** A request to fill one or more credentials for a non-empty page URL. */
+/**
+ * FillRequest represents a request to fill one or more credentials for a
+ * non-empty page URL.
+ */
 export type FillRequest = {
   action: typeof ACTION_LOGIN_GET;
   params: LoginGetBase & {
@@ -90,18 +127,28 @@ export type FillRequest = {
   };
 };
 
-/** Either supported login.get mode. */
+/**
+ * LoginGetRequest represents either supported login.get mode.
+ */
 export type LoginGetRequest = CopyRequest | FillRequest;
-/** Any outgoing browser protocol request. */
+/**
+ * BrowserRequest represents any outgoing browser protocol request.
+ */
 export type BrowserRequest = AuthorizeRequest | SearchRequest | LoginGetRequest;
 
-/** A Base64 favicon emitted by Go; display it as an image, never inline SVG or HTML. */
+// Display favicon data as an image; never insert it as inline SVG or HTML.
+/**
+ * Favicon represents Base64 image data emitted by Go and returned with a login
+ * summary.
+ */
 export type Favicon = {
   format: "png" | "svg";
   data: string;
 };
 
-/** Credential-free login summary returned by search. */
+/**
+ * LoginSummary represents credential-free information returned by search.
+ */
 export type LoginSummary = {
   vault_id: string;
   item_id: string;
@@ -114,8 +161,9 @@ export type LoginSummary = {
 };
 
 /**
- * Flattened search fields emitted by Go. Theme remains unrestricted because
- * persisted settings do not guarantee a fixed set of values.
+ * SearchResult represents flattened search fields emitted by Go. Theme remains
+ * unrestricted because persisted settings do not guarantee a fixed set of
+ * values.
  */
 export type SearchResult = {
   logins: LoginSummary[];
@@ -124,36 +172,54 @@ export type SearchResult = {
   truncated: boolean;
 };
 
-/** Successful authorization response. */
+/**
+ * AuthorizationResponse represents a successful authorization response.
+ */
 export type AuthorizationResponse = {
   result: {
     authorized: true;
   };
 };
-/** Successful search response. */
+/**
+ * SearchResponse represents a successful search response.
+ */
 export type SearchResponse = {
   result: SearchResult;
 };
-/** Available non-empty credentials; the backend may return only a subset of requested fields. */
+/**
+ * CredentialResult represents available non-empty credentials. The backend may
+ * return only a subset of the fields requested.
+ */
 export type CredentialResult = Partial<Record<CredentialField, string>>;
-/** Successful credential response with values preserved exactly as received. */
+/**
+ * CredentialResponse represents credential values preserved exactly as
+ * received.
+ */
 export type CredentialResponse = {
   result: CredentialResult;
 };
-/** A valid backend protocol error, distinct from a malformed response. */
+/**
+ * ProtocolErrorResponse represents a valid backend protocol error, distinct
+ * from a malformed response.
+ */
 export type ProtocolErrorResponse = {
   error: {
     code: ProtocolErrorCode;
   };
 };
-/** Any valid flattened backend response. */
+/**
+ * BrowserResponse represents any valid flattened backend response.
+ */
 export type BrowserResponse =
   | AuthorizationResponse
   | SearchResponse
   | CredentialResponse
   | ProtocolErrorResponse;
 
-/** Accepts ordinary data objects, including objects without a prototype. */
+/**
+ * isObject reports whether a value is an ordinary data object, including one
+ * without a prototype.
+ */
 function isObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
@@ -162,7 +228,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-/** Rejects properties outside the wire shape defined by Go. */
+/**
+ * hasOnlyKeys reports whether an object contains only the allowed properties.
+ */
 function hasOnlyKeys(
   value: Record<string, unknown>,
   allowed: readonly string[],
@@ -170,7 +238,9 @@ function hasOnlyKeys(
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
-/** Checks string arrays without accepting sparse entries. */
+/**
+ * isStringArray reports whether a string array contains no sparse entries.
+ */
 function isStringArray(value: unknown): value is string[] {
   if (!Array.isArray(value)) {
     return false;
@@ -183,7 +253,10 @@ function isStringArray(value: unknown): value is string[] {
   return true;
 }
 
-/** Checks whether a wire field name is one of the supported credentials. */
+/**
+ * isCredentialField reports whether a wire field name is a supported
+ * credential.
+ */
 function isCredentialField(value: unknown): value is CredentialField {
   return (
     typeof value === "string" &&
@@ -192,10 +265,12 @@ function isCredentialField(value: unknown): value is CredentialField {
 }
 
 /**
- * Requires Go's canonical padded Base64: the round trip rejects alternate
- * spellings that atob accepts, such as whitespace or missing padding.
+ * decodeBase64Size returns the decoded byte count for canonical padded
+ * Base64.
  */
 function decodeBase64Size(value: string): number | undefined {
+  // Round-tripping rejects alternate spellings that atob accepts, such as
+  // whitespace or missing padding, while preserving Go's canonical encoding.
   try {
     const decoded = atob(value);
     if (btoa(decoded) !== value) {
@@ -207,7 +282,10 @@ function decodeBase64Size(value: string): number | undefined {
   }
 }
 
-/** Validates the emitted favicon format, canonical Base64, and decoded byte limit. */
+/**
+ * validFavicon validates the image format, canonical Base64, and decoded byte
+ * limit.
+ */
 function validFavicon(value: unknown): value is Favicon {
   if (
     !isObject(value) ||
@@ -228,7 +306,10 @@ function validFavicon(value: unknown): value is Favicon {
   return size !== undefined && size > 0 && size <= MAX_FAVICON_SIZE;
 }
 
-/** Checks every summary field while ensuring search never returns credentials. */
+/**
+ * validLoginSummary validates every summary field and excludes credentials
+ * from search results.
+ */
 function validLoginSummary(value: unknown): value is LoginSummary {
   if (
     !isObject(value) ||
@@ -260,7 +341,10 @@ function validLoginSummary(value: unknown): value is LoginSummary {
   return true;
 }
 
-/** Validates a complete flattened search result and its login count limit. */
+/**
+ * validSearchResult validates a flattened search result and its login count
+ * limit.
+ */
 function validSearchResult(value: unknown): value is SearchResult {
   if (
     !isObject(value) ||
@@ -283,7 +367,10 @@ function validSearchResult(value: unknown): value is SearchResult {
   );
 }
 
-/** Rejects holes in the login array before validating each summary. */
+/**
+ * isDenseLoginSummaryArray reports whether each array slot contains a valid
+ * summary.
+ */
 function isDenseLoginSummaryArray(value: unknown[]): value is LoginSummary[] {
   for (let index = 0; index < value.length; index += 1) {
     if (!(index in value) || !validLoginSummary(value[index])) {
@@ -293,7 +380,10 @@ function isDenseLoginSummaryArray(value: unknown[]): value is LoginSummary[] {
   return true;
 }
 
-/** Accepts only known stable error codes in an exact error envelope. */
+/**
+ * validProtocolError accepts only a known stable error code in an exact error
+ * envelope.
+ */
 function validProtocolError(value: unknown): value is ProtocolErrorResponse {
   if (
     !isObject(value) ||
@@ -314,8 +404,12 @@ function validProtocolError(value: unknown): value is ProtocolErrorResponse {
   );
 }
 
-/** Validates a request shape without duplicating domain rules owned by Go. */
+/**
+ * validateRequest validates a request shape without duplicating domain rules
+ * owned by Go.
+ */
 export function validateRequest(value: unknown): value is BrowserRequest {
+  // Go remains authoritative for domain-specific browser protocol rules.
   if (
     !isObject(value) ||
     !hasOnlyKeys(value, [
@@ -385,7 +479,10 @@ export function validateRequest(value: unknown): value is BrowserRequest {
   );
 }
 
-/** Validates request shape and serialized UTF-8 bytes before Native Messaging. */
+/**
+ * validateOutgoingRequest validates request shape and serialized UTF-8 bytes
+ * before Native Messaging.
+ */
 export function validateOutgoingRequest(
   value: unknown,
 ): value is BrowserRequest {
@@ -397,9 +494,10 @@ export function validateOutgoingRequest(
 }
 
 /**
- * Decodes the flattened Go response against its originating request. Known
- * protocol errors are valid responses; malformed envelopes throw. Credential
- * values are copied unchanged, and successful get results may be partial.
+ * decodeResponse decodes the flattened Go response against its originating
+ * request. It returns valid protocol errors unchanged and throws for malformed
+ * envelopes. Credential values are copied unchanged, and successful login.get
+ * responses may be partial.
  */
 export function decodeResponse(
   request: BrowserRequest,

@@ -29,9 +29,15 @@ export default defineConfig({
       "tsconfig.json",
       "wxt.config.ts",
     ],
+    excludeSources: [
+      "utils/test-helpers/**",
+    ],
   },
   manifest: ({ browser }) => ({
     name: "Paw",
+    permissions: [
+      "nativeMessaging",
+    ],
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {

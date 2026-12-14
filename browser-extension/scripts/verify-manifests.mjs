@@ -12,12 +12,10 @@ const packageJSON = JSON.parse(
   readFileSync(join(extensionRoot, "package.json"), "utf8"),
 );
 const forbiddenFields = [
-  "permissions",
   "optional_permissions",
   "host_permissions",
   "optional_host_permissions",
   "content_scripts",
-  "background",
   "service_worker",
   "web_accessible_resources",
   "content_security_policy",
@@ -40,6 +38,9 @@ function verifyCommonManifest(browser, manifest) {
   assert.equal(manifest.description, packageJSON.description);
   assert.equal(manifest.action.default_popup, "popup.html");
   assert.equal(Object.hasOwn(manifest.action, "default_icon"), false);
+  assert.deepEqual(manifest.permissions, [
+    "nativeMessaging",
+  ]);
 
   const popupPath = join(
     extensionRoot,
@@ -88,6 +89,20 @@ function verifyCommonManifest(browser, manifest) {
 
 const chromeManifest = readManifest("chrome");
 verifyCommonManifest("chrome", chromeManifest);
+assert.deepEqual(chromeManifest.background, {
+  service_worker: "background.js",
+});
+assert.ok(
+  existsSync(
+    join(
+      extensionRoot,
+      ".output",
+      "chrome-mv3",
+      chromeManifest.background.service_worker,
+    ),
+  ),
+  "Chrome background service worker is missing",
+);
 assert.equal(Object.hasOwn(chromeManifest, "browser_specific_settings"), false);
 assert.equal(typeof chromeManifest.key, "string");
 
@@ -102,6 +117,17 @@ assert.equal(extensionID, expectedChromeID);
 
 const firefoxManifest = readManifest("firefox");
 verifyCommonManifest("firefox", firefoxManifest);
+assert.deepEqual(firefoxManifest.background, {
+  scripts: [
+    "background.js",
+  ],
+});
+for (const script of firefoxManifest.background.scripts) {
+  assert.ok(
+    existsSync(join(extensionRoot, ".output", "firefox-mv3", script)),
+    `Firefox background script ${script} is missing`,
+  );
+}
 assert.equal(Object.hasOwn(firefoxManifest, "key"), false);
 assert.equal(
   firefoxManifest.browser_specific_settings.gecko.id,
