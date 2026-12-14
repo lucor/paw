@@ -14,9 +14,9 @@ import (
 const (
 	Extension           = "browser@paw"
 	ConfirmationTimeout = 2 * time.Minute
-	// Authorization needs only a small payload. The SSH agent also limits
-	// incoming messages and outgoing replies to 16 MiB.
-	maxPayload = 4096
+	// MaxRequestSize limits encoded browser requests. The SSH agent accepts
+	// messages up to 16 MiB, so Paw uses the smaller request limit.
+	MaxRequestSize = 4096
 	// MaxResponseSize limits the encoded reply, including base64 expansion.
 	MaxResponseSize = 512 * 1024
 	// MaxLoginResults limits the number of ordered login summaries in one reply.
@@ -138,7 +138,7 @@ var errResponseTooLarge = errors.New("browser response exceeds size limit")
 // Decode checks a request and rejects fields the protocol does not define.
 func Decode(data []byte) (Request, error) {
 	var request Request
-	if len(data) > maxPayload || json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil {
+	if len(data) > MaxRequestSize || json.Unmarshal(data, &request, json.RejectUnknownMembers(true)) != nil {
 		return Request{}, ErrInvalidRequest
 	}
 	if request.Action == "" || request.Params.Kind() != '{' {

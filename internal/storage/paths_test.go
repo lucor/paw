@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/paw"
 )
 
 func TestSocketPaths(t *testing.T) {
@@ -27,6 +28,35 @@ func TestSocketPaths(t *testing.T) {
 
 	require.Equal(t, filepath.Join(root, "agent.sock"), store.SocketAgentPath())
 	require.Equal(t, filepath.Join(root, "paw.sock"), store.SocketPawPath())
+}
+
+// TestDefaultPawSocketPathDoesNotCreateStorage checks endpoint resolution only.
+func TestDefaultPawSocketPathDoesNotCreateStorage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		path, err := DefaultPawSocketPath()
+		require.NoError(t, err)
+		require.Equal(t, pawNamedPipe, path)
+		return
+	}
+	root := filepath.Join(t.TempDir(), "not-created")
+	t.Setenv(paw.ENV_HOME, root)
+	path, err := DefaultPawSocketPath()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(root, ".paw", pawSocketFileName), path)
+	require.NoDirExists(t, filepath.Join(root, ".paw"))
+}
+
+// TestDefaultPawSocketPathUsesUserHome checks the fallback desktop root rule.
+func TestDefaultPawSocketPathUsesUserHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Windows control endpoint is a fixed named pipe")
+	}
+	t.Setenv(paw.ENV_HOME, "")
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	path, err := DefaultPawSocketPath()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(home, ".paw", pawSocketFileName), path)
 }
 
 func TestPrepareAgentSocketsLeavesRunningSocketsInPlace(t *testing.T) {

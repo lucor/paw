@@ -31,7 +31,7 @@ func TestSearchProtocol(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidRequest)
 	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"","url":""}}`))
 	require.NoError(t, err)
-	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"` + strings.Repeat("x", maxPayload) + `"}}`))
+	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"` + strings.Repeat("x", MaxRequestSize) + `"}}`))
 	require.ErrorIs(t, err, ErrInvalidRequest)
 
 	result := SearchResult{Logins: []Login{{Title: "Example", URLs: []string{}}}, Theme: model.DefaultTheme}

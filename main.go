@@ -19,9 +19,12 @@ import (
 	"go.lucor.dev/paw/internal/cli"
 	"go.lucor.dev/paw/internal/icon"
 	"go.lucor.dev/paw/internal/logging"
+	"go.lucor.dev/paw/internal/nativehost"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui"
 )
+
+const nativeMessagingCommand = "native-messaging"
 
 // appType detects the application type from the command line arguments and the runtime
 type appType struct {
@@ -52,8 +55,18 @@ func main() {
 	os.Exit(run())
 }
 
-// run configures Paw and starts its CLI or GUI entry point.
+// run dispatches browser hosts before normal startup, then configures Paw's CLI or GUI.
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == nativeMessagingCommand {
+		return runNativeMessaging()
+	}
+	if recognized, valid := nativehost.BrowserInvocation(os.Args[1:], runtime.GOOS); recognized {
+		if !valid {
+			fmt.Fprintln(os.Stderr, "Paw rejected an invalid browser Native Messaging invocation")
+			return cli.ExitCodeApplicationError
+		}
+		return runNativeMessaging()
+	}
 	at := &appType{args: os.Args}
 	// handle application start: CLI, GUI
 	if at.IsCLI() && at.IsMobile() {
@@ -94,6 +107,10 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "Paw GUI is already running")
 		return cli.ExitCodeApplicationError
 	}
+	// Registration is per-user and belongs to GUI startup; CLI and native hosts do not touch browser settings.
+	for _, err := range nativehost.Register() {
+		slog.Warn("could not register browser Native Messaging host", "component", "nativehost", "error", err)
+	}
 	// start the health service
 	go ui.HealthService(s)
 
@@ -132,6 +149,21 @@ func run() int {
 		}()
 	}
 	w.ShowAndRun()
+	return cli.ExitCodeSuccess
+}
+
+// runNativeMessaging starts before Fyne and storage setup so binary framing does
+// not create application files or initialize a GUI. It writes diagnostics only
+// to stderr because stdout carries Native Messaging frames.
+func runNativeMessaging() int {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		fmt.Fprintln(os.Stderr, "Paw native messaging is unsupported on this OS")
+		return cli.ExitCodeApplicationError
+	}
+	if err := nativehost.Run(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "Paw native messaging host failed")
+		return cli.ExitCodeApplicationError
+	}
 	return cli.ExitCodeSuccess
 }
 

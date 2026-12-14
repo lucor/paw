@@ -30,6 +30,18 @@ func (s *FileStorage) SocketAgentPath() string { return socketAgentPath(s) }
 // SocketPawPath returns the Paw control socket path.
 func (s *FileStorage) SocketPawPath() string { return socketPawPath(s) }
 
+// DefaultPawSocketPath resolves the desktop control endpoint without opening storage.
+func DefaultPawSocketPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		return pawNamedPipe, nil
+	}
+	root, err := defaultRootPath()
+	if err != nil {
+		return "", err
+	}
+	return socketPawPathForRoot(root), nil
+}
+
 // LockFilePath returns the lock file path.
 func (s *FileStorage) LockFilePath() string { return lockFilePath(s) }
 
@@ -147,10 +159,15 @@ func socketAgentPath(s *FileStorage) string {
 
 // socketPawPath returns the platform-specific address used by Paw control.
 func socketPawPath(s *FileStorage) string {
+	return socketPawPathForRoot(s.Root())
+}
+
+// socketPawPathForRoot returns the platform-specific Paw control address.
+func socketPawPathForRoot(root string) string {
 	if runtime.GOOS == "windows" {
 		return pawNamedPipe
 	}
-	return filepath.Join(s.Root(), pawSocketFileName)
+	return filepath.Join(root, pawSocketFileName)
 }
 
 // lockFilePath returns the application lock file path.

@@ -90,6 +90,10 @@ xattr -r -d com.apple.quarantine /Applications/Paw.app
 
 Run this command again after upgrading Paw.
 
+Launch Paw from `/Applications/Paw.app` before using browser integration. Its
+per-user browser registration points directly to the executable inside that
+application bundle.
+
 #### Windows
 
 Download and run the `.exe` package for amd64.

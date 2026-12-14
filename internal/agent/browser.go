@@ -176,12 +176,18 @@ func (c *connectionAgent) authorizeBrowserConnection() string {
 	return ""
 }
 
+// browserRequestTimeout extends the consent deadline by the existing agent
+// transport allowance so its timeout response can reach the browser.
 const browserRequestTimeout = browser.ConfirmationTimeout + 5*time.Second
 
-// BrowserClient authorizes one connection to the Paw control socket.
+// browserTransportAllowance lets ordinary browser operations return the agent's
+// request_timeout response before the client deadline expires.
+const browserTransportAllowance = time.Second
+
+// BrowserClient sends browser requests over one Paw control socket connection.
 type BrowserClient interface {
-	// AuthorizeBrowser requests consent on this connection.
-	AuthorizeBrowser() error
+	// BrowserRequest sends one browser protocol request.
+	BrowserRequest(payload []byte) ([]byte, error)
 	Close() error
 }
 
@@ -194,25 +200,44 @@ func NewBrowserClient(socketPath string) (BrowserClient, error) {
 	return c, nil
 }
 
-// AuthorizeBrowser requests consent on this connection without reconnecting.
-func (c *client) AuthorizeBrowser() error {
-	payload, err := browser.EncodeAuthorize()
-	if err != nil {
-		return err
+// BrowserRequest sends and validates one browser request on this connection.
+func (c *client) BrowserRequest(payload []byte) ([]byte, error) {
+	request, requestErr := browser.Decode(payload)
+	timeout := requestTimeout + browserTransportAllowance
+	if requestErr == nil && request.Action == browser.ActionAuthorize {
+		timeout = browserRequestTimeout
 	}
-	reply, err := c.extensionWithTimeout(browser.Extension, payload, browserRequestTimeout)
+	reply, err := c.extensionWithTimeout(browser.Extension, payload, timeout)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	response, err := browser.DecodeResponse(reply)
 	if err != nil {
-		return err
+		_ = c.Close()
+		return nil, err
 	}
-	if response.Error != nil {
-		return response.Error
+	if response.Error == nil {
+		if requestErr != nil || !browserResponseMatches(request.Action, response.Result) {
+			_ = c.Close()
+			if request.Action == browser.ActionAuthorize {
+				return nil, errors.New("invalid browser authorization response")
+			}
+			return nil, errors.New("invalid browser response for requested action")
+		}
 	}
-	if response.Result == nil || !response.Result.Authorized {
-		return errors.New("invalid browser authorization response")
+	return reply, nil
+}
+
+// browserResponseMatches checks that a validated result matches its action.
+func browserResponseMatches(action string, result *browser.Result) bool {
+	switch action {
+	case browser.ActionAuthorize:
+		return result.Authorized
+	case browser.ActionLoginSearch:
+		return result.Search != nil
+	case browser.ActionLoginGet:
+		return result.Get != nil
+	default:
+		return false
 	}
-	return nil
 }

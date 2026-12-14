@@ -28,16 +28,24 @@ func NewFileStorage(root string) (*FileStorage, error) {
 	if root != "" {
 		return newFileStorage(root)
 	}
+	root, err := defaultRootPath()
+	if err != nil {
+		return nil, err
+	}
+	return newFileStorage(root)
+}
+
+// defaultRootPath resolves the desktop application directory without opening it.
+func defaultRootPath() (string, error) {
 	parent := os.Getenv(paw.ENV_HOME)
 	if parent == "" {
 		var err error
 		parent, err = os.UserHomeDir()
 		if err != nil {
-			return nil, fmt.Errorf("could not get the default root directory to use for user-specific configuration data: %w", err)
+			return "", fmt.Errorf("could not get the default root directory to use for user-specific configuration data: %w", err)
 		}
 	}
-	root = filepath.Join(parent, ".paw")
-	return newFileStorage(root)
+	return filepath.Join(parent, ".paw"), nil
 }
 
 // NewAppStorage opens Paw's configured application directory.
@@ -50,6 +58,22 @@ func NewAppStorage(app fyne.App) (*FileStorage, error) {
 		return NewFileStorage("")
 	}
 	return NewFileStorage(root)
+}
+
+// WriteAtomicFile replaces an absolute file path using storage's platform-specific replacement.
+func WriteAtomicFile(path string, contents []byte) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("file path must be absolute")
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return atomicWrite(root, filepath.Base(path), func(writer io.Writer) error {
+		_, err := writer.Write(contents)
+		return err
+	})
 }
 
 func appStorageRoot(app fyne.App, goos string) (string, error) {

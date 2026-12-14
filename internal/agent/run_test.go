@@ -158,8 +158,14 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	browserClient, err := NewBrowserClient(store.SocketPawPath())
 	require.NoError(t, err)
 	defer browserClient.Close()
-	require.NoError(t, browserClient.AuthorizeBrowser())
-	require.NoError(t, browserClient.AuthorizeBrowser())
+	for range 2 {
+		payload, err := browserClient.BrowserRequest(mustBrowserRequest(t))
+		require.NoError(t, err)
+		response, err := browser.DecodeResponse(payload)
+		require.NoError(t, err)
+		require.Nil(t, response.Error)
+		require.True(t, response.Result.Authorized)
+	}
 	require.EqualValues(t, 1, consents.Load())
 
 	controlConn, err := dialWithTimeout(store.SocketPawPath(), time.Second)
@@ -245,8 +251,12 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	client, err := NewBrowserClient(store.SocketPawPath())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
+	request := mustBrowserRequest(t)
 	requestResult := make(chan error, 1)
-	go func() { requestResult <- client.AuthorizeBrowser() }()
+	go func() {
+		_, err := client.BrowserRequest(request)
+		requestResult <- err
+	}()
 	select {
 	case <-callbackStarted:
 	case <-time.After(5 * time.Second):
@@ -259,7 +269,8 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("closing BrowserClient did not unblock authorization")
 	}
-	require.Error(t, client.AuthorizeBrowser(), "a closed browser client must not reconnect")
+	_, err = client.BrowserRequest(request)
+	require.Error(t, err, "a closed browser client must not reconnect")
 	require.EqualValues(t, 1, callbackCalls.Load())
 
 	require.NoError(t, server.sshListener.Close())
