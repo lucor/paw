@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/storage"
+	test "go.lucor.dev/paw/internal/test"
+)
+
+func TestSeedCreatesSyntheticData(t *testing.T) {
+	home := filepath.Join(test.TempDir(t), "paw-e2e")
+	require.NoError(t, seed(home))
+
+	store, err := storage.NewFileStorage(filepath.Join(home, ".paw"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	vaults, err := store.Vaults()
+	require.NoError(t, err)
+	require.Len(t, vaults, 1)
+	require.Equal(t, "E2E", vaults[0].Name)
+	require.True(t, vaults[0].BrowserIntegrationEnabled)
+
+	key, err := store.LoadVaultKey(vaults[0].ID, masterPassword)
+	require.NoError(t, err)
+	vault, err := store.ReadVault(vaults[0].ID, key)
+	require.NoError(t, err)
+	require.Equal(t, "E2E", vault.Metadata.VaultName)
+	require.Len(t, vault.Accounts[0].Items, 1)
+
+	item, err := store.LoadItem(vault, vault.Accounts[0].Items[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, "Synthetic login", item.Title)
+	require.Equal(t, []string{"https://example.invalid/login"}, item.Scope.URLs)
+	auth, _, err := item.BasicAuth()
+	require.NoError(t, err)
+	require.Equal(t, "synthetic@example.invalid", auth.Username.Value)
+	require.Equal(t, "synthetic-login-password", auth.Password.Value)
+
+	settings, err := store.ReadSettings()
+	require.NoError(t, err)
+	defaults := model.NewDefaultSettings()
+	require.Equal(t, model.AutoLockNever, settings.AutoLock)
+	require.True(t, settings.FaviconDownloader.Disabled)
+	require.Equal(t, defaults.Theme, settings.Theme)
+	require.Equal(t, defaults.StartupVault, settings.StartupVault)
+	require.Equal(t, defaults.Password, settings.Password)
+}
+
+func TestSeedRejectsExistingStorageHomeWithoutModifyingIt(t *testing.T) {
+	home := filepath.Join(test.TempDir(t), "paw-e2e")
+	require.NoError(t, os.Mkdir(home, 0o700))
+	marker := filepath.Join(home, "keep.txt")
+	require.NoError(t, os.WriteFile(marker, []byte("keep"), 0o600))
+
+	err := seed(home)
+	require.ErrorIs(t, err, os.ErrExist)
+	contents, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(contents))
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "keep.txt", entries[0].Name())
+}

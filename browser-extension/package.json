@@ -13,13 +13,15 @@
     "zip:firefox": "wxt zip --browser firefox",
     "fmt": "biome format --write . && biome check --write --formatter-enabled=false --linter-enabled=false --only=assist/source/organizeImports .",
     "lint": "biome check .",
-    "test": "bun test",
+    "test": "bun test utils",
     "typecheck": "tsc --noEmit",
     "verify:manifest": "bun scripts/verify-manifests.mjs",
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.19.3",
     "typescript": "5.9.3",
     "vite": "8.1.5",
     "wxt": "0.21.5"

@@ -1,0 +1,69 @@
+import { execFileSync } from "node:child_process";
+
+function command(program: string, args: string[]): string {
+  return execFileSync(program, args, {
+    encoding: "utf8",
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+    ],
+    timeout: 5_000,
+  });
+}
+
+function pawWindow(): string {
+  const window = process.env.PAW_WINDOW_ID;
+  if (!window) {
+    throw new Error("Paw window ID is unavailable");
+  }
+  return window;
+}
+
+/** unlockSyntheticVault enters the synthetic password through Paw's real unlock screen. */
+export function unlockSyntheticVault(password: string): void {
+  const window = pawWindow();
+  command("xdotool", [
+    "windowfocus",
+    "--sync",
+    window,
+  ]);
+  // Paw starts with More focused, so one Tab moves to the password entry.
+  command("xdotool", [
+    "key",
+    "Tab",
+  ]);
+  command("xdotool", [
+    "type",
+    "--clearmodifiers",
+    "--delay",
+    "25",
+    password,
+  ]);
+  command("xdotool", [
+    "key",
+    "Return",
+  ]);
+}
+
+/** activateAuthorizationButton selects the named confirmation control by its focus order. */
+export function activateAuthorizationButton(label: "Allow" | "Deny"): void {
+  const window = pawWindow();
+  command("xdotool", [
+    "windowfocus",
+    "--sync",
+    window,
+  ]);
+  // Fyne orders the dialog controls Deny, then Allow; Space activates a focused button.
+  const tabs = label === "Allow" ? 2 : 1;
+  for (let index = 0; index < tabs; index += 1) {
+    command("xdotool", [
+      "key",
+      "Tab",
+    ]);
+  }
+  command("xdotool", [
+    "key",
+    "space",
+  ]);
+}

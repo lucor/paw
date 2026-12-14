@@ -175,3 +175,12 @@ run = "bun run zip"
 description = "Package the Firefox browser extension and source archive"
 dir = "browser-extension"
 run = "bun run zip:firefox"
+
+[tasks.e2e-build]
+description = "Build the isolated Linux Paw browser E2E image"
+run = "docker build -f browser-extension/e2e/Dockerfile -t paw-e2e:local ."
+
+[tasks.e2e]
+description = "Run the Paw browser authorization E2E scenario in a disposable container"
+depends = ["e2e-build"]
+run = "bash browser-extension/e2e/run.sh"
