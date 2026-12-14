@@ -1,0 +1,3 @@
+[run]
+# Replace Node.js shebangs with Bun when Bun runs installed CLI tools.
+bun = true

@@ -1,0 +1,28 @@
+{
+  "name": "paw-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser companion for the Paw password manager.",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt --browser firefox",
+    "build": "wxt build",
+    "build:firefox": "wxt build --browser firefox",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip --browser firefox",
+    "fmt": "biome format --write . && biome check --write --formatter-enabled=false --linter-enabled=false --only=assist/source/organizeImports .",
+    "lint": "biome check .",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "verify:manifest": "bun scripts/verify-manifests.mjs",
+    "postinstall": "wxt prepare"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "typescript": "5.9.3",
+    "vite": "8.1.5",
+    "wxt": "0.21.5"
+  },
+  "trustedDependencies": []
+}

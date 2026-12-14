@@ -1,0 +1,595 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { describe, expect, test } from "bun:test";
+import {
+  ACTION_AUTHORIZE,
+  ACTION_LOGIN_GET,
+  ACTION_LOGIN_SEARCH,
+  decodeResponse,
+  MAX_FAVICON_SIZE,
+  MAX_LOGIN_RESULTS,
+  MAX_REQUEST_SIZE,
+  PROTOCOL_ERROR_CODES,
+  validateOutgoingRequest,
+  validateRequest,
+} from "./browser-protocol.ts";
+
+const authorize = {
+  action: ACTION_AUTHORIZE,
+  params: {},
+};
+const search = {
+  action: ACTION_LOGIN_SEARCH,
+  params: {},
+};
+const copy = {
+  action: ACTION_LOGIN_GET,
+  params: {
+    vault_id: "opaque:vault",
+    item_id: "opaque/item",
+    mode: "copy",
+    fields: [
+      "password",
+    ],
+  },
+};
+const fill = {
+  action: ACTION_LOGIN_GET,
+  params: {
+    vault_id: "vault",
+    item_id: "item",
+    mode: "fill",
+    url: "https://example.test/",
+    fields: [
+      "username",
+      "password",
+      "totp",
+    ],
+  },
+};
+
+function searchResult(logins = []) {
+  return {
+    logins,
+    has_locked_vaults: false,
+    theme: "future-theme",
+    truncated: false,
+  };
+}
+
+describe("outgoing browser protocol", () => {
+  test("accepts authorization, search, copy, and fill requests", () => {
+    for (const request of [
+      authorize,
+      search,
+      copy,
+      fill,
+    ]) {
+      expect(validateOutgoingRequest(request)).toBe(true);
+    }
+  });
+
+  test("accepts empty and optional search strings", () => {
+    expect(
+      validateRequest({
+        action: ACTION_LOGIN_SEARCH,
+        params: {
+          query: "",
+          url: "",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      validateRequest({
+        action: ACTION_LOGIN_SEARCH,
+        params: {
+          query: "páw",
+        },
+      }),
+    ).toBe(true);
+  });
+
+  test("accepts null-prototype request objects", () => {
+    const request = Object.create(null);
+    request.action = ACTION_AUTHORIZE;
+    request.params = Object.create(null);
+    expect(validateRequest(request)).toBe(true);
+  });
+
+  test("rejects malformed actions, parameters, properties, and credential selections", () => {
+    const invalid = [
+      null,
+      [],
+      {
+        action: "future.action",
+        params: {},
+      },
+      {
+        action: ACTION_AUTHORIZE,
+        params: {
+          extra: true,
+        },
+      },
+      {
+        action: ACTION_LOGIN_SEARCH,
+        params: {
+          query: null,
+        },
+      },
+      {
+        action: ACTION_LOGIN_SEARCH,
+        params: new Date(),
+      },
+      {
+        action: ACTION_LOGIN_SEARCH,
+        params: new Map(),
+      },
+      {
+        ...authorize,
+        id: "removed",
+      },
+      {
+        action: ACTION_LOGIN_SEARCH,
+        params: {},
+        extra: true,
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          vault_id: "",
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          fields: [
+            "other",
+          ],
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          fields: [
+            "password",
+            "password",
+          ],
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          fields: [
+            "password",
+            "username",
+          ],
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          url: "",
+        },
+      },
+      {
+        ...fill,
+        params: {
+          ...fill.params,
+          item_id: "",
+        },
+      },
+      {
+        ...fill,
+        params: {
+          ...fill.params,
+          url: "",
+        },
+      },
+      {
+        ...fill,
+        params: {
+          ...fill.params,
+          fields: [],
+        },
+      },
+      {
+        ...fill,
+        params: {
+          ...fill.params,
+          fields: [
+            "totp",
+            "totp",
+          ],
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          fields: Array(1),
+        },
+      },
+    ];
+    for (const request of invalid) {
+      expect(validateOutgoingRequest(request)).toBe(false);
+    }
+  });
+
+  test("enforces JSON UTF-8 byte limit without truncation", () => {
+    const empty = {
+      action: ACTION_LOGIN_SEARCH,
+      params: {
+        query: "",
+      },
+    };
+    const overhead = new TextEncoder().encode(JSON.stringify(empty)).byteLength;
+    const exact = {
+      action: ACTION_LOGIN_SEARCH,
+      params: {
+        query: "x".repeat(MAX_REQUEST_SIZE - overhead),
+      },
+    };
+    expect(validateOutgoingRequest(exact)).toBe(true);
+    exact.params.query += "x";
+    expect(validateOutgoingRequest(exact)).toBe(false);
+    const multibyte = {
+      action: ACTION_LOGIN_SEARCH,
+      params: {
+        query: "界".repeat(1400),
+      },
+    };
+    expect(
+      new TextEncoder().encode(JSON.stringify(multibyte)).byteLength,
+    ).toBeGreaterThan(MAX_REQUEST_SIZE);
+    expect(validateOutgoingRequest(multibyte)).toBe(false);
+  });
+});
+
+describe("incoming browser protocol", () => {
+  test("validates authorization results and rejects false or malformed values", () => {
+    expect(
+      decodeResponse(authorize, {
+        result: {
+          authorized: true,
+        },
+      }),
+    ).toEqual({
+      result: {
+        authorized: true,
+      },
+    });
+    for (const response of [
+      {
+        result: {
+          authorized: false,
+        },
+      },
+      {
+        result: {},
+      },
+      {
+        result: {
+          authorized: "true",
+        },
+      },
+    ]) {
+      expect(() => decodeResponse(authorize, response)).toThrow(
+        "invalid browser response",
+      );
+    }
+  });
+
+  test("preserves ordered summaries, empty URLs, optional values, and arbitrary theme strings", () => {
+    const summary = {
+      vault_id: "vault",
+      item_id: "item",
+      vault_name: "Personal",
+      title: "Login",
+      subtitle: "Work",
+      urls: [],
+      matches_origin: true,
+    };
+    const { subtitle, ...summaryWithoutSubtitle } = summary;
+    const result = searchResult([
+      summary,
+      {
+        ...summaryWithoutSubtitle,
+        item_id: "second",
+      },
+    ]);
+    const decoded = decodeResponse(search, {
+      result,
+    });
+    expect(decoded).toEqual({
+      result,
+    });
+    expect(
+      decodeResponse(search, {
+        result: searchResult(),
+      }),
+    ).toEqual({
+      result: searchResult(),
+    });
+  });
+
+  test("rejects search credentials, malformed summaries, and more than 100 logins", () => {
+    const summary = {
+      vault_id: "v",
+      item_id: "i",
+      vault_name: "V",
+      title: "T",
+      urls: [],
+      matches_origin: false,
+    };
+    expect(
+      decodeResponse(search, {
+        result: searchResult(
+          Array.from(
+            {
+              length: MAX_LOGIN_RESULTS,
+            },
+            (_, index) => ({
+              ...summary,
+              item_id: String(index),
+            }),
+          ),
+        ),
+      }).result.logins,
+    ).toHaveLength(MAX_LOGIN_RESULTS);
+    for (const result of [
+      {
+        ...searchResult([
+          summary,
+        ]),
+        password: "secret",
+      },
+      searchResult([
+        {
+          ...summary,
+          password: "secret",
+        },
+      ]),
+      searchResult(Array(1)),
+      searchResult([
+        {
+          ...summary,
+          urls: Array(1),
+        },
+      ]),
+      searchResult(
+        Array.from(
+          {
+            length: MAX_LOGIN_RESULTS + 1,
+          },
+          (_, index) => ({
+            ...summary,
+            item_id: String(index),
+          }),
+        ),
+      ),
+      {
+        ...searchResult(),
+        unknown: true,
+      },
+    ]) {
+      expect(() =>
+        decodeResponse(search, {
+          result,
+        }),
+      ).toThrow("invalid browser response");
+    }
+  });
+
+  test("validates PNG and SVG favicon bytes and limits", () => {
+    const summary = {
+      vault_id: "v",
+      item_id: "i",
+      vault_name: "V",
+      title: "T",
+      urls: [],
+      matches_origin: false,
+    };
+    for (const format of [
+      "png",
+      "svg",
+    ]) {
+      expect(
+        decodeResponse(search, {
+          result: searchResult([
+            {
+              ...summary,
+              favicon: {
+                format,
+                data: "aW1hZ2U=",
+              },
+            },
+          ]),
+        }),
+      ).toBeTruthy();
+    }
+    expect(
+      decodeResponse(search, {
+        result: searchResult([
+          {
+            ...summary,
+            favicon: {
+              format: "png",
+              data: btoa("x".repeat(MAX_FAVICON_SIZE)),
+            },
+          },
+        ]),
+      }),
+    ).toBeTruthy();
+    const cases = [
+      {
+        format: "png",
+        data: "",
+      },
+      {
+        format: "gif",
+        data: "aW1hZ2U=",
+      },
+      {
+        format: "svg",
+        data: "%%%",
+      },
+      {
+        format: "png",
+        data: "aW1hZ2U",
+      },
+      {
+        format: "png",
+        data: "aW1h Z2U=",
+      },
+      {
+        format: "png",
+        data: "Zh==",
+      },
+      {
+        format: "png",
+        data: "aW1h=2U=",
+      },
+      {
+        format: "png",
+        data: btoa("x".repeat(MAX_FAVICON_SIZE + 1)),
+      },
+    ];
+    for (const favicon of cases) {
+      expect(() =>
+        decodeResponse(search, {
+          result: searchResult([
+            {
+              ...summary,
+              favicon,
+            },
+          ]),
+        }),
+      ).toThrow("invalid browser response");
+    }
+  });
+
+  test("preserves partial credentials exactly and rejects empty or unsolicited values", () => {
+    const response = {
+      result: {
+        username: "  Jöhn\n",
+        totp: "001234",
+      },
+    };
+    expect(decodeResponse(fill, response)).toEqual(response);
+    expect(
+      decodeResponse(copy, {
+        result: {
+          password: "  pass 🔐\n",
+        },
+      }),
+    ).toEqual({
+      result: {
+        password: "  pass 🔐\n",
+      },
+    });
+    for (const result of [
+      {},
+      {
+        password: "",
+      },
+      {
+        username: "user",
+      },
+      {
+        password: "x",
+        extra: "y",
+      },
+    ]) {
+      expect(() =>
+        decodeResponse(copy, {
+          result,
+        }),
+      ).toThrow("invalid browser response");
+    }
+  });
+
+  test("accepts every stable protocol error code", () => {
+    for (const code of PROTOCOL_ERROR_CODES) {
+      expect(
+        decodeResponse(authorize, {
+          error: {
+            code,
+          },
+        }),
+      ).toEqual({
+        error: {
+          code,
+        },
+      });
+    }
+  });
+
+  test("rejects invalid and mixed response envelopes and action mismatches", () => {
+    const invalid = [
+      null,
+      [],
+      {},
+      {
+        result: null,
+      },
+      {
+        result: [],
+      },
+      {
+        error: {
+          code: "unknown",
+        },
+      },
+      {
+        error: {
+          code: "invalid_request",
+          message: "private",
+        },
+      },
+      {
+        result: {
+          authorized: true,
+        },
+        error: {
+          code: "invalid_request",
+        },
+      },
+      {
+        id: 1,
+        result: {
+          authorized: true,
+        },
+      },
+      {
+        result: {
+          authorized: true,
+        },
+        extra: true,
+      },
+      {
+        result: {
+          logins: [],
+          has_locked_vaults: false,
+          theme: "dark",
+          truncated: false,
+        },
+      },
+      {
+        result: {
+          username: "u",
+        },
+      },
+    ];
+    for (const response of invalid) {
+      expect(() => decodeResponse(authorize, response)).toThrow(
+        "invalid browser response",
+      );
+    }
+  });
+});

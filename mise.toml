@@ -1,5 +1,6 @@
 [tools]
 go = "1.27.5"
+bun = "1.4.5"
 java = "21"
 android-sdk = "23.0"
 resvg = "0.48.1"
@@ -117,3 +118,60 @@ mv Paw.apk dist/Paw.apk
 [tasks.check]
 description = "Run formatting, analysis, tests, vulnerability check, and build"
 depends = ["fmt", "lint", "vuln", "test", "build"]
+
+[tasks.extension-setup]
+description = "Install browser extension dependencies from the frozen Bun lockfile"
+dir = "browser-extension"
+run = "bun install --frozen-lockfile"
+
+[tasks.extension-dev]
+description = "Start browser extension development for Chrome and Chromium"
+dir = "browser-extension"
+run = "bun run dev"
+
+[tasks.extension-dev-firefox]
+description = "Start browser extension development for Firefox"
+dir = "browser-extension"
+run = "bun run dev:firefox"
+
+[tasks.extension-build]
+description = "Build the browser extension for Chrome and Chromium"
+dir = "browser-extension"
+run = "bun run build"
+
+[tasks.extension-build-firefox]
+description = "Build the browser extension for Firefox"
+dir = "browser-extension"
+run = "bun run build:firefox"
+
+[tasks.extension-check]
+description = "Check formatting and lint, run unit tests and type checking, build both browser targets, and verify production manifests"
+dir = "browser-extension"
+run = [
+  "bun run lint",
+  "bun run test",
+  "bun run typecheck",
+  "bun run build",
+  "bun run build:firefox",
+  "bun run verify:manifest",
+]
+
+[tasks.extension-fmt]
+description = "Format browser extension files and organize imports"
+dir = "browser-extension"
+run = "bun run fmt"
+
+[tasks.extension-lint]
+description = "Check browser extension formatting, lint, and import organization"
+dir = "browser-extension"
+run = "bun run lint"
+
+[tasks.extension-package]
+description = "Package the Chrome and Chromium browser extension"
+dir = "browser-extension"
+run = "bun run zip"
+
+[tasks.extension-package-firefox]
+description = "Package the Firefox browser extension and source archive"
+dir = "browser-extension"
+run = "bun run zip:firefox"
