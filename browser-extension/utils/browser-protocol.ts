@@ -342,10 +342,10 @@ function validLoginSummary(value: unknown): value is LoginSummary {
 }
 
 /**
- * validSearchResult validates a flattened search result and its login count
+ * isSearchResult validates a flattened search result and its login count
  * limit.
  */
-function validSearchResult(value: unknown): value is SearchResult {
+export function isSearchResult(value: unknown): value is SearchResult {
   if (
     !isObject(value) ||
     !hasOnlyKeys(value, [
@@ -531,7 +531,7 @@ export function decodeResponse(
       };
     }
   } else if (request.action === ACTION_LOGIN_SEARCH) {
-    if (validSearchResult(result)) {
+    if (isSearchResult(result)) {
       return {
         result,
       };

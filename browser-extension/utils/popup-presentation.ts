@@ -96,6 +96,8 @@ function failureMessage(
       case "authorization_timeout":
       case "request_timeout":
         return "Paw did not respond in time. Try connecting again.";
+      case "authorization_required":
+        return "Paw needs you to connect again before searching logins.";
       case "application_busy":
         return "Paw is busy. Wait a moment, then try again.";
       default:

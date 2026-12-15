@@ -9,7 +9,7 @@
     <main class="popup">
       <img src="/icons/48.png" alt="" width="48" height="48" />
       <h1>Paw</h1>
-      <section aria-labelledby="connection-heading">
+      <section id="connection-view" aria-labelledby="connection-heading">
         <h2 id="connection-heading" role="status" aria-live="polite" aria-atomic="true">Reading connection status…</h2>
         <p id="connection-detail"></p>
         <p id="connection-error" role="alert" hidden></p>
@@ -19,6 +19,16 @@
         <button id="check-button" type="button" hidden>Check status</button>
         <button id="disconnect-button" type="button" hidden>Disconnect</button>
       </div>
+      <section id="authorized-view" hidden>
+        <label for="search-input">Search logins</label>
+        <input id="search-input" type="search" autocomplete="off" />
+        <p id="search-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="search-error" role="alert" hidden></p>
+        <button id="retry-button" type="button" hidden>Retry</button>
+        <p id="locked-notice" class="notice" hidden>Some vaults are locked. Unlock them in Paw to see more logins.</p>
+        <p id="truncated-notice" class="notice" hidden>More logins are available. Refine your search.</p>
+        <div id="results" aria-label="Login results"></div>
+      </section>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -37,6 +37,7 @@ export default defineConfig({
     name: "Paw",
     permissions: [
       "nativeMessaging",
+      "activeTab",
     ],
     ...(browser === "firefox"
       ? {

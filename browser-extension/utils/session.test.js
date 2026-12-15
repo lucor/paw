@@ -469,10 +469,386 @@ describe("AuthorizationSession", () => {
     expect(session.getState().status).toBe("disconnected");
     expect(created()).toBe(1);
   });
+
+  test("search while disconnected or authorizing never starts another connection", async () => {
+    const port = new FakePort();
+    const { session, created } = sessionWithPorts([
+      port,
+    ]);
+    await expect(
+      session.search({
+        query: "mail",
+      }),
+    ).resolves.toEqual({
+      kind: "unavailable",
+      state: {
+        status: "disconnected",
+      },
+    });
+    const authorization = session.authorize();
+    await expect(session.search({})).resolves.toEqual({
+      kind: "unavailable",
+      state: {
+        status: "authorizing",
+      },
+    });
+    expect(created()).toBe(1);
+    expect(port.sent).toHaveLength(1);
+    port.receive(authorizedResponse);
+    await authorization;
+  });
+
+  test("preserves full search results and reuses the authorized connection", async () => {
+    const port = new FakePort();
+    const { session, created } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+
+    const params = {
+      query: "mail",
+      url: "https://mail.example.test/login",
+    };
+    const pending = session.search(params);
+    expect(port.sent[1]).toEqual({
+      action: "login.search",
+      params,
+    });
+    const result = {
+      logins: [
+        {
+          vault_id: "vault-1",
+          item_id: "item-1",
+          vault_name: "Personal",
+          title: "Mailbox",
+          subtitle: "me@example.test",
+          urls: [
+            "https://mail.example.test",
+          ],
+          matches_origin: true,
+          favicon: {
+            format: "png",
+            data: "AQ==",
+          },
+        },
+      ],
+      has_locked_vaults: true,
+      theme: "future-theme",
+      truncated: true,
+    };
+    port.receive({
+      result,
+    });
+    await expect(pending).resolves.toEqual({
+      kind: "success",
+      result,
+    });
+    expect(session.getState()).toEqual({
+      status: "authorized",
+    });
+    expect(created()).toBe(1);
+    expect(port.disconnectCount).toBe(0);
+  });
+
+  test("keeps empty locked-vault results and recoverable backend errors authorized", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+
+    const empty = session.search({});
+    port.receive({
+      result: {
+        logins: [],
+        has_locked_vaults: true,
+        theme: "system",
+        truncated: false,
+      },
+    });
+    await expect(empty).resolves.toMatchObject({
+      kind: "success",
+      result: {
+        logins: [],
+        has_locked_vaults: true,
+      },
+    });
+
+    const backendFailure = session.search({});
+    port.receive({
+      error: {
+        code: "request_timeout",
+      },
+    });
+    await expect(backendFailure).resolves.toEqual({
+      kind: "failure",
+      code: "request_timeout",
+    });
+    const invalidRequest = session.search({
+      query: 42,
+    });
+    await expect(invalidRequest).resolves.toEqual({
+      kind: "failure",
+      code: "invalid_request",
+    });
+    expect(session.getState()).toEqual({
+      status: "authorized",
+    });
+    expect(port.disconnectCount).toBe(0);
+  });
+
+  test("authorization loss and integration unavailability disconnect with backend codes", async () => {
+    for (const code of [
+      "authorization_required",
+      "browser_integration_unavailable",
+    ]) {
+      const port = new FakePort();
+      const { session } = sessionWithPorts([
+        port,
+      ]);
+      const authorization = session.authorize();
+      port.receive(authorizedResponse);
+      await authorization;
+      const pending = session.search({});
+      port.receive({
+        error: {
+          code,
+        },
+      });
+      await expect(pending).resolves.toEqual({
+        kind: "unavailable",
+        state: {
+          status: "disconnected",
+          failure: {
+            kind: "backend",
+            code,
+          },
+        },
+      });
+      expect(port.disconnectCount).toBe(1);
+    }
+  });
+
+  test("concurrent search reports request in progress without closing the connection", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+
+    const pending = session.search({
+      query: "first",
+    });
+    await expect(
+      session.search({
+        query: "second",
+      }),
+    ).resolves.toEqual({
+      kind: "failure",
+      code: "request_in_progress",
+    });
+    expect(port.sent).toHaveLength(2);
+    expect(port.disconnectCount).toBe(0);
+    port.receive({
+      result: {
+        logins: [],
+        has_locked_vaults: false,
+        theme: "system",
+        truncated: false,
+      },
+    });
+    await expect(pending).resolves.toMatchObject({
+      kind: "success",
+    });
+  });
+
+  test("distinguishes backend and transport timeouts", async () => {
+    jest.useFakeTimers();
+    const backendPort = new FakePort();
+    const backendSession = sessionWithPorts([
+      backendPort,
+    ]).session;
+    const authorization = backendSession.authorize();
+    backendPort.receive(authorizedResponse);
+    await authorization;
+    const backendSearch = backendSession.search({});
+    backendPort.receive({
+      error: {
+        code: "request_timeout",
+      },
+    });
+    await expect(backendSearch).resolves.toEqual({
+      kind: "failure",
+      code: "request_timeout",
+    });
+    expect(backendSession.getState().status).toBe("authorized");
+
+    const transportPort = new FakePort();
+    const transportSession = sessionWithPorts([
+      transportPort,
+    ]).session;
+    const transportAuthorization = transportSession.authorize();
+    transportPort.receive(authorizedResponse);
+    await transportAuthorization;
+    const transportSearch = transportSession.search({});
+    jest.advanceTimersByTime(10_000);
+    await expect(transportSearch).resolves.toEqual({
+      kind: "unavailable",
+      state: {
+        status: "disconnected",
+        failure: {
+          kind: "transport",
+          code: "timeout",
+        },
+      },
+    });
+  });
+
+  test("disconnection, send failure, and malformed search responses disconnect", async () => {
+    for (const failure of [
+      "disconnect",
+      "send",
+      "malformed",
+    ]) {
+      const port = new FakePort();
+      const { session } = sessionWithPorts([
+        port,
+      ]);
+      const authorization = session.authorize();
+      port.receive(authorizedResponse);
+      await authorization;
+
+      if (failure === "send") {
+        port.sendError = new Error("private transport detail");
+      }
+      const pending = session.search({});
+      if (failure === "disconnect") {
+        port.remoteDisconnect();
+      } else if (failure === "malformed") {
+        port.receive({
+          result: {
+            logins: "invalid",
+          },
+        });
+      }
+
+      const code =
+        failure === "send"
+          ? "send_failed"
+          : failure === "malformed"
+            ? "invalid_response"
+            : "disconnected";
+      await expect(pending).resolves.toEqual({
+        kind: "unavailable",
+        state: {
+          status: "disconnected",
+          failure: {
+            kind: "transport",
+            code,
+          },
+        },
+      });
+      expect(port.disconnectCount).toBe(failure === "disconnect" ? 0 : 1);
+    }
+  });
+
+  test("disconnect supersedes a pending search without exposing its result", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+    const pending = session.search({});
+    expect(session.disconnect()).toEqual({
+      status: "disconnected",
+    });
+    await expect(pending).resolves.toEqual({
+      kind: "superseded",
+    });
+    expect(session.getState()).toEqual({
+      status: "disconnected",
+    });
+  });
+
+  test("disconnect supersedes an already received successful search response", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+
+    const pending = session.search({
+      query: "mail",
+    });
+    port.receive({
+      result: {
+        logins: [
+          {
+            vault_id: "vault-1",
+            item_id: "item-1",
+            vault_name: "Personal",
+            title: "Mailbox",
+            urls: [
+              "https://mail.example.test",
+            ],
+            matches_origin: true,
+          },
+        ],
+        has_locked_vaults: false,
+        theme: "system",
+        truncated: false,
+      },
+    });
+    expect(session.disconnect()).toEqual({
+      status: "disconnected",
+    });
+
+    await expect(pending).resolves.toEqual({
+      kind: "superseded",
+    });
+    expect(session.getState()).toEqual({
+      status: "disconnected",
+    });
+  });
+
+  test("a stale search cannot invalidate a newer authorized connection", async () => {
+    const first = new FakePort();
+    const second = new FakePort();
+    const { session } = sessionWithPorts([
+      first,
+      second,
+    ]);
+    const firstAuthorization = session.authorize();
+    first.receive(authorizedResponse);
+    await firstAuthorization;
+    const stale = session.search({});
+    first.remoteDisconnect();
+    expect(session.getState().status).toBe("disconnected");
+    const secondAuthorization = session.authorize();
+    second.receive(authorizedResponse);
+    await secondAuthorization;
+    await expect(stale).resolves.toEqual({
+      kind: "superseded",
+    });
+    expect(session.getState()).toEqual({
+      status: "authorized",
+    });
+    expect(second.disconnectCount).toBe(0);
+  });
 });
 
 describe("internal session messages", () => {
-  test("accepts only the three exact message shapes", () => {
+  test("accepts exact session commands and validated search parameters", () => {
     for (const message of [
       {
         type: "session.status",
@@ -482,6 +858,17 @@ describe("internal session messages", () => {
       },
       {
         type: "session.disconnect",
+      },
+      {
+        type: "login.search",
+        params: {},
+      },
+      {
+        type: "login.search",
+        params: {
+          query: "mail",
+          url: "https://mail.example.test",
+        },
       },
     ]) {
       expect(isSessionMessage(message)).toBe(true);
@@ -498,6 +885,30 @@ describe("internal session messages", () => {
       },
       {
         type: 1,
+      },
+      {
+        type: "login.search",
+      },
+      {
+        type: "login.search",
+        params: null,
+      },
+      {
+        type: "login.search",
+        params: {
+          query: 42,
+        },
+      },
+      {
+        type: "login.search",
+        params: {
+          extra: true,
+        },
+      },
+      {
+        type: "login.search",
+        params: {},
+        extra: true,
       },
     ]) {
       expect(isSessionMessage(message)).toBe(false);
@@ -584,5 +995,129 @@ describe("internal session messages", () => {
     expect(respond).toHaveBeenLastCalledWith({
       status: "disconnected",
     });
+  });
+
+  test("dispatches search and returns its typed outcome", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+    const handler = createSessionMessageHandler(
+      session,
+      "extension-id",
+      "chrome-extension://extension-id/popup.html",
+    );
+    const respond = jest.fn();
+    expect(
+      handler(
+        {
+          type: "login.search",
+          params: {
+            query: "mail",
+          },
+        },
+        {
+          id: "extension-id",
+          url: "chrome-extension://extension-id/popup.html",
+        },
+        respond,
+      ),
+    ).toBe(true);
+    port.receive({
+      result: {
+        logins: [],
+        has_locked_vaults: false,
+        theme: "system",
+        truncated: false,
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(respond).toHaveBeenCalledWith({
+      kind: "success",
+      result: {
+        logins: [],
+        has_locked_vaults: false,
+        theme: "system",
+        truncated: false,
+      },
+    });
+    expect(port.sent[1]).toEqual({
+      action: "login.search",
+      params: {
+        query: "mail",
+      },
+    });
+  });
+
+  test("rejects unauthorized search senders and tolerates a missing response recipient", async () => {
+    const port = new FakePort();
+    const { session, created } = sessionWithPorts([
+      port,
+    ]);
+    const handler = createSessionMessageHandler(
+      session,
+      "extension-id",
+      "chrome-extension://extension-id/popup.html",
+    );
+    const respond = jest.fn();
+    expect(
+      handler(
+        {
+          type: "login.search",
+          params: {},
+        },
+        {
+          id: "other-extension",
+          url: "chrome-extension://extension-id/popup.html",
+        },
+        respond,
+      ),
+    ).toBeUndefined();
+    expect(created()).toBe(0);
+    expect(respond).not.toHaveBeenCalled();
+
+    const authorization = session.authorize();
+    port.receive(authorizedResponse);
+    await authorization;
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    const unavailableRecipient = jest.fn(() => {
+      throw new Error("response recipient is unavailable");
+    });
+    try {
+      expect(
+        handler(
+          {
+            type: "login.search",
+            params: {},
+          },
+          {
+            id: "extension-id",
+            url: "chrome-extension://extension-id/popup.html",
+          },
+          unavailableRecipient,
+        ),
+      ).toBe(true);
+      port.receive({
+        result: {
+          logins: [],
+          has_locked_vaults: false,
+          theme: "system",
+          truncated: false,
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unavailableRecipient).toHaveBeenCalledTimes(1);
+      expect(session.getState()).toEqual({
+        status: "authorized",
+      });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });

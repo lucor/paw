@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { Browser } from "wxt/browser";
-import type { AuthorizationSession, SessionState } from "./session.ts";
+import {
+  ACTION_LOGIN_SEARCH,
+  type SearchRequest,
+  validateRequest,
+} from "./browser-protocol.ts";
+import type {
+  AuthorizationSession,
+  SearchOutcome,
+  SessionState,
+} from "./session.ts";
 
 /**
  * SessionMessage defines the popup's limited internal session commands.
@@ -16,23 +25,41 @@ export type SessionMessage =
     }
   | {
       type: "session.disconnect";
+    }
+  | {
+      type: "login.search";
+      params: SearchRequest["params"];
     };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /**
  * isSessionMessage validates the exact shape of a popup session command.
  */
 export function isSessionMessage(value: unknown): value is SessionMessage {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isObject(value)) {
     return false;
+  }
+  if (!Object.hasOwn(value, "type")) {
+    return false;
+  }
+  const type = value.type;
+  if (type === "login.search") {
+    return (
+      Object.keys(value).length === 2 &&
+      Object.hasOwn(value, "params") &&
+      validateRequest({
+        action: ACTION_LOGIN_SEARCH,
+        params: value.params,
+      })
+    );
   }
   const keys = Object.keys(value);
   if (keys.length !== 1 || keys[0] !== "type") {
     return false;
   }
-  if (!("type" in value)) {
-    return false;
-  }
-  const type = value.type;
   return (
     type === "session.status" ||
     type === "session.authorize" ||
@@ -42,7 +69,8 @@ export function isSessionMessage(value: unknown): value is SessionMessage {
 
 /**
  * createSessionMessageHandler returns a synchronous listener for popup session
- * commands. Authorization completion is owned by the session, not this channel.
+ * commands. Authorization and search completion are owned by the session, not
+ * this channel.
  */
 export function createSessionMessageHandler(
   session: AuthorizationSession,
@@ -51,7 +79,7 @@ export function createSessionMessageHandler(
 ): (
   message: unknown,
   sender: Browser.runtime.MessageSender,
-  sendResponse: (response: SessionState) => void,
+  sendResponse: (response: SessionState | SearchOutcome) => void,
 ) => boolean | undefined {
   return (message, sender, sendResponse) => {
     if (
@@ -71,7 +99,11 @@ export function createSessionMessageHandler(
       return;
     }
 
-    void session.authorize().then(
+    const operation =
+      message.type === "session.authorize"
+        ? session.authorize()
+        : session.search(message.params);
+    void operation.then(
       (state) => {
         try {
           sendResponse(state);

@@ -124,6 +124,17 @@ description = "Install browser extension dependencies from the frozen Bun lockfi
 dir = "browser-extension"
 run = "bun install --frozen-lockfile"
 
+[tasks.sync-extension-icons]
+description = "Copy Paw's themed login and website action icons and Lucide license into the extension"
+run = [
+  "mkdir -p browser-extension/public/icons/lucide/light browser-extension/public/icons/lucide/dark",
+  "cp internal/ui/assets/icons/light/globe.png browser-extension/public/icons/lucide/light/globe.png",
+  "cp internal/ui/assets/icons/dark/globe.png browser-extension/public/icons/lucide/dark/globe.png",
+  "cp internal/ui/assets/icons/light/external-link.png browser-extension/public/icons/lucide/light/external-link.png",
+  "cp internal/ui/assets/icons/dark/external-link.png browser-extension/public/icons/lucide/dark/external-link.png",
+  "cp internal/ui/assets/icons/LICENSE browser-extension/public/THIRD_PARTY_LICENSES",
+]
+
 [tasks.extension-dev]
 description = "Start browser extension development for Chrome and Chromium"
 dir = "browser-extension"

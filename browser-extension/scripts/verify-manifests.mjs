@@ -40,6 +40,7 @@ function verifyCommonManifest(browser, manifest) {
   assert.equal(Object.hasOwn(manifest.action, "default_icon"), false);
   assert.deepEqual(manifest.permissions, [
     "nativeMessaging",
+    "activeTab",
   ]);
 
   const popupPath = join(

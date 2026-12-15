@@ -3,7 +3,10 @@
 
 import {
   ACTION_AUTHORIZE,
+  ACTION_LOGIN_SEARCH,
   type ProtocolErrorCode,
+  type SearchRequest,
+  type SearchResult,
 } from "./browser-protocol.ts";
 import {
   type NativeMessagingClient,
@@ -37,6 +40,26 @@ export type SessionState =
     }
   | {
       status: "authorized";
+    };
+
+/**
+ * SearchOutcome represents a safe result of a session-owned login search.
+ */
+export type SearchOutcome =
+  | {
+      kind: "success";
+      result: SearchResult;
+    }
+  | {
+      kind: "unavailable";
+      state: SessionState;
+    }
+  | {
+      kind: "failure";
+      code: ProtocolErrorCode | NativeMessagingErrorCode;
+    }
+  | {
+      kind: "superseded";
     };
 
 /**
@@ -96,6 +119,119 @@ export class AuthorizationSession {
       status: "disconnected",
     };
     return this.state;
+  }
+
+  /**
+   * search sends one login search over the current authorized connection.
+   */
+  async search(params: SearchRequest["params"]): Promise<SearchOutcome> {
+    this.reconcileClosedClient();
+    const client = this.client;
+    const state = this.state;
+    if (state.status !== "authorized" || !client || client.closed) {
+      return {
+        kind: "unavailable",
+        state,
+      };
+    }
+
+    // The protocol has no request IDs, so bind completion to both session
+    // generation and client identity before applying results or failures.
+    const attempt = this.attempt;
+    try {
+      const response = await client.request({
+        action: ACTION_LOGIN_SEARCH,
+        params,
+      });
+      if (!this.isCurrent(attempt, client)) {
+        return {
+          kind: "superseded",
+        };
+      }
+      if ("error" in response) {
+        if (
+          response.error.code === "authorization_required" ||
+          response.error.code === "browser_integration_unavailable"
+        ) {
+          return this.invalidateSearchClient(attempt, client, {
+            kind: "backend",
+            code: response.error.code,
+          });
+        }
+        return {
+          kind: "failure",
+          code: response.error.code,
+        };
+      }
+      if (client.closed || this.state.status !== "authorized") {
+        this.reconcileClosedClient();
+        return {
+          kind: "unavailable",
+          state: this.state,
+        };
+      }
+      if ("result" in response && "logins" in response.result) {
+        return {
+          kind: "success",
+          result: response.result,
+        };
+      }
+      return this.invalidateSearchClient(attempt, client, {
+        kind: "transport",
+        code: "invalid_response",
+      });
+    } catch (error) {
+      if (!this.isCurrent(attempt, client)) {
+        return {
+          kind: "superseded",
+        };
+      }
+      const code: NativeMessagingErrorCode =
+        error instanceof NativeMessagingError ? error.code : "invalid_response";
+      if (code === "invalid_request" || code === "request_in_progress") {
+        return {
+          kind: "failure",
+          code,
+        };
+      }
+      return this.invalidateSearchClient(attempt, client, {
+        kind: "transport",
+        code,
+      });
+    }
+  }
+
+  private isCurrent(attempt: number, client: NativeMessagingClient): boolean {
+    return (
+      this.attempt === attempt &&
+      this.client === client &&
+      this.state.status === "authorized"
+    );
+  }
+
+  private invalidateSearchClient(
+    attempt: number,
+    client: NativeMessagingClient,
+    failure: AuthorizationFailure,
+  ): SearchOutcome {
+    if (!this.isCurrent(attempt, client)) {
+      return {
+        kind: "superseded",
+      };
+    }
+    this.attempt += 1;
+    if (!client.closed) {
+      client.close();
+    }
+    this.client = undefined;
+    this.state = {
+      status: "disconnected",
+      failure,
+    };
+    return {
+      kind: "unavailable",
+      state: this.state,
+    };
   }
 
   private async runAuthorization(attempt: number): Promise<SessionState> {
