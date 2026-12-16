@@ -92,10 +92,7 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	contextTitle := newText("SSH authentication request", itemTitleStyle)
 	contextBody := newText("Unlock this vault to continue.", bodyStyle)
 	contextIcon := widget.NewIcon(icons.SSH)
-	textTheme := compactTextTheme{Theme: theme.Current()}
-	title := container.NewThemeOverride(contextTitle, textTheme)
-	body := container.NewThemeOverride(contextBody, textTheme)
-	contextText := container.NewBorder(title, nil, nil, nil, body)
+	contextText := container.NewThemeOverride(container.NewBorder(contextTitle, nil, nil, nil, contextBody), compactTextTheme{})
 	contextContent := container.NewBorder(nil, nil, container.NewVBox(contextIcon), nil, contextText)
 	padding := theme.Size(theme.SizeNamePadding)
 	inset := 2 * padding
@@ -247,7 +244,7 @@ func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordEr
 		container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(badge)),
 		heading,
 		contextPanel,
-		container.NewVBox(newText("Master password", captionStyle), password, container.NewThemeOverride(passwordError, compactTextTheme{Theme: theme.Current()})),
+		container.NewVBox(newText("Master password", captionStyle), password, container.NewThemeOverride(passwordError, compactTextTheme{})),
 		container.NewStack(unlock),
 	}
 	if chooseAnotherAction != nil {

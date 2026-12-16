@@ -26,10 +26,10 @@ type ActionRow struct {
 	detail        *widget.Label
 	content       *fyne.Container
 	text          *fyne.Container
+	textOverride  *container.ThemeOverride
 	trailing      *fyne.Container
 	count         *widget.Label
 	next          *widget.Icon
-	supplemental  fyne.CanvasObject
 	customLeading bool
 	flat          bool
 	interactive   bool
@@ -37,13 +37,21 @@ type ActionRow struct {
 
 // NewActionRow creates a reusable, clickable row for navigation and list items.
 func NewActionRow(title, detail string, resource fyne.Resource, tapped func()) *ActionRow {
+	return newActionRow(title, detail, resource, tapped, true)
+}
+
+func newActionRow(title, detail string, resource fyne.Resource, tapped func(), compactText bool) *ActionRow {
 	row := &ActionRow{button: widget.NewButton("", tapped), interactive: true}
 	row.button.Importance = widget.LowImportance
 	row.leading = widget.NewIcon(resource)
 	row.title = newText(title, itemTitleStyle)
 	row.detail = newText(detail, captionStyle)
 	row.text = container.New(layout.NewCustomPaddedVBoxLayout(0), row.title, row.detail)
-	text := container.NewThemeOverride(row.text, compactTextTheme{Theme: theme.Current()})
+	var text fyne.CanvasObject = row.text
+	if compactText {
+		row.textOverride = container.NewThemeOverride(row.text, compactTextTheme{})
+		text = row.textOverride
+	}
 	row.leadingArea = container.NewPadded(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIconFrame)), container.NewCenter(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIcon)), row.leading))))
 	row.setLeadingResource(resource)
 	row.count = newText("", countStyle)
@@ -82,34 +90,21 @@ func (r *ActionRow) setLeadingResource(resource fyne.Resource) {
 	}
 }
 
-// UseDefaultTextTheme keeps native label padding for wrapped or supplemental content.
-func (r *ActionRow) UseDefaultTextTheme() {
-	r.content.Objects[0] = container.NewThemeOverride(r.text, theme.Current())
-	r.content.Refresh()
-}
-
-// SetSupplemental adds a compact secondary component below the detail text.
-func (r *ActionRow) SetSupplemental(object fyne.CanvasObject) {
-	r.supplemental = object
-	if object == nil {
-		r.text.Layout = layout.NewCustomPaddedVBoxLayout(0)
-		r.text.Objects = []fyne.CanvasObject{r.title, r.detail}
-	} else {
-		text := container.New(layout.NewCustomPaddedVBoxLayout(0), r.title, r.detail)
-		r.text.Layout = layout.NewCustomPaddedVBoxLayout(theme.Size(theme.SizeNameInnerPadding))
-		r.text.Objects = []fyne.CanvasObject{text, object}
-	}
-	r.text.Refresh()
-	r.Refresh()
-}
-
 // SetDetailObject replaces the secondary line with a canvas object.
 func (r *ActionRow) SetDetailObject(object fyne.CanvasObject) {
 	if object == nil {
 		object = r.detail
 	}
-	r.text.Objects = []fyne.CanvasObject{r.title, object}
-	r.text.Refresh()
+	if r.text.Objects[1] == object {
+		return
+	}
+	r.text.Objects[1] = object
+	// Fyne applies the local theme to widgets added after construction on refresh.
+	if r.textOverride != nil {
+		r.textOverride.Refresh()
+	} else {
+		r.text.Refresh()
+	}
 	r.Refresh()
 }
 
@@ -121,6 +116,7 @@ func (r *ActionRow) SetDetailStyle(style textStyle) {
 	r.detail.Wrapping = style.wrapping
 	r.detail.Truncation = fyne.TextTruncateOff
 	r.detail.Refresh()
+	r.text.Layout.Layout(r.text.Objects, r.text.Size())
 	r.Refresh()
 }
 
@@ -129,6 +125,7 @@ func (r *ActionRow) SetContent(title, detail string, resource fyne.Resource) {
 	r.title.SetText(title)
 	r.detail.SetText(detail)
 	r.setLeadingResource(resource)
+	r.text.Layout.Layout(r.text.Objects, r.text.Size())
 	r.Refresh()
 }
 
@@ -155,6 +152,7 @@ func (r *ActionRow) SetTrailingText(text string) {
 	} else {
 		r.trailing.Hide()
 	}
+	r.trailing.Refresh()
 	r.Refresh()
 }
 
@@ -202,6 +200,7 @@ func (r *ActionRow) SetFlat(flat bool) {
 		r.detail.Wrapping = bodyStyle.wrapping
 		r.detail.Truncation = fyne.TextTruncateOff
 	}
+	r.text.Refresh()
 	r.Refresh()
 }
 
@@ -241,5 +240,9 @@ func (r *actionRowRenderer) Refresh() {
 		inset = 0
 	}
 	r.padded.Layout = layout.NewCustomPaddedLayout(inset, inset, inset, inset)
-	r.WidgetRenderer.Refresh()
+	// Update the frame and geometry without refreshing the scoped text subtree.
+	r.padded.Layout.Layout(r.padded.Objects, r.padded.Size())
+	r.row.content.Layout.Layout(r.row.content.Objects, r.row.content.Size())
+	r.outline.Refresh()
+	canvas.Refresh(r.row)
 }

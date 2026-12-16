@@ -79,12 +79,12 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	}
 	var list *widget.List
 	list = widget.NewList(func() int { return len(visible) }, func() fyne.CanvasObject {
-		return container.NewStack(newNavigationRowWithSubtitle("Entry", " ", navigationRowIcon(icons.Paw), nil))
+		return newNavigationRowWithSubtitle("Entry", " ", navigationRowIcon(icons.Paw), nil)
 	}, func(id widget.ListItemID, object fyne.CanvasObject) {
 		entry := visible[id]
-		cell := object.(*fyne.Container)
-		cell.Objects[0] = newNavigationRowWithSubtitle(entry.Title, entry.Subtitle, entryRowIcon(entry), func() { list.Select(id) })
-		cell.Refresh()
+		row := object.(*navigationRow)
+		row.setSubtitle(entry.Subtitle)
+		row.update(entry.Title, entryRowIcon(entry), func() { list.Select(id) })
 	})
 	list.HideSeparators = false
 	list.OnSelected = func(id widget.ListItemID) { entry := visible[id]; list.UnselectAll(); entry.Open() }

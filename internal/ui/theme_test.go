@@ -11,11 +11,12 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -71,7 +72,7 @@ func TestPawThemeDelegatesUnspecifiedColors(t *testing.T) {
 }
 
 func TestPawThemeInstallationAndAppearanceChanges(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	installPawTheme(model.ThemeSystem)
 	installed, ok := app.Settings().Theme().(*pawTheme)
@@ -120,10 +121,10 @@ func relativeLuminance(value color.Color) float64 {
 }
 
 func TestCompactTextColorsFollowApplicationTheme(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	applySettingsTheme(model.ThemeSystem)
-	compact := compactTextTheme{Theme: app.Settings().Theme()}
+	compact := compactTextTheme{}
 	for _, selection := range []string{model.ThemeSystem, model.ThemeDark, model.ThemeLight} {
 		applySettingsTheme(selection)
 		variant := app.Settings().ThemeVariant()
@@ -132,7 +133,7 @@ func TestCompactTextColorsFollowApplicationTheme(t *testing.T) {
 }
 
 func TestVaultItemListRefreshesWhenThemeChanges(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	installPawTheme(model.ThemeDark)
 	window := app.NewWindow("Vault")
@@ -148,7 +149,7 @@ func TestVaultItemListRefreshesWhenThemeChanges(t *testing.T) {
 		t.Helper()
 		var got color.Color
 		fyne.DoAndWait(func() {
-			for _, object := range test.LaidOutObjects(window.Content()) {
+			for _, object := range renderedObjects(window.Content()) {
 				if text, ok := object.(*canvas.Text); ok && text.Text == "GitHub" {
 					got = text.Color
 					break
@@ -165,9 +166,68 @@ func TestVaultItemListRefreshesWhenThemeChanges(t *testing.T) {
 	assertEntryTitleColor(color.NRGBA{R: 0xF1, G: 0xF2, B: 0xF4, A: 0xFF})
 }
 
+func TestVaultItemListKeepsTextScopeWhenRefreshing(t *testing.T) {
+	test.NewTempApp(t)
+	installPawTheme(model.ThemeLight)
+	options := entryListFixture()
+	opened := false
+	options.Entries[2].Open = func() { opened = true }
+	view := NewEntryList(options)
+	window := test.NewTempWindow(t, view)
+	window.Resize(fyne.NewSize(440, 650))
+
+	type rowText struct {
+		label *widget.Label
+		scope fyne.Theme
+	}
+	findTitle := func(title string) (result rowText) {
+		fyne.DoAndWait(func() {
+			for _, object := range renderedObjects(view) {
+				if label, ok := object.(*widget.Label); ok && label.Visible() && label.Text == title {
+					result = rowText{label: label, scope: label.Theme()}
+					return
+				}
+			}
+		})
+		return result
+	}
+	var search *widget.Entry
+	var list *widget.List
+	fyne.DoAndWait(func() {
+		for _, object := range renderedObjects(view) {
+			switch object := object.(type) {
+			case *widget.Entry:
+				search = object
+			case *widget.List:
+				list = object
+			}
+		}
+	})
+	require.NotNil(t, search)
+	require.NotNil(t, list)
+	before := findTitle("GitHub")
+	require.NotNil(t, before.label)
+	fyne.DoAndWait(list.Refresh)
+	after := findTitle("GitHub")
+	require.Same(t, before.label, after.label)
+	require.Same(t, before.scope, after.scope)
+
+	fyne.DoAndWait(func() { search.SetText("Home WiFi") })
+	require.NotNil(t, findTitle("Home WiFi").label)
+	require.Nil(t, findTitle("dev@example.com").label)
+	var button *widget.Button
+	fyne.DoAndWait(func() { button = findNavigationRowButton(t, window.Content(), "Home WiFi") })
+	fyne.DoAndWait(func() { fynetest.Tap(button) })
+	require.True(t, opened)
+
+	fyne.DoAndWait(func() { search.SetText("") })
+	require.NotNil(t, findTitle("GitHub").label)
+	require.NotNil(t, findTitle("dev@example.com").label)
+}
+
 // TestTypographyFollowsTheme checks rendered roles keep their hierarchy across theme changes.
 func TestTypographyFollowsTheme(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	window := app.NewWindow("Typography")
 	t.Cleanup(window.Close)
@@ -198,7 +258,7 @@ func TestTypographyFollowsTheme(t *testing.T) {
 		errorLabel := newErrorText("Error")
 		content.Add(errorLabel)
 		content.Refresh()
-		objects := test.LaidOutObjects(content)
+		objects := fynetest.LaidOutObjects(content)
 		for _, item := range cases {
 			var rendered *canvas.Text
 			for _, object := range objects {
@@ -238,7 +298,7 @@ func TestSharedRowsUseSameTitleAndSecondaryTypography(t *testing.T) {
 
 	var navigationLabels []*widget.Label
 	fyne.DoAndWait(func() {
-		for _, object := range test.LaidOutObjects(navigation) {
+		for _, object := range fynetest.LaidOutObjects(navigation) {
 			if label, ok := object.(*widget.Label); ok {
 				navigationLabels = append(navigationLabels, label)
 			}
@@ -259,4 +319,31 @@ func TestSharedRowsUseSameTitleAndSecondaryTypography(t *testing.T) {
 	require.Equal(t, action.title.TextStyle, navTitle.TextStyle)
 	require.Equal(t, action.detail.SizeName, navSecondary.SizeName)
 	require.Equal(t, action.detail.TextStyle, navSecondary.TextStyle)
+}
+
+func TestActionRowKeepsCompactTextScopeWhenUpdated(t *testing.T) {
+	test.NewTempApp(t)
+	installPawTheme(model.ThemeLight)
+	var before, after fyne.Theme
+	var texts []string
+	fyne.DoAndWait(func() {
+		row := NewActionRow("Item", "Summary", icons.Globe, nil)
+		window := test.NewTempWindow(t, row)
+		window.Resize(fyne.NewSize(440, 100))
+		before = row.title.Theme()
+		row.SetFlat(true)
+		row.SetContent("Updated", "New summary", icons.Login)
+		row.SetTrailingText("2")
+		after = row.title.Theme()
+		for _, object := range renderedObjects(row) {
+			if text, ok := object.(*canvas.Text); ok {
+				texts = append(texts, text.Text)
+			}
+		}
+	})
+	require.Same(t, before, after)
+	require.Zero(t, after.Size(theme.SizeNameInnerPadding))
+	require.Contains(t, texts, "Updated")
+	require.Contains(t, texts, "New summary")
+	require.Contains(t, texts, "2")
 }

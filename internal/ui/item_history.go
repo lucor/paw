@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -26,13 +25,10 @@ func newItemHistoryView(history model.History, back func(), open func(int, model
 	}
 	var list *widget.List
 	list = widget.NewList(func() int { return len(displayed) }, func() fyne.CanvasObject {
-		return container.NewStack(newNavigationRow(" ", navigationRowIcon(theme.HistoryIcon()), nil))
+		return newNavigationRow(" ", navigationRowIcon(theme.HistoryIcon()), nil)
 	}, func(id widget.ListItemID, object fyne.CanvasObject) {
 		entry := displayed[id]
-		row := newNavigationRow(formatDetailTimestamp(entry.CapturedAt), navigationRowIcon(theme.HistoryIcon()), func() { list.Select(id) })
-		cell := object.(*fyne.Container)
-		cell.Objects[0] = row
-		cell.Refresh()
+		object.(*navigationRow).update(formatDetailTimestamp(entry.CapturedAt), nil, func() { list.Select(id) })
 	})
 	list.OnSelected = func(id widget.ListItemID) {
 		entry := displayed[id]

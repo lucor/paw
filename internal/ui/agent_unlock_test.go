@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -59,6 +60,22 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.True(t, unlock.contextPanel.Visible())
 	require.Contains(t, auditTexts(unlock.contextPanel), "SSH authentication request")
 	require.Contains(t, auditTexts(unlock.contextPanel), "Unlock this vault to continue.")
+	var titleTheme, bodyTheme fyne.Theme
+	fyne.DoAndWait(func() {
+		for _, object := range renderedObjects(unlock.contextPanel) {
+			if label, ok := object.(*widget.Label); ok {
+				switch label.Text {
+				case "SSH authentication request":
+					titleTheme = label.Theme()
+				case "Unlock this vault to continue.":
+					bodyTheme = label.Theme()
+				}
+			}
+		}
+	})
+	require.NotNil(t, titleTheme)
+	require.Same(t, titleTheme, bodyTheme)
+	require.Zero(t, titleTheme.Size(theme.SizeNameInnerPadding))
 	require.Nil(t, findUnlockMoreButton(unlock.content))
 	unlock.password.SetText("unlock password")
 	fynetest.Tap(unlock.button)

@@ -209,10 +209,10 @@ func (a *PasswordAudit) resultOverview() fyne.CanvasObject {
 			continue
 		}
 		count, description, actionable := a.categorySummary(category.id)
-		row := NewActionRow(category.title, description, category.icon, nil)
+		// Keep native label padding on the audit descriptions.
+		row := newActionRow(category.title, description, category.icon, nil, false)
 		row.SetFlat(true)
 		row.SetDetailStyle(captionStyle)
-		row.UseDefaultTextTheme()
 		row.SetTrailingText(count)
 		if actionable {
 			id := category.id
@@ -445,53 +445,23 @@ func (a *PasswordAudit) showFindingRows(category string, rows []AuditFinding, ba
 	}
 	var list *widget.List
 	list = widget.NewList(func() int { return len(rows) }, func() fyne.CanvasObject {
-		if category == "exposed" || category == "weak" {
-			return container.NewStack(newNavigationRowWithSubtitle("Item", "Summary", navigationRowIcon(icons.Password), nil))
-		}
-		row := NewActionRow("Item", "Summary", icons.Password, nil)
-		row.SetFlat(true)
-		indicator := NewPasswordStrengthIndicator()
-		indicator.SetCompact()
-		row.SetSupplemental(indicator)
-		if category == "weak" {
-			row.UseDefaultTextTheme()
-		}
-		return container.New(layout.NewCustomPaddedLayout(0, 0, theme.Size(theme.SizeNameInnerPadding), theme.Size(theme.SizeNameInnerPadding)), row)
-	}, func(id widget.ListItemID, object fyne.CanvasObject) {
-		finding := rows[id]
 		if category == "weak" {
 			indicator := NewPasswordStrengthIndicator()
 			indicator.SetCompact()
-			indicator.SetScore(finding.Score)
-			cell := object.(*fyne.Container)
-			cell.Objects = []fyne.CanvasObject{newNavigationRowWithContent(finding.Title, indicator, auditFindingIcon(finding), icons.Next, func() { list.Select(id) })}
-			cell.Refresh()
-			list.SetItemHeight(id, cell.MinSize().Height)
-			return
+			indicator.SetScore(0)
+			return newNavigationRowWithContent("Item", indicator, navigationRowIcon(icons.Password), icons.Next, nil)
 		}
-		detail := finding.Subtitle
-		if category == "exposed" {
-			detail = "Seen " + formatAuditOccurrences(finding.ExposedCount) + " times"
-			cell := object.(*fyne.Container)
-			cell.Objects = []fyne.CanvasObject{newNavigationRowWithSubtitle(finding.Title, detail, auditFindingIcon(finding), func() { list.Select(id) })}
-			cell.Refresh()
-			list.SetItemHeight(id, cell.MinSize().Height)
-			return
+		return newNavigationRowWithSubtitle("Item", "Summary", navigationRowIcon(icons.Password), nil)
+	}, func(id widget.ListItemID, object fyne.CanvasObject) {
+		finding := rows[id]
+		row := object.(*navigationRow)
+		if category == "weak" {
+			row.secondary.(*PasswordStrengthIndicator).SetScore(finding.Score)
+		} else {
+			row.setSubtitle("Seen " + formatAuditOccurrences(finding.ExposedCount) + " times")
 		}
-		row := object.(*fyne.Container).Objects[0].(*ActionRow)
-		row.SetContent(finding.Title, detail, finding.Icon)
-		if finding.Type == model.LoginItemType {
-			row.SetLeadingObject(newLoginListIconFrame(finding.Title, finding.Icon))
-		}
-		if indicator, ok := row.supplemental.(*PasswordStrengthIndicator); ok {
-			if category == "weak" {
-				indicator.SetScore(finding.Score)
-			} else {
-				indicator.Clear()
-			}
-		}
-		row.SetTapped(func() { list.Select(id) })
-		list.SetItemHeight(id, object.MinSize().Height)
+		row.update(finding.Title, auditFindingIcon(finding), func() { list.Select(id) })
+		list.SetItemHeight(id, row.MinSize().Height)
 	})
 	list.HideSeparators = false
 	header := container.NewVBox(newText(itemCountLabel(len(rows))+" · "+a.name+" vault", bodyStyle), a.staleBanner())

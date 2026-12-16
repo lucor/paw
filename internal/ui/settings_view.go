@@ -262,7 +262,7 @@ func (e *SettingsView) row(title, description string, icon fyne.Resource, contro
 	if description != "" {
 		textContent.Add(newText(description, captionStyle))
 	}
-	text := container.NewThemeOverride(textContent, compactTextTheme{Theme: theme.Current()})
+	text := container.NewThemeOverride(textContent, compactTextTheme{})
 	leading := navigationRowIcon(icon)
 	return container.NewBorder(nil, nil, leading, container.NewCenter(control), container.NewVBox(layout.NewSpacer(), text, layout.NewSpacer()))
 }

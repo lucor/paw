@@ -214,20 +214,24 @@ func newErrorText(text string) *widget.Label {
 	return label
 }
 
-// compactTextTheme removes label insets in compact list rows.
-type compactTextTheme struct {
-	fyne.Theme
-}
+// compactTextTheme removes label insets and inherits the active application theme.
+type compactTextTheme struct{}
 
-// Color follows the application theme when its selected variant changes.
-func (t compactTextTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+func (compactTextTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
 	return fyne.CurrentApp().Settings().Theme().Color(name, variant)
 }
 
-// Size removes inner padding while preserving the rest of the active theme.
-func (t compactTextTheme) Size(name fyne.ThemeSizeName) float32 {
+func (compactTextTheme) Font(style fyne.TextStyle) fyne.Resource {
+	return fyne.CurrentApp().Settings().Theme().Font(style)
+}
+
+func (compactTextTheme) Icon(name fyne.ThemeIconName) fyne.Resource {
+	return fyne.CurrentApp().Settings().Theme().Icon(name)
+}
+
+func (compactTextTheme) Size(name fyne.ThemeSizeName) float32 {
 	if name == theme.SizeNameInnerPadding {
 		return 0
 	}
-	return t.Theme.Size(name)
+	return fyne.CurrentApp().Settings().Theme().Size(name)
 }
