@@ -43,12 +43,12 @@ func (s *FileStorage) LoadLoginCodes(ctx context.Context, vault *model.Vault) (L
 		if err := ctx.Err(); err != nil {
 			return LoginCodes{}, err
 		}
-		login, hasTOTP, err := model.LoginTOTPStatus(&summary)
+		status, err := model.LoginTOTPStatus(&summary)
 		if err != nil {
 			result = errors.Join(result, fmt.Errorf("could not read TOTP status for item %q", summary.ID))
 			continue
 		}
-		if !login || (hasTOTP != nil && !*hasTOTP) {
+		if status == model.TOTPAbsent {
 			continue
 		}
 		hash, err := summaryStateHash(summary)
@@ -73,7 +73,7 @@ func (s *FileStorage) LoadLoginCodes(ctx context.Context, vault *model.Vault) (L
 			result = errors.Join(result, fmt.Errorf("could not decode TOTP for item %q", summary.ID))
 			continue
 		}
-		if hasTOTP == nil {
+		if status == model.TOTPUnknown {
 			codes.discovered[summary.ID] = loginTOTPStatus{
 				hash:    hash,
 				present: credential != nil,
@@ -119,11 +119,11 @@ func (s *FileStorage) SaveLoginTOTPStatuses(vault *model.Vault, codes LoginCodes
 		if err != nil {
 			return err
 		}
-		login, indexed, err := model.LoginTOTPStatus(summary)
+		status, err := model.LoginTOTPStatus(summary)
 		if err != nil {
 			return err
 		}
-		if !login || indexed != nil || hash != discovered.hash {
+		if status != model.TOTPUnknown || hash != discovered.hash {
 			continue
 		}
 		if err := model.SetSummaryTOTP(summary, discovered.present); err != nil {

@@ -304,6 +304,7 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 	settings.configureAutoLock = a.configureAutoLock
 	settings.openAbout = func() { a.showAboutPawView(a.main) }
 	settings.BackButton.Hide()
+	a.prepareCodesView()
 	return NewEntryList(EntryListOptions{
 		Settings:        settings.section,
 		VaultName:       name,

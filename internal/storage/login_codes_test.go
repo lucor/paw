@@ -47,9 +47,9 @@ func TestLoadLoginCodesBackfillsLegacySummariesAndSkipsKnownNonTOTP(t *testing.T
 	for _, itemID := range []string{login.ID, plain.ID} {
 		summary, found := vaultItemSummary(vault, itemID)
 		require.True(t, found)
-		_, status, err := model.LoginTOTPStatus(&summary)
+		status, err := model.LoginTOTPStatus(&summary)
 		require.NoError(t, err)
-		require.Nil(t, status)
+		require.Equal(t, model.TOTPUnknown, status)
 	}
 	codes, err := store.LoadLoginCodes(t.Context(), vault)
 	require.NoError(t, err, "an unreadable login indexed as having no TOTP must be skipped")
@@ -62,10 +62,13 @@ func TestLoadLoginCodesBackfillsLegacySummariesAndSkipsKnownNonTOTP(t *testing.T
 	vault, err = store.LoadVault(id, vault.Key())
 	require.NoError(t, err)
 	for _, summary := range vault.Accounts[0].Items {
-		_, status, err := model.LoginTOTPStatus(&summary)
+		status, err := model.LoginTOTPStatus(&summary)
 		require.NoError(t, err)
-		require.NotNil(t, status)
-		require.Equal(t, summary.ID == login.ID, *status)
+		if summary.ID == login.ID {
+			require.Equal(t, model.TOTPPresent, status)
+		} else {
+			require.Equal(t, model.TOTPAbsent, status)
+		}
 		require.Empty(t, summary.Credentials)
 		require.Equal(t, hashes[summary.ID], testSummaryStateHash(t, vault, summary.ID))
 	}
@@ -95,10 +98,9 @@ func TestStoreItemUpdatesLoginTOTPStatusAfterEdit(t *testing.T) {
 	require.NoError(t, err)
 	summary, found := vaultItemSummary(vault, login.ID)
 	require.True(t, found)
-	_, status, err := model.LoginTOTPStatus(&summary)
+	status, err := model.LoginTOTPStatus(&summary)
 	require.NoError(t, err)
-	require.NotNil(t, status)
-	require.False(t, *status)
+	require.Equal(t, model.TOTPAbsent, status)
 	codes, err = store.LoadLoginCodes(t.Context(), vault)
 	require.NoError(t, err)
 	require.Empty(t, codes.Codes)

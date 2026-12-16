@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - perf(ui): speed up vault item list updates
+- perf(ui): improve Codes view performance by loading verification codes as you scroll
 
 ### Fixed
 

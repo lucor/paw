@@ -48,24 +48,44 @@ func summaryItemExtension(item *cxf.Item) (jsontext.Value, error) {
 	return raw, nil
 }
 
-// LoginTOTPStatus reports whether a summary is a login and its indexed TOTP status.
-// A nil status means the login has yet to be indexed.
-func LoginTOTPStatus(summary *cxf.Item) (bool, *bool, error) {
+// TOTPStatus describes what a summary says about a login's TOTP.
+type TOTPStatus uint8
+
+const (
+	// TOTPAbsent means the item has no TOTP or is not a login.
+	TOTPAbsent TOTPStatus = iota
+	// TOTPPresent means the login summary says it has a TOTP.
+	TOTPPresent
+	// TOTPUnknown means the login summary has no TOTP flag yet.
+	TOTPUnknown
+)
+
+// LoginTOTPStatus reads the TOTP status from a summary.
+func LoginTOTPStatus(summary *cxf.Item) (TOTPStatus, error) {
 	raw, err := summaryItemExtension(summary)
 	if err != nil {
-		return false, nil, err
+		return TOTPAbsent, err
 	}
 	var status struct {
 		Type    *ItemType `json:"type"`
 		HasTOTP *bool     `json:"hasTOTP"`
 	}
 	if err := json.Unmarshal(raw, &status); err != nil {
-		return false, nil, fmt.Errorf("invalid login TOTP status")
+		return TOTPAbsent, fmt.Errorf("invalid login TOTP status")
 	}
 	if status.Type == nil || !validItemType(*status.Type) {
-		return false, nil, fmt.Errorf("invalid Paw item metadata")
+		return TOTPAbsent, fmt.Errorf("invalid Paw item metadata")
 	}
-	return *status.Type == LoginItemType, status.HasTOTP, nil
+	if *status.Type != LoginItemType {
+		return TOTPAbsent, nil
+	}
+	if status.HasTOTP == nil {
+		return TOTPUnknown, nil
+	}
+	if *status.HasTOTP {
+		return TOTPPresent, nil
+	}
+	return TOTPAbsent, nil
 }
 
 // SetSummaryTOTP records the derived TOTP status without replacing other metadata.

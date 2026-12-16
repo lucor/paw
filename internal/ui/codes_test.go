@@ -4,10 +4,15 @@
 package ui
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,7 +46,9 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.Contains(t, auditTexts(view.View), codeCountLabel(count))
 			require.Contains(t, auditTexts(view.View), "GitHub")
 			require.Contains(t, auditTexts(view.View), "dev@example.com")
-			require.Len(t, view.displays, count)
+			require.Len(t, view.entries, count)
+			display := firstCodeDisplay(view)
+			require.NotNil(t, display)
 
 			var copyButton *iconButton
 			var progress *widget.ProgressBar
@@ -75,8 +82,8 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.Equal(t, "entry-0", opener.opened)
 
 			view.Clear()
-			require.Empty(t, view.displays[0].Value())
-			require.Empty(t, view.displays[0].settings.Secret)
+			require.Empty(t, display.Value())
+			require.Empty(t, display.settings.Secret)
 		})
 	}
 }
@@ -165,7 +172,7 @@ func TestCodesViewNarrowLayout(t *testing.T) {
 			var code *widget.Label
 			var progress *widget.ProgressBar
 			var copyButton *iconButton
-			for _, object := range fynetest.LaidOutObjects(view.View) {
+			for _, object := range renderedObjects(view.View) {
 				switch object := object.(type) {
 				case *widget.Label:
 					if regexp.MustCompile(`^[0-9]{3} [0-9]{3}$`).MatchString(object.Text) {
@@ -202,7 +209,7 @@ type testCodeEntryOpener struct{ opened string }
 
 func (o *testCodeEntryOpener) openCodeEntry(itemID string) { o.opened = itemID }
 
-func TestUnlockDefersCodesUntilNavigation(t *testing.T) {
+func TestUnlockPreparesCodesAndLoadsThemWhenOpened(t *testing.T) {
 	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	store, err := storage.NewFileStorage(test.TempDir(t))
@@ -235,11 +242,23 @@ func TestUnlockDefersCodesUntilNavigation(t *testing.T) {
 	waitForUnlock(t, unlockView)
 
 	var content fyne.CanvasObject
+	var prepared *codesView
+	var preparedCount int
 	var initiallyLoaded bool
 	fyne.DoAndWait(func() {
 		content = a.main.Content
+		prepared = a.preparedCodes
 		initiallyLoaded = a.codesView != nil
+		if prepared != nil {
+			preparedCount = len(prepared.entries)
+			initiallyLoaded = initiallyLoaded || prepared.requests != nil
+			for _, entry := range prepared.entries {
+				initiallyLoaded = initiallyLoaded || entry.Credential.Secret != ""
+			}
+		}
 	})
+	require.NotNil(t, prepared)
+	require.Equal(t, 1, preparedCount)
 	require.False(t, initiallyLoaded)
 	navigation := findPilotNavigation(t, content)
 	var initialSection int
@@ -248,23 +267,26 @@ func TestUnlockDefersCodesUntilNavigation(t *testing.T) {
 		fynetest.Tap(navigation.buttons[1].button)
 	})
 	require.Zero(t, initialSection)
-	waitForCodes(t, a)
+	require.Same(t, prepared, waitForCodes(t, a))
 	var texts []string
-	fyne.DoAndWait(func() { texts = auditTexts(a.main.Content) })
+	fyne.DoAndWait(func() { texts = renderedTexts(a.main.Content) })
 	require.Contains(t, texts, "1 code")
 	require.Contains(t, texts, "GitHub")
 
 	var released, entryCleared, displayCleared bool
 	fyne.DoAndWait(func() {
 		codes := a.codesView
+		display := firstCodeDisplay(codes)
 		fynetest.Tap(navigation.buttons[2].button)
 		released = a.codesView == nil
 		entryCleared = codes.entries[0].Credential.Secret == ""
-		displayCleared = codes.displays[0].settings.Secret == ""
+		displayCleared = display != nil && display.settings.Secret == ""
 	})
 	require.True(t, released)
 	require.True(t, entryCleared)
 	require.True(t, displayCleared)
+	fyne.DoAndWait(func() { fynetest.Tap(navigation.buttons[1].button) })
+	require.Same(t, prepared, waitForCodes(t, a))
 }
 
 func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
@@ -288,6 +310,7 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	fyne.DoAndWait(func() {
 		application.setVaultView(firstVault, firstVault.Accounts[0].ID)
 		window.SetContent(application.main)
+		window.Resize(fyne.NewSize(440, 720))
 		content = application.main.Content
 	})
 	navigation := findPilotNavigation(t, content)
@@ -297,8 +320,10 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	var firstCount int
 	var firstIcon fyne.Resource
 	var firstInitial string
+	var firstDisplay *TOTPDisplay
 	fyne.DoAndWait(func() {
-		firstCount = len(firstCodes.displays)
+		firstCount = len(firstCodes.entries)
+		firstDisplay = firstCodeDisplay(firstCodes)
 		firstTexts = auditTexts(firstCodes.View)
 		firstIcon = firstCodes.entries[0].Icon
 		for _, object := range fynetest.LaidOutObjects(firstCodes.View) {
@@ -314,6 +339,7 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	require.Contains(t, firstTexts, "dev@example.com")
 	require.Equal(t, icons.Login, firstIcon, "an empty favicon uses the login fallback icon")
 	require.Equal(t, "G", firstInitial, "the production Codes view shows the Login initial")
+	require.NotNil(t, firstDisplay)
 	fyne.DoAndWait(func() { application.openCodeEntry(firstLogin.ID) })
 	detail := test.WindowContent(t, window)
 	require.NotSame(t, application.main, detail)
@@ -331,33 +357,197 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	var firstCleared bool
 	fyne.DoAndWait(func() {
 		application.setVaultView(secondVault, secondVault.Accounts[0].ID)
-		firstCleared = firstCodes.displays[0].settings.Secret == ""
+		firstCleared = firstDisplay.settings.Secret == ""
 	})
 	require.True(t, firstCleared, "switching vault clears the prior vault's TOTP")
 	secondCodes := waitForCodes(t, application)
 	var secondCount int
 	var secondTexts []string
 	var secondCleared bool
+	var droppedPreparedView bool
 	fyne.DoAndWait(func() {
-		secondCount = len(secondCodes.displays)
+		secondCount = len(secondCodes.entries)
+		display := firstCodeDisplay(secondCodes)
 		secondTexts = auditTexts(secondCodes.View)
 		application.lockVault()
-		secondCleared = secondCodes.displays[0].settings.Secret == ""
+		secondCleared = display != nil && display.settings.Secret == ""
+		droppedPreparedView = application.preparedCodes == nil
 	})
 	require.Equal(t, 1, secondCount)
 	require.Contains(t, secondTexts, "1 code")
 	require.Contains(t, secondTexts, "Work Git")
 	require.True(t, secondCleared, "locking the vault clears its TOTP")
+	require.True(t, droppedPreparedView, "locking the vault drops its prepared Codes view")
 }
 
-func waitForCodes(t *testing.T, a *app) *codesView {
+func renderedTexts(view fyne.CanvasObject) []string {
+	var labels []string
+	for _, object := range renderedObjects(view) {
+		if label, ok := object.(*widget.Label); ok {
+			labels = append(labels, label.Text)
+		}
+	}
+	return labels
+}
+
+func firstCodeDisplay(view *codesView) *TOTPDisplay {
+	for _, object := range renderedObjects(view.View) {
+		if row, ok := object.(*codeRow); ok {
+			return row.display
+		}
+	}
+	return nil
+}
+
+func waitForCodes(t testing.TB, a *app) *codesView {
 	t.Helper()
 	var codes *codesView
 	require.Eventually(t, func() bool {
-		fyne.DoAndWait(func() { codes = a.codesView })
-		return codes != nil
-	}, 5*time.Second, 10*time.Millisecond)
+		var ready bool
+		fyne.DoAndWait(func() {
+			codes = a.codesView
+			if codes == nil {
+				return
+			}
+			ready = len(codes.entries) == 0
+			for _, object := range renderedObjects(codes.View) {
+				if row, ok := object.(*codeRow); ok {
+					if row.display.Value() == "" {
+						ready = false
+						return
+					}
+					ready = true
+				}
+			}
+		})
+		return ready
+	}, 10*time.Second, time.Millisecond)
 	return codes
+}
+
+func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	var firstID, lastID string
+	for index := range 24 {
+		login := codeLoginFixture(t, fmt.Sprintf("Login %02d", index), true)
+		require.NoError(t, store.StoreItem(vault, login))
+		switch index {
+		case 0:
+			firstID = login.ID
+		case 23:
+			lastID = login.ID
+		}
+	}
+	plain := codeLoginFixture(t, "Login without TOTP", false)
+	require.NoError(t, store.StoreItem(vault, plain))
+	unindexedPlain := codeLoginFixture(t, "Unindexed login without TOTP", false)
+	require.NoError(t, store.StoreItem(vault, unindexedPlain))
+	writeUnindexedCodesFixture(t, store, vault, lastID, unindexedPlain.ID)
+	reader := &observedLoginCodesStore{
+		FileStorage: store,
+		requests:    make(chan string, 26),
+	}
+	a := &app{vault: vault}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
+	window := fynetest.NewTempWindow(t, nil)
+	options := entryListFixture()
+	options.SetCodesVisible = func(visible bool) fyne.CanvasObject {
+		a.closeCodesView()
+		if visible {
+			return a.openCodes(reader)
+		}
+		return nil
+	}
+	var main fyne.CanvasObject
+	fyne.DoAndWait(func() {
+		main = NewEntryList(options)
+		window.SetContent(main)
+		window.Resize(fyne.NewSize(440, 450))
+	})
+	navigation := findPilotNavigation(t, main)
+	fyne.DoAndWait(func() { fynetest.Tap(navigation.buttons[1].button) })
+	view := waitForCodes(t, a)
+	initialReads := reader.reads()
+	require.Contains(t, initialReads, firstID)
+	require.NotContains(t, initialReads, lastID)
+	require.NotContains(t, initialReads, unindexedPlain.ID)
+	require.Less(t, len(initialReads), 24)
+
+	fyne.DoAndWait(view.list.ScrollToBottom)
+	waitForCodes(t, a)
+	laterReads := reader.reads()
+	require.Contains(t, laterReads, lastID)
+	require.Contains(t, laterReads, unindexedPlain.ID)
+	require.NotContains(t, append(initialReads, laterReads...), plain.ID)
+	var texts []string
+	fyne.DoAndWait(func() { texts = renderedTexts(view.View) })
+	require.NotContains(t, texts, "Unindexed login without TOTP")
+
+	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	statuses := make(map[string]model.TOTPStatus)
+	for _, summary := range reopened.Accounts[0].Items {
+		if summary.ID == lastID || summary.ID == unindexedPlain.ID {
+			status, err := model.LoginTOTPStatus(&summary)
+			require.NoError(t, err)
+			statuses[summary.ID] = status
+		}
+	}
+	require.Equal(t, map[string]model.TOTPStatus{lastID: model.TOTPPresent, unindexedPlain.ID: model.TOTPAbsent}, statuses)
+
+	fyne.DoAndWait(view.list.ScrollToTop)
+	waitForCodes(t, a)
+	require.Empty(t, reader.reads(), "returning to loaded rows should reuse their codes")
+}
+
+// writeUnindexedCodesFixture writes a vault index with some TOTP flags missing.
+func writeUnindexedCodesFixture(t *testing.T, store *storage.FileStorage, vault *model.Vault, ids ...string) {
+	t.Helper()
+	for index := range vault.Accounts[0].Items {
+		summary := &vault.Accounts[0].Items[index]
+		if !slices.Contains(ids, summary.ID) {
+			continue
+		}
+		var metadata map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal(summary.Extensions[0], &metadata))
+		delete(metadata, "hasTOTP")
+		raw, err := json.Marshal(metadata, json.Deterministic(true))
+		require.NoError(t, err)
+		summary.Extensions[0] = raw
+	}
+	paths, err := filepath.Glob(filepath.Join(store.Root(), "storage", "*", "vault.age"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	var encrypted bytes.Buffer
+	writer, err := vault.Key().Encrypt(&encrypted)
+	require.NoError(t, err)
+	require.NoError(t, json.MarshalWrite(writer, vault, json.Deterministic(true)))
+	require.NoError(t, writer.Close())
+	require.NoError(t, os.WriteFile(paths[0], encrypted.Bytes(), 0o600))
+}
+
+type observedLoginCodesStore struct {
+	*storage.FileStorage
+	requests chan string
+}
+
+func (s *observedLoginCodesStore) LoadLoginCodes(ctx context.Context, vault *model.Vault) (storage.LoginCodes, error) {
+	for _, summary := range vault.Accounts[0].Items {
+		s.requests <- summary.ID
+	}
+	return s.FileStorage.LoadLoginCodes(ctx, vault)
+}
+
+func (s *observedLoginCodesStore) reads() []string {
+	var ids []string
+	for len(s.requests) > 0 {
+		ids = append(ids, <-s.requests)
+	}
+	return ids
 }
 
 func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
@@ -395,13 +585,8 @@ func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
 	}
 	require.Eventually(t, func() bool {
 		var labels []string
-		fyne.DoAndWait(func() { labels = auditTexts(view) })
-		for _, label := range labels {
-			if label == "Loading verification codes…" {
-				return true
-			}
-		}
-		return false
+		fyne.DoAndWait(func() { labels = renderedTexts(view) })
+		return slices.Contains(labels, "GitHub") && slices.Contains(labels, "…")
 	}, 5*time.Second, 10*time.Millisecond)
 
 	var texts []string
@@ -410,7 +595,7 @@ func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
 		texts = auditTexts(view)
 	})
 	require.Contains(t, texts, "Settings section")
-	require.NotContains(t, texts, "Loading verification codes…")
+	require.NotContains(t, texts, "…")
 	select {
 	case <-reader.canceled:
 	case <-time.After(5 * time.Second):
@@ -431,11 +616,11 @@ func (s *slowLoginCodesStore) LoadLoginCodes(ctx context.Context, _ *model.Vault
 		close(s.canceled)
 		return storage.LoginCodes{}, ctx.Err()
 	case <-time.After(10 * time.Second):
-		return storage.LoginCodes{}, fmt.Errorf("test login scan timed out")
+		return storage.LoginCodes{}, fmt.Errorf("test login read timed out")
 	}
 }
 
-func codeLoginFixture(t *testing.T, title string, withTOTP bool) *model.Item {
+func codeLoginFixture(t testing.TB, title string, withTOTP bool) *model.Item {
 	t.Helper()
 	item, err := model.NewLogin(title, "dev@example.com", "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)

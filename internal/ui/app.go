@@ -52,14 +52,15 @@ type app struct {
 	passwordChange  *masterPasswordView
 	deletingVault   bool
 
-	filter       map[string]*vaultFilterOptions
-	audit        *PasswordAudit
-	detailCancel context.CancelFunc
-	codesCancel  context.CancelFunc
-	codesView    *codesView
-	sshEditor    *SSHKeyEditor
-	autoLock     *backgroundAutoLock
-	detailClear  func()
+	filter        map[string]*vaultFilterOptions
+	audit         *PasswordAudit
+	detailCancel  context.CancelFunc
+	codesCancel   context.CancelFunc
+	codesView     *codesView
+	preparedCodes *codesView
+	sshEditor     *SSHKeyEditor
+	autoLock      *backgroundAutoLock
+	detailClear   func()
 
 	attachmentBusy       bool
 	pendingLock          bool
@@ -499,8 +500,14 @@ func (a *app) lockAllVaults() {
 	a.win.SetContent(a.main)
 }
 
-// closeCodesView stops countdowns and clears transient TOTP values.
+// closeCodesView clears the codes and drops the view for the old vault.
 func (a *app) closeCodesView() {
+	a.hideCodesView()
+	a.preparedCodes = nil
+}
+
+// hideCodesView clears codes while keeping the list for the next visit.
+func (a *app) hideCodesView() {
 	if a.codesCancel != nil {
 		a.codesCancel()
 		a.codesCancel = nil

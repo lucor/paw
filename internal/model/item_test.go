@@ -9,6 +9,44 @@ import (
 	"go.lucor.dev/cxf"
 )
 
+func TestLoginTOTPStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		metadata string
+		want     TOTPStatus
+	}{
+		{
+			name:     "login with TOTP",
+			metadata: `{"name":"paw.pm/item","type":8,"hasTOTP":true}`,
+			want:     TOTPPresent,
+		},
+		{
+			name:     "login without TOTP",
+			metadata: `{"name":"paw.pm/item","type":8,"hasTOTP":false}`,
+			want:     TOTPAbsent,
+		},
+		{
+			name:     "login without a flag",
+			metadata: `{"name":"paw.pm/item","type":8}`,
+			want:     TOTPUnknown,
+		},
+		{
+			name:     "note without a flag",
+			metadata: `{"name":"paw.pm/item","type":2}`,
+			want:     TOTPAbsent,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := &cxf.Item{Extensions: []jsontext.Value{jsontext.Value(tt.metadata)}}
+			status, err := LoginTOTPStatus(summary)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, status)
+		})
+	}
+	_, err := LoginTOTPStatus(&cxf.Item{})
+	require.Error(t, err)
+}
+
 // TestItemJSONPreservesOpaqueData checks edits retain unknown CXF and Paw data.
 func TestItemJSONPreservesOpaqueData(t *testing.T) {
 	source := cxf.Item{

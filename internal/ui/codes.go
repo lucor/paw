@@ -9,22 +9,28 @@ import (
 	"log/slog"
 	"slices"
 	"time"
+	"weak"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/otp"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
-// codesEntry combines an item summary with its TOTP credential.
+// codesEntry holds a login summary and its code settings while Codes is open.
 type codesEntry struct {
 	Title, Username string
 	ItemID          string
 	Icon            fyne.Resource
 	Credential      cxf.TOTP
+	summary         *cxf.Item
+	requested       bool
+	needsCheck      bool
+	unavailable     bool
 }
 
 type codeEntryOpener interface {
@@ -36,158 +42,333 @@ type loginCodesStore interface {
 	SaveLoginTOTPStatuses(*model.Vault, storage.LoginCodes) error
 }
 
-const codesActivityDelay = 200 * time.Millisecond
-
-// setCodesVisible opens the active vault's codes or clears the previous view.
+// setCodesVisible starts or stops loading codes for the current page.
 func (a *app) setCodesVisible(visible bool) fyne.CanvasObject {
-	a.closeCodesView()
 	if !visible {
+		a.hideCodesView()
 		return nil
 	}
 	return a.openCodes(a.storage)
 }
 
-func (a *app) openCodes(store loginCodesStore) fyne.CanvasObject {
+// prepareCodesView builds the list from summaries without opening login files.
+func (a *app) prepareCodesView() {
 	vault := a.vault
-	if vault == nil || len(vault.Accounts) != 1 || len(vault.Accounts[0].Items) == 0 {
-		return newCodesView(context.Background(), nil, nil).View
-	}
-	// Storage replaces summaries on commit. Capture the current account and item
-	// slices before allowing navigation and other vault operations to resume.
-	snapshot := *vault
-	snapshot.Accounts = slices.Clone(vault.Accounts)
-	snapshot.Accounts[0].Items = slices.Clone(vault.Accounts[0].Items)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	activity := widget.NewActivity()
-	loading := container.NewVBox(activity, newText("Loading verification codes…", bodyStyle))
-	loading.Hide()
-	page := container.NewStack(container.NewBorder(
-		newText("Verification codes", headingStyle), nil, nil, nil, container.NewCenter(loading),
-	))
-	delay := time.AfterFunc(codesActivityDelay, func() {
-		fyne.Do(func() {
-			if ctx.Err() == nil && a.codesView == nil {
-				loading.Show()
-				activity.Start()
+	view := &codesView{opener: a}
+	if vault != nil && len(vault.Accounts) == 1 {
+		for _, summary := range vault.Accounts[0].Items {
+			status, err := model.LoginTOTPStatus(&summary)
+			if err != nil || status == model.TOTPAbsent {
+				continue
 			}
-		})
-	})
-	a.codesCancel = func() {
-		cancel()
-		delay.Stop()
-		activity.Stop()
-	}
-	go func() {
-		result, err := store.LoadLoginCodes(ctx, &snapshot)
-		delay.Stop()
-		if ctx.Err() != nil {
-			return
+			entry := newCodesEntry(summary)
+			entry.summary = &summary
+			entry.needsCheck = status == model.TOTPUnknown
+			view.entries = append(view.entries, entry)
 		}
-		if err != nil {
-			slog.Warn("could not load all login codes", "component", "ui", "error", err)
-		}
-		entries := makeCodesEntries(result.Codes)
-		fyne.Do(func() {
-			if ctx.Err() != nil || a.vault != vault {
-				return
-			}
-			activity.Stop()
-			a.codesCancel = cancel
-			a.codesView = newCodesView(ctx, entries, a)
-			page.Objects = []fyne.CanvasObject{a.codesView.View}
-			page.Refresh()
-			// Publish legacy flags on the same thread that owns the live vault.
-			if err := store.SaveLoginTOTPStatuses(vault, result); err != nil {
-				slog.Warn("could not save login TOTP statuses", "component", "ui", "error", err)
-			}
-		})
-	}()
-	return page
+	}
+	view.build()
+	// Let Fyne measure the list before the user opens Codes.
+	view.View.MinSize()
+	a.preparedCodes = view
 }
 
-func makeCodesEntries(logins []storage.LoginCode) []codesEntry {
-	entries := make([]codesEntry, 0, len(logins))
-	for _, login := range logins {
-		username := login.Credential.Username
-		if username == "" && login.Summary.Subtitle != nil {
-			username = *login.Summary.Subtitle
-		}
-		entries = append(entries, codesEntry{
-			Title:      login.Summary.Title,
-			Username:   username,
-			ItemID:     login.Summary.ID,
-			Icon:       summaryIcon(&login.Summary),
-			Credential: login.Credential,
-		})
+func (a *app) openCodes(store loginCodesStore) fyne.CanvasObject {
+	if a.codesView != nil {
+		return a.codesView.View
 	}
-	return entries
+	if a.preparedCodes == nil {
+		a.prepareCodesView()
+	}
+	view := a.preparedCodes
+	a.codesView = view
+	view.closed = false
+	if len(view.entries) > 0 {
+		vault := a.vault
+		// The reader replaces the item list with one batch at a time.
+		// Copy the account slice so it cannot change the live vault.
+		snapshot := *vault
+		snapshot.Accounts = slices.Clone(vault.Accounts)
+		ctx, cancel := context.WithCancel(context.Background())
+		a.codesCancel = cancel
+		view.requests = make(chan cxf.Item, len(view.entries))
+		go view.loadVisible(ctx, store, vault, snapshot, view.requests)
+		go view.run(ctx)
+	}
+	return view.View
+}
+
+func newCodesEntry(summary cxf.Item) codesEntry {
+	entry := codesEntry{
+		Title:  summary.Title,
+		ItemID: summary.ID,
+		Icon:   summaryIcon(&summary),
+	}
+	if summary.Subtitle != nil {
+		entry.Username = *summary.Subtitle
+	}
+	return entry
+}
+
+func (entry *codesEntry) username() string {
+	if entry.Credential.Username != "" {
+		return entry.Credential.Username
+	}
+	return entry.Username
 }
 
 // codesView displays the TOTP credentials belonging to the active vault.
 type codesView struct {
 	entries  []codesEntry
-	displays []*TOTPDisplay
+	rows     []weak.Pointer[codeRow]
 	View     fyne.CanvasObject
+	list     *widget.List
 	opener   codeEntryOpener
+	closed   bool
+	requests chan cxf.Item
+	count    *widget.Label
+	body     *fyne.Container
 }
 
-// newCodesView creates a scrollable, compact list of verification codes.
+func validCodeCredential(credential cxf.TOTP) bool {
+	if totpHasher(credential) == nil || credential.Digits < otp.MinDigits || credential.Digits > otp.MaxDigits {
+		return false
+	}
+	_, err := otp.DecodeBase32Secret(credential.Secret)
+	return err == nil
+}
+
+// newCodesView builds a list using codes that are already loaded.
 func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpener) *codesView {
-	view := &codesView{entries: entries, opener: opener}
-	objects := []fyne.CanvasObject{}
-	for index := range view.entries {
-		entry := &view.entries[index]
-		display, ok := newTOTPDisplay(entry.Credential)
-		if !ok {
-			continue
+	view := &codesView{opener: opener}
+	for _, entry := range entries {
+		if validCodeCredential(entry.Credential) {
+			view.entries = append(view.entries, entry)
 		}
-		if len(view.displays) > 0 {
-			objects = append(objects, widget.NewSeparator())
-		}
-		view.displays = append(view.displays, display)
-		icon := entry.Icon
-		if icon == nil {
-			icon = icons.Login
-		}
-		header := NewActionRow(entry.Title, entry.Username, icon, func() {
-			if view.opener != nil {
-				view.opener.openCodeEntry(entry.ItemID)
-			}
-		})
-		header.SetLeadingObject(newLoginListIconFrame(entry.Title, icon))
-		header.SetFlat(true)
-		row := container.NewVBox(header, display.View())
-		objects = append(objects, row)
 	}
-	var content fyne.CanvasObject
-	if len(view.displays) == 0 {
-		emptyTitle := newText("No verification codes", headingStyle)
-		emptyTitle.Alignment = fyne.TextAlignCenter
-		emptyDescription := newText("Verification codes from your login items will appear here.", captionStyle)
-		emptyDescription.Alignment = fyne.TextAlignCenter
-		empty := container.NewVBox(emptyTitle, emptyDescription)
-		content = container.NewCenter(empty)
-	} else {
-		content = container.NewVScroll(container.NewVBox(objects...))
-	}
-	count := newText(codeCountLabel(len(view.displays)), bodyStyle)
-	count.Wrapping = fyne.TextWrapOff
-	heading := container.NewBorder(nil, nil, newText("Verification codes", headingStyle), count, nil)
-	view.View = container.NewBorder(heading, nil, nil, nil, content)
-	if len(view.displays) > 0 {
+	view.build()
+	if len(view.entries) > 0 {
 		go view.run(ctx)
 	}
 	return view
 }
 
-// Clear removes transient code values and TOTP secrets held by the view.
-func (v *codesView) Clear() {
-	for index := range v.entries {
-		v.entries[index].Credential.Secret = ""
+func (v *codesView) build() {
+	v.list = widget.NewList(func() int { return len(v.entries) }, v.createRow, v.bindRow)
+	v.list.OnSelected = func(index widget.ListItemID) {
+		v.list.Unselect(index)
+		v.openRow(index)
 	}
-	for _, display := range v.displays {
-		display.Clear()
+	v.count = newText("", bodyStyle)
+	v.count.Wrapping = fyne.TextWrapOff
+	heading := container.NewBorder(nil, nil, newText("Verification codes", headingStyle), v.count, nil)
+	v.body = container.NewStack()
+	v.View = container.NewBorder(heading, nil, nil, nil, v.body)
+	v.updateContent()
+}
+
+func (v *codesView) updateContent() {
+	// A login with a missing flag counts only after we find its code.
+	count := 0
+	for _, entry := range v.entries {
+		if !entry.needsCheck {
+			count++
+		}
+	}
+	v.count.SetText(codeCountLabel(count))
+	if len(v.entries) > 0 {
+		v.body.Objects = []fyne.CanvasObject{v.list}
+	} else {
+		title := newText("No verification codes", headingStyle)
+		title.Alignment = fyne.TextAlignCenter
+		description := newText("Verification codes from your login items will appear here.", captionStyle)
+		description.Alignment = fyne.TextAlignCenter
+		v.body.Objects = []fyne.CanvasObject{container.NewCenter(container.NewVBox(title, description))}
+	}
+	v.body.Refresh()
+}
+
+// codeRow uses the same widgets when it shows a different login.
+type codeRow struct {
+	widget.BaseWidget
+	header  *ActionRow
+	preview *iconPreview
+	display *TOTPDisplay
+	content fyne.CanvasObject
+	index   widget.ListItemID
+	itemID  string
+}
+
+func (r *codeRow) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(r.content)
+}
+
+func (v *codesView) createRow() fyne.CanvasObject {
+	row := &codeRow{
+		preview: newLoginIconPreview("", icons.Login, pawSize(pawSizeNameListIcon)),
+		display: newTOTPDisplayWidgets(),
+		index:   -1,
+	}
+	row.header = NewActionRow("Login", " ", icons.Login, func() { v.openRow(row.index) })
+	row.header.SetLeadingObject(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIconFrame)), row.preview))
+	row.header.SetFlat(true)
+	row.content = container.NewVBox(row.header, row.display.View())
+	row.ExtendBaseWidget(row)
+	return row
+}
+
+func (v *codesView) bindRow(index widget.ListItemID, object fyne.CanvasObject) {
+	row := object.(*codeRow)
+	if v.closed {
+		return
+	}
+	entry := &v.entries[index]
+	// The same row can need a new code after the user returns to this page.
+	if entry.summary != nil && !entry.requested && v.requests != nil {
+		v.requests <- *entry.summary
+		entry.requested = true
+	}
+	row.header.detail.SetText(entry.username())
+	if row.index == index && row.itemID == entry.ItemID {
+		return
+	}
+	if row.index < 0 {
+		// Keep track of rows to update and clear their codes.
+		// Fyne can still free rows it no longer uses.
+		v.rows = append(v.rows, weak.Make(row))
+	}
+	row.index = index
+	row.itemID = entry.ItemID
+	row.header.title.SetText(entry.Title)
+	favicon, _ := entry.Icon.(*model.Favicon)
+	row.preview.SetLogin(entry.Title, favicon)
+	row.showCode(entry)
+	row.content.Refresh()
+}
+
+func (row *codeRow) showCode(entry *codesEntry) {
+	row.display.Clear()
+	if entry.Credential.Secret != "" {
+		row.display.settings = entry.Credential
+		row.display.Update()
+		row.display.copy.Enable()
+		return
+	}
+	row.display.copy.Disable()
+	if entry.unavailable {
+		row.display.code.SetText("Unavailable")
+	} else {
+		row.display.code.SetText("…")
+	}
+}
+
+func (v *codesView) loadVisible(ctx context.Context, store loginCodesStore, vault *model.Vault, snapshot model.Vault, requests <-chan cxf.Item) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case summary := <-requests:
+			if ctx.Err() != nil {
+				return
+			}
+			summaries := []cxf.Item{summary}
+			// Read rows that Fyne showed together in one storage call.
+			for range len(requests) {
+				summaries = append(summaries, <-requests)
+			}
+			snapshot.Accounts[0].Items = summaries
+			result, err := store.LoadLoginCodes(ctx, &snapshot)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				slog.Warn("could not load all visible login codes", "component", "ui")
+			}
+			fyne.DoAndWait(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				v.applyCodes(summaries, result.Codes)
+				if err := store.SaveLoginTOTPStatuses(vault, result); err != nil {
+					slog.Warn("could not save login TOTP statuses", "component", "ui", "error", err)
+				}
+			})
+		}
+	}
+}
+
+func (v *codesView) applyCodes(summaries []cxf.Item, codes []storage.LoginCode) {
+	// An item can be read successfully without having a code.
+	loaded := make(map[string]codesEntry, len(summaries))
+	for _, summary := range summaries {
+		loaded[summary.ID] = codesEntry{}
+	}
+	for _, code := range codes {
+		if validCodeCredential(code.Credential) {
+			loaded[code.Summary.ID] = codesEntry{Credential: code.Credential}
+		}
+	}
+	changed := false
+	entries := v.entries[:0]
+	for _, entry := range v.entries {
+		result, found := loaded[entry.ItemID]
+		if found {
+			available := result.Credential.Secret != ""
+			if entry.needsCheck {
+				changed = true
+				if !available {
+					continue
+				}
+				entry.needsCheck = false
+			}
+			entry.unavailable = !available
+			if available {
+				entry.Credential = result.Credential
+			}
+			loaded[entry.ItemID] = entry
+		}
+		entries = append(entries, entry)
+	}
+	clear(v.entries[len(entries):])
+	v.entries = entries
+	for _, pointer := range v.rows {
+		row := pointer.Value()
+		if row == nil {
+			continue
+		}
+		entry := loaded[row.itemID]
+		if entry.ItemID != "" {
+			row.header.detail.SetText(entry.username())
+			row.showCode(&entry)
+			row.content.Refresh()
+		}
+	}
+	if changed {
+		v.updateContent()
+	}
+}
+
+func (v *codesView) openRow(index widget.ListItemID) {
+	if !v.closed && index >= 0 && v.opener != nil {
+		v.opener.openCodeEntry(v.entries[index].ItemID)
+	}
+}
+
+// Clear removes code values and secrets so the list can be shown again safely.
+func (v *codesView) Clear() {
+	v.closed = true
+	v.requests = nil
+	for index := range v.entries {
+		entry := &v.entries[index]
+		entry.Credential = cxf.TOTP{}
+		entry.requested = false
+		entry.unavailable = false
+	}
+	for _, pointer := range v.rows {
+		if row := pointer.Value(); row != nil {
+			row.header.detail.SetText("")
+			row.showCode(&codesEntry{})
+		}
 	}
 }
 
@@ -199,15 +380,24 @@ func (v *codesView) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			fyne.Do(func() {
+			fyne.DoAndWait(func() {
 				if ctx.Err() == nil {
-					for _, display := range v.displays {
-						display.Update()
-					}
+					v.updateDisplays(time.Now())
 				}
 			})
 		}
 	}
+}
+
+func (v *codesView) updateDisplays(now time.Time) {
+	live := v.rows[:0]
+	for _, pointer := range v.rows {
+		if row := pointer.Value(); row != nil {
+			row.display.updateAt(now)
+			live = append(live, pointer)
+		}
+	}
+	v.rows = live
 }
 
 func codeCountLabel(count int) string {
