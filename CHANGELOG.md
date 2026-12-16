@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - feat(cli,ui): support multiple login website URLs
 - feat(cli,ui): add Wi-Fi item support #18
+- feat(ui): show centered initials for logins without a favicon and offer 12 colors for login initials and vault appearance
 
 ### Fixed
 

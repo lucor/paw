@@ -24,7 +24,7 @@ func summaryIcon(item *cxf.Item) fyne.Resource {
 				Name    string         `json:"name"`
 				Favicon *model.Favicon `json:"favicon"`
 			}
-			if json.Unmarshal(raw, &extension) == nil && extension.Name == "paw.pm/item" && extension.Favicon != nil && len(extension.Favicon.Data) > 0 {
+			if json.Unmarshal(raw, &extension) == nil && extension.Name == "paw.pm/item" && extension.Favicon.HasData() {
 				return extension.Favicon
 			}
 		}

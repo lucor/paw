@@ -147,6 +147,18 @@ func TestHistoricalItemDetailReusesSupportedItemPresentation(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(clear)
 			window.SetContent(view)
+			if kind == "login" {
+				var preview *iconPreview
+				for _, object := range test.LaidOutObjects(view) {
+					if candidate, ok := object.(*iconPreview); ok {
+						preview = candidate
+						break
+					}
+				}
+				require.NotNil(t, preview)
+				require.NotNil(t, preview.initial)
+				require.Equal(t, "G", preview.initial.Text)
+			}
 			texts := auditTexts(view)
 			historyContext := "History · " + formatDetailTimestamp(capturedAt)
 			require.Contains(t, strings.Join(texts, "\n"), historyContext)

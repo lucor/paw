@@ -25,6 +25,11 @@ type Favicon struct {
 	Format string `json:"format,omitempty"`
 }
 
+// HasData reports whether the favicon contains image data.
+func (f *Favicon) HasData() bool {
+	return f != nil && len(f.Data) > 0
+}
+
 // Name returns the unique name of this resource, usually matching the host name it
 // was downloaded from.
 func (f *Favicon) Name() string {

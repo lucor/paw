@@ -15,13 +15,14 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
 func auditFixture() AuditResult {
 	return AuditResult{Passwords: 3, ExposedChecked: 3, LocalComplete: true, Findings: []AuditFinding{
-		{AuditEntry: AuditEntry{ID: "github", Title: "GitHub", Subtitle: "dev@example.com", Icon: icons.Login}, Score: 0, ReuseCount: 2, ReuseGroup: 1, Exposed: true, ExposedCount: 12450},
-		{AuditEntry: AuditEntry{ID: "forum", Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, Score: 1, ReuseCount: 2, ReuseGroup: 1},
+		{AuditEntry: AuditEntry{ID: "github", Type: model.LoginItemType, Title: "GitHub", Subtitle: "dev@example.com", Icon: icons.Login}, Score: 0, ReuseCount: 2, ReuseGroup: 1, Exposed: true, ExposedCount: 12450},
+		{AuditEntry: AuditEntry{ID: "forum", Type: model.LoginItemType, Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, Score: 1, ReuseCount: 2, ReuseGroup: 1},
 	}}
 }
 
@@ -64,15 +65,15 @@ func TestPasswordAuditGolden(t *testing.T) {
 					}
 					if state == "exposed-findings" {
 						a.result.Findings = append(a.result.Findings,
-							AuditFinding{AuditEntry: AuditEntry{ID: "forum", Title: "Old Forum", Subtitle: "user@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 832},
-							AuditFinding{AuditEntry: AuditEntry{ID: "shop", Title: "Shopping Account", Subtitle: "shop@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 3},
+							AuditFinding{AuditEntry: AuditEntry{ID: "forum", Type: model.LoginItemType, Title: "Old Forum", Subtitle: "user@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 832},
+							AuditFinding{AuditEntry: AuditEntry{ID: "shop", Type: model.LoginItemType, Title: "Shopping Account", Subtitle: "shop@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 3},
 						)
 						a.showFindings("exposed")
 					}
 					if state == "reused-findings" {
 						a.result.Findings = append(a.result.Findings,
-							AuditFinding{AuditEntry: AuditEntry{ID: "gitlab", Title: "GitLab", Subtitle: "dev@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
-							AuditFinding{AuditEntry: AuditEntry{ID: "old-forum", Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
+							AuditFinding{AuditEntry: AuditEntry{ID: "gitlab", Type: model.LoginItemType, Title: "GitLab", Subtitle: "dev@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
+							AuditFinding{AuditEntry: AuditEntry{ID: "old-forum", Type: model.LoginItemType, Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
 						)
 						a.showFindings("reused")
 					}
@@ -269,7 +270,7 @@ func TestPasswordAuditFindingsBackAndClose(t *testing.T) {
 	a.result = auditFixture()
 	a.hasResult = true
 	for i := 0; i < 30; i++ {
-		a.result.Findings = append(a.result.Findings, AuditFinding{AuditEntry: AuditEntry{ID: fmt.Sprint(i), Title: "Service", Icon: icons.Login}, Score: 0})
+		a.result.Findings = append(a.result.Findings, AuditFinding{AuditEntry: AuditEntry{ID: fmt.Sprint(i), Type: model.LoginItemType, Title: "Service", Icon: icons.Login}, Score: 0})
 	}
 	a.showFindings("weak")
 	window.SetContent(a.View)
@@ -462,8 +463,8 @@ func TestWeakFindingsUseSharedStrengthIndicatorAndOpenItems(t *testing.T) {
 	})
 	a.hasResult = true
 	a.result.Findings = []AuditFinding{
-		{AuditEntry: AuditEntry{ID: "weak", Title: "Weak", Subtitle: "very.long.username@example-company.test", Icon: icons.Login}, Score: 0},
-		{AuditEntry: AuditEntry{ID: "very-weak", Title: "No username", Icon: icons.Login}, Score: 1},
+		{AuditEntry: AuditEntry{ID: "weak", Type: model.LoginItemType, Title: "Weak", Subtitle: "very.long.username@example-company.test", Icon: icons.Login}, Score: 0},
+		{AuditEntry: AuditEntry{ID: "very-weak", Type: model.LoginItemType, Title: "No username", Icon: icons.Login}, Score: 1},
 	}
 	a.showFindings("weak")
 	window.SetContent(a.View)
@@ -584,8 +585,8 @@ func TestReusedPasswordGroupsUseOpenAccordionWithExistingRows(t *testing.T) {
 	})
 	a.result = auditFixture()
 	a.result.Findings = append(a.result.Findings,
-		AuditFinding{AuditEntry: AuditEntry{ID: "third", Title: "Third", Icon: icons.Login}, Score: 4, ReuseCount: 2, ReuseGroup: 2},
-		AuditFinding{AuditEntry: AuditEntry{ID: "fourth", Title: "Fourth", Icon: icons.Login}, Score: 4, ReuseCount: 2, ReuseGroup: 2},
+		AuditFinding{AuditEntry: AuditEntry{ID: "third", Type: model.LoginItemType, Title: "Third", Icon: icons.Login}, Score: 4, ReuseCount: 2, ReuseGroup: 2},
+		AuditFinding{AuditEntry: AuditEntry{ID: "fourth", Type: model.LoginItemType, Title: "Fourth", Icon: icons.Login}, Score: 4, ReuseCount: 2, ReuseGroup: 2},
 	)
 	a.showFindings("reused")
 	window.SetContent(a.View)
@@ -628,8 +629,8 @@ func TestReusedPasswordAccordionFitsNarrowViewWithoutHorizontalScroll(t *testing
 		Back: func() {},
 	})
 	a.result.Findings = []AuditFinding{
-		{AuditEntry: AuditEntry{ID: "first", Title: strings.Repeat("Long service title ", 5), Subtitle: strings.Repeat("long.username@example.test ", 4), Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},
-		{AuditEntry: AuditEntry{ID: "second", Title: "Second", Subtitle: "user@example.test", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},
+		{AuditEntry: AuditEntry{ID: "first", Type: model.LoginItemType, Title: strings.Repeat("Long service title ", 5), Subtitle: strings.Repeat("long.username@example.test ", 4), Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},
+		{AuditEntry: AuditEntry{ID: "second", Type: model.LoginItemType, Title: "Second", Subtitle: "user@example.test", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 1},
 	}
 	a.showFindings("reused")
 	window.SetContent(a.View)

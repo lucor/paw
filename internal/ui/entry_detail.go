@@ -62,10 +62,7 @@ func newEntryDetailWithClear(
 	var resource fyne.Resource
 	switch item.Metadata.Type {
 	case model.LoginItemType:
-		resource = icons.Globe
-		if item.Metadata.Favicon != nil && len(item.Metadata.Favicon.Data) > 0 {
-			resource = item.Metadata.Favicon
-		}
+		// The Login preview is built from its title and favicon below.
 	case model.PasswordItemType:
 		resource = icons.Password
 	case model.NoteItemType:
@@ -195,7 +192,13 @@ func newEntryDetailWithClear(
 	backButton.Importance = widget.LowImportance
 	title := newText(item.Title, titleStyle)
 	title.Truncation = fyne.TextTruncateEllipsis
-	headerTitle := container.NewBorder(nil, nil, container.NewPadded(newEntryIcon(resource)), nil, title)
+	var entryPreview fyne.CanvasObject
+	if item.Metadata.Type == model.LoginItemType {
+		entryPreview = newLoginIconPreview(item.Title, item.Metadata.Favicon, pawSize(pawSizeNameDetailIcon))
+	} else {
+		entryPreview = newIconPreview(resource)
+	}
+	headerTitle := container.NewBorder(nil, nil, container.NewPadded(newEntryIconPreview(entryPreview)), nil, title)
 	var trailing fyne.CanvasObject
 	if options.Historical {
 		restoreButton := widget.NewButton("Restore", options.Restore)

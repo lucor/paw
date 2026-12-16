@@ -119,42 +119,15 @@ type vaultIconColors struct {
 	background color.Color
 }
 
-type vaultColorPalette struct {
-	backgroundLight color.NRGBA
-	backgroundDark  color.NRGBA
-}
-
-var vaultIconPalettes = map[string]vaultColorPalette{
-	"gray":   {backgroundLight: hexColor(0xE2E8F0), backgroundDark: hexColor(0x273342)},
-	"blue":   {backgroundLight: hexColor(0xDBEAFE), backgroundDark: hexColor(0x1E3A5F)},
-	"green":  {backgroundLight: hexColor(0xDCFCE7), backgroundDark: hexColor(0x173B2A)},
-	"purple": {backgroundLight: hexColor(0xF3E8FF), backgroundDark: hexColor(0x3B2453)},
-	"orange": {backgroundLight: hexColor(0xFFEDD5), backgroundDark: hexColor(0x4A2C16)},
-	"red":    {backgroundLight: hexColor(0xFEE2E2), backgroundDark: hexColor(0x4B2424)},
-}
-
-func hexColor(value uint32) color.NRGBA {
-	return color.NRGBA{R: uint8(value >> 16), G: uint8(value >> 8), B: uint8(value), A: 255}
-}
-
 func vaultIconPalette(id string, variant fyne.ThemeVariant, activeTheme fyne.Theme) vaultIconColors {
 	if id == "none" {
 		return vaultIconColors{background: activeTheme.Color(theme.ColorNameInputBackground, variant)}
 	}
-	palette, ok := vaultIconPalettes[id]
+	palette, ok := uiColorPaletteByID(id)
 	if !ok {
 		return vaultIconPalette("none", variant, activeTheme)
 	}
-	if isDarkVaultTheme(activeTheme, variant) {
-		return vaultIconColors{background: palette.backgroundDark}
-	}
-	return vaultIconColors{background: palette.backgroundLight}
-}
-
-func isDarkVaultTheme(activeTheme fyne.Theme, variant fyne.ThemeVariant) bool {
-	red, green, blue, _ := activeTheme.Color(theme.ColorNameForeground, variant).RGBA()
-	luminance := (299*uint64(red) + 587*uint64(green) + 114*uint64(blue)) / 1000
-	return luminance > 32767
+	return vaultIconColors{background: uiPaletteColor(palette, isDarkTheme(activeTheme, variant))}
 }
 
 func vaultIconResource(id string) fyne.Resource {

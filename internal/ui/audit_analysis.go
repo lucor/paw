@@ -23,6 +23,8 @@ import (
 type AuditEntry struct {
 	// ID is the stable vault item identifier.
 	ID string
+	// Type identifies the item category without relying on its icon resource.
+	Type model.ItemType
 	// Title is the display name shown in findings.
 	Title string
 	// Subtitle is the optional secondary item label.
@@ -162,13 +164,13 @@ func (a *PasswordAuditor) Run(ctx context.Context, progress chan<- AuditProgress
 		// Reuse HIBP's SHA-1 digest for grouping; do not retain plaintext for remote checks.
 		hash := sha1.Sum([]byte(password))
 		counts[hash]++
-		entry := AuditEntry{ID: summary.ID, Title: summary.Title, Icon: icons.Password}
+		entry := AuditEntry{ID: summary.ID, Type: kind, Title: summary.Title, Icon: icons.Password}
 		if summary.Subtitle != nil {
 			entry.Subtitle = *summary.Subtitle
 		}
 		if kind == model.LoginItemType {
 			entry.Icon = icons.Login
-			if item.Metadata.Favicon != nil {
+			if item.Metadata.Favicon.HasData() {
 				entry.Icon = item.Metadata.Favicon
 			}
 		}

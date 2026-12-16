@@ -250,6 +250,7 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	listOptions.Entries[0].Icon = githubFavicon
 	list := NewEntryList(listOptions)
 	capture("entry-list", list)
+	captureAt("login-initials", screenshotLoginInitials(), fyne.NewSize(400, 120))
 	captureAt("entry-list-narrow", list, fyne.NewSize(320, 540))
 	emptyVaultOptions := screenshotEntryListFixture()
 	emptyVaultOptions.Entries = nil
@@ -506,11 +507,8 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	if err != nil {
 		return err
 	}
-	vault, err := model.NewVault(key, "Personal")
+	vault, err := backupStore.CreateVaultWithKey("Personal", key, model.DefaultVaultAppearance())
 	if err != nil {
-		return err
-	}
-	if err := backupStore.UpdateVaultIdentity(vault, "Personal", model.DefaultVaultAppearance()); err != nil {
 		return err
 	}
 	backupFlow.review(backup, "")
@@ -603,18 +601,33 @@ func newPilotAudit(state string) *PasswordAudit {
 		audit.showFindings("weak")
 	} else if state == "exposed-findings" {
 		audit.result.Findings = append(audit.result.Findings,
-			AuditFinding{AuditEntry: AuditEntry{ID: "forum", Title: "Old Forum", Subtitle: "user@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 832},
-			AuditFinding{AuditEntry: AuditEntry{ID: "shop", Title: "Shopping Account", Subtitle: "shop@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 3},
+			AuditFinding{AuditEntry: AuditEntry{ID: "forum", Type: model.LoginItemType, Title: "Old Forum", Subtitle: "user@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 832},
+			AuditFinding{AuditEntry: AuditEntry{ID: "shop", Type: model.LoginItemType, Title: "Shopping Account", Subtitle: "shop@example.com", Icon: icons.Login}, Exposed: true, ExposedCount: 3},
 		)
 		audit.showFindings("exposed")
 	} else if state == "reused-findings" {
 		audit.result.Findings = append(audit.result.Findings,
-			AuditFinding{AuditEntry: AuditEntry{ID: "gitlab", Title: "GitLab", Subtitle: "dev@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
-			AuditFinding{AuditEntry: AuditEntry{ID: "old-forum", Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
+			AuditFinding{AuditEntry: AuditEntry{ID: "gitlab", Type: model.LoginItemType, Title: "GitLab", Subtitle: "dev@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
+			AuditFinding{AuditEntry: AuditEntry{ID: "old-forum", Type: model.LoginItemType, Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, ReuseCount: 2, ReuseGroup: 2},
 		)
 		audit.showFindings("reused")
 	}
 	return audit
+}
+
+func screenshotLoginInitials() fyne.CanvasObject {
+	list := container.NewHBox()
+	detail := container.NewHBox()
+	for _, title := range []string{"Example", "Forum", "Atlas", "Mail", "Office", "Inbox", "École", "Åland", "GitHub"} {
+		var favicon fyne.Resource
+		if title == "GitHub" {
+			favicon = model.NewFavicon("github.com", screenshotFavicon, "png")
+		}
+		list.Add(newLoginListIconFrame(title, favicon))
+		preview := newLoginIconPreview(title, favicon, pawSize(pawSizeNameDetailIcon))
+		detail.Add(newEntryIconPreview(preview))
+	}
+	return container.NewVBox(container.NewHBox(widget.NewLabel("List"), list), container.NewHBox(widget.NewLabel("Detail"), detail))
 }
 
 func (g *screenshotGallery) capture(window fyne.Window, name string) {
@@ -733,8 +746,8 @@ func screenshotSSHDetailFixture() (*model.Item, error) {
 
 func screenshotAuditFixture() AuditResult {
 	return AuditResult{Passwords: 3, ExposedChecked: 3, LocalComplete: true, Findings: []AuditFinding{
-		{AuditEntry: AuditEntry{ID: "github", Title: "GitHub", Subtitle: "dev@example.com", Icon: icons.Login}, Score: 0, ReuseCount: 2, ReuseGroup: 1, Exposed: true, ExposedCount: 12450},
-		{AuditEntry: AuditEntry{ID: "forum", Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, Score: 1, ReuseCount: 2, ReuseGroup: 1},
+		{AuditEntry: AuditEntry{ID: "github", Type: model.LoginItemType, Title: "GitHub", Subtitle: "dev@example.com", Icon: icons.Login}, Score: 0, ReuseCount: 2, ReuseGroup: 1, Exposed: true, ExposedCount: 12450},
+		{AuditEntry: AuditEntry{ID: "forum", Type: model.LoginItemType, Title: "Old forum", Subtitle: "user@example.com", Icon: icons.Login}, Score: 1, ReuseCount: 2, ReuseGroup: 1},
 	}}
 }
 

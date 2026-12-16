@@ -51,13 +51,14 @@ func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpe
 		view.displays = append(view.displays, display)
 		icon := entry.Icon
 		if icon == nil {
-			icon = icons.Globe
+			icon = icons.Login
 		}
 		header := NewActionRow(entry.Title, entry.Username, icon, func() {
 			if view.opener != nil {
 				view.opener.openCodeEntry(entry.ItemID)
 			}
 		})
+		header.SetLeadingObject(newLoginListIconFrame(entry.Title, icon))
 		header.SetFlat(true)
 		row := container.NewVBox(header, display.View())
 		objects = append(objects, row)

@@ -16,6 +16,7 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"go.lucor.dev/zxcvbn"
 )
 
@@ -96,6 +97,29 @@ func TestPasswordAuditorDistinctItems(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "password")
 	require.NotContains(t, string(encoded), strong)
+}
+
+func TestPasswordAuditorRecordsLoginItemType(t *testing.T) {
+	auditor, store, _ := auditServiceFixture(t, "password")
+	login, err := model.NewLogin("GitHub", "dev@example.com", "login-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	login.Metadata.Favicon = &model.Favicon{Host: "github.com"}
+	summary, err := login.Summary()
+	require.NoError(t, err)
+	auditor.vault.Accounts[0].Items = append(auditor.vault.Accounts[0].Items, *summary)
+	store.items[login.ID] = login
+
+	result := auditor.Run(context.Background(), nil)
+
+	var finding AuditFinding
+	for _, candidate := range result.Findings {
+		if candidate.ID == login.ID {
+			finding = candidate
+			break
+		}
+	}
+	require.Equal(t, model.LoginItemType, finding.Type)
+	require.Equal(t, icons.Login, finding.Icon, "an empty stored favicon uses the generic Login icon")
 }
 
 func TestPasswordAuditorSkipsStrengthWhenEstimatorDisabled(t *testing.T) {

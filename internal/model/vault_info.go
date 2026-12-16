@@ -47,7 +47,8 @@ func isVaultAppearanceIcon(icon string) bool {
 
 func isVaultAppearanceColor(color string) bool {
 	switch color {
-	case "none", "gray", "blue", "green", "purple", "orange", "red":
+	case "none", "gray", "blue", "green", "purple", "orange", "red",
+		"teal", "pink", "yellow", "indigo", "cyan", "lime":
 		return true
 	default:
 		return false

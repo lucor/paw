@@ -19,10 +19,12 @@ import (
 
 // EntryRow contains the public summary displayed in the vault list.
 type EntryRow struct {
-	Title, Subtitle, Category string
-	Tags                      []string
-	Icon                      fyne.Resource
-	Open                      func()
+	Title    string
+	Subtitle string
+	Category string
+	Tags     []string
+	Icon     fyne.Resource
+	Open     func()
 }
 
 // EntryCategory describes a Paw-supported presentation category.
@@ -81,7 +83,7 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	}, func(id widget.ListItemID, object fyne.CanvasObject) {
 		entry := visible[id]
 		cell := object.(*fyne.Container)
-		cell.Objects[0] = newNavigationRowWithSubtitle(entry.Title, entry.Subtitle, navigationRowIcon(entry.Icon), func() { list.Select(id) })
+		cell.Objects[0] = newNavigationRowWithSubtitle(entry.Title, entry.Subtitle, entryRowIcon(entry), func() { list.Select(id) })
 		cell.Refresh()
 	})
 	list.HideSeparators = false
@@ -320,6 +322,14 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	refresh()
 	main := newSecondaryPage(vaultHeader, nil, content)
 	return container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), navigation), nil, nil, main)
+}
+
+// entryRowIcon returns a Login-aware icon for list entries and a category icon otherwise.
+func entryRowIcon(entry EntryRow) fyne.CanvasObject {
+	if entry.Category == string(EntryLogin) {
+		return newLoginNavigationIcon(entry.Title, entry.Icon)
+	}
+	return navigationRowIcon(entry.Icon)
 }
 
 func itemCountLabel(count int) string {

@@ -71,7 +71,7 @@ func (r *ActionRow) SetLeadingObject(object fyne.CanvasObject) {
 
 func (r *ActionRow) setLeadingResource(resource fyne.Resource) {
 	r.leading.SetResource(resource)
-	if favicon, ok := resource.(*model.Favicon); ok && len(favicon.Data) > 0 {
+	if favicon, _ := resource.(*model.Favicon); favicon.HasData() {
 		r.SetLeadingObject(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIconFrame)), newIconPreviewWithIconSize(favicon, pawSize(pawSizeNameListIcon))))
 		return
 	}

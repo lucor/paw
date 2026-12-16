@@ -15,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -463,7 +464,7 @@ func (a *PasswordAudit) showFindingRows(category string, rows []AuditFinding, ba
 			indicator.SetCompact()
 			indicator.SetScore(finding.Score)
 			cell := object.(*fyne.Container)
-			cell.Objects = []fyne.CanvasObject{newNavigationRowWithContent(finding.Title, indicator, navigationRowIcon(finding.Icon), icons.Next, func() { list.Select(id) })}
+			cell.Objects = []fyne.CanvasObject{newNavigationRowWithContent(finding.Title, indicator, auditFindingIcon(finding), icons.Next, func() { list.Select(id) })}
 			cell.Refresh()
 			list.SetItemHeight(id, cell.MinSize().Height)
 			return
@@ -472,13 +473,16 @@ func (a *PasswordAudit) showFindingRows(category string, rows []AuditFinding, ba
 		if category == "exposed" {
 			detail = "Seen " + formatAuditOccurrences(finding.ExposedCount) + " times"
 			cell := object.(*fyne.Container)
-			cell.Objects = []fyne.CanvasObject{newNavigationRowWithSubtitle(finding.Title, detail, navigationRowIcon(finding.Icon), func() { list.Select(id) })}
+			cell.Objects = []fyne.CanvasObject{newNavigationRowWithSubtitle(finding.Title, detail, auditFindingIcon(finding), func() { list.Select(id) })}
 			cell.Refresh()
 			list.SetItemHeight(id, cell.MinSize().Height)
 			return
 		}
 		row := object.(*fyne.Container).Objects[0].(*ActionRow)
 		row.SetContent(finding.Title, detail, finding.Icon)
+		if finding.Type == model.LoginItemType {
+			row.SetLeadingObject(newLoginListIconFrame(finding.Title, finding.Icon))
+		}
 		if indicator, ok := row.supplemental.(*PasswordStrengthIndicator); ok {
 			if category == "weak" {
 				indicator.SetScore(finding.Score)
@@ -553,7 +557,7 @@ func (a *PasswordAudit) showReusedFindings(rows []AuditFinding) {
 	for index, group := range groups {
 		members := make([]fyne.CanvasObject, 0, len(group.members)*2-1)
 		for memberIndex, finding := range group.members {
-			row := newNavigationRow(finding.Title, navigationRowIcon(finding.Icon), func() {
+			row := newNavigationRow(finding.Title, auditFindingIcon(finding), func() {
 				if !a.closed {
 					a.open(finding.ID)
 				}
@@ -592,6 +596,14 @@ func (a *PasswordAudit) showReusedFindings(rows []AuditFinding) {
 		a.show(a.View)
 	}
 	a.returnToFindings = restore
+}
+
+// auditFindingIcon returns a Login-aware icon for Login findings and a category icon otherwise.
+func auditFindingIcon(finding AuditFinding) fyne.CanvasObject {
+	if finding.Type == model.LoginItemType {
+		return newLoginNavigationIcon(finding.Title, finding.Icon)
+	}
+	return navigationRowIcon(finding.Icon)
 }
 
 // DetailBack returns the existing findings view with its list position intact.

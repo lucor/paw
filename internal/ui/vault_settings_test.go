@@ -477,7 +477,7 @@ func TestVaultIdentityEditorSavesSelectedAppearanceAndRejectsBlankName(t *testin
 			}
 			for _, object := range test.LaidOutObjects(appearanceView) {
 				circle, ok := object.(*canvas.Circle)
-				if ok && circle.FillColor == selectedVaultColor("green") {
+				if ok && circle.FillColor == selectedVaultColor("lime") {
 					position := app.Driver().AbsolutePositionForObject(circle).Add(fyne.NewPos(circle.Size().Width/2, circle.Size().Height/2))
 					test.TapCanvas(window.Canvas(), position)
 					break
@@ -493,7 +493,7 @@ func TestVaultIdentityEditorSavesSelectedAppearanceAndRejectsBlankName(t *testin
 			require.Equal(t, "Work", findVaultIdentityName(t, identityView).Text)
 			test.Tap(findVaultIdentitySave(t, identityView))
 			require.Equal(t, "Work", savedName)
-			require.Equal(t, model.VaultAppearance{Icon: "briefcase-business", Color: "green"}, savedAppearance)
+			require.Equal(t, model.VaultAppearance{Icon: "briefcase-business", Color: "lime"}, savedAppearance)
 		})
 	}
 }

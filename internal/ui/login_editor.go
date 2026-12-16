@@ -117,7 +117,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 		downloadFavicon:  favicon.Download,
 		TOTPSecret:       widget.NewPasswordEntry(),
 		Notes:            widget.NewMultiLineEntry(),
-		favicon:          newIconPreview(icons.Globe),
+		favicon:          newIconPreview(icons.Login),
 		titleError:       newErrorText(""),
 		websiteError:     newErrorText(""),
 		totpError:        newErrorText(""),
@@ -164,14 +164,14 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 	website := editor.primaryWebsite()
 	editor.primaryWebsiteURL = website
 	editor.primaryWebsiteHost = model.LoginWebsiteHostname(website)
-	if item.Metadata.Favicon != nil && len(item.Metadata.Favicon.Data) > 0 {
+	if item.Metadata.Favicon.HasData() {
 		loginURL := paw.NewLoginURL()
 		if loginURL.Set(website) == nil && strings.EqualFold(item.Metadata.Favicon.Host, loginURL.URL().Hostname()) {
 			previewFavicon = item.Metadata.Favicon
 		}
 	}
 	editor.faviconValue = previewFavicon
-	editor.favicon.SetFavicon(previewFavicon)
+	editor.favicon.SetLogin(editor.Title.Text, previewFavicon)
 	editor.titleError.Hide()
 	editor.websiteError.Hide()
 	editor.totpError.Hide()
@@ -182,6 +182,7 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 		passwordMode: editor.PasswordSpec.Mode, passwordLength: editor.PasswordSpec.Length, passwordFormat: editor.PasswordSpec.Format,
 	}
 	editor.Title.OnChanged = func(value string) {
+		editor.favicon.SetLogin(value, editor.faviconValue)
 		updateTitleSaveButton(editor.SaveButton, value)
 		if editor.titleError.Visible() && model.ValidateItemTitle(value) == nil {
 			editor.titleError.Hide()
@@ -405,11 +406,11 @@ func (e *LoginEditor) updateWebsitePreview(download bool) {
 	if !strings.EqualFold(host, e.primaryWebsiteHost) {
 		e.primaryWebsiteHost = host
 		e.faviconValue = nil
-		if e.item.Metadata.Favicon != nil && host != "" && strings.EqualFold(host, e.item.Metadata.Favicon.Host) {
+		if e.item.Metadata.Favicon.HasData() && host != "" && strings.EqualFold(host, e.item.Metadata.Favicon.Host) {
 			e.faviconValue = e.item.Metadata.Favicon
 		}
 		if e.favicon != nil {
-			e.favicon.SetFavicon(e.faviconValue)
+			e.favicon.SetLogin(e.Title.Text, e.faviconValue)
 		}
 	}
 	if !download || e.faviconValue != nil || e.websiteSettings.Disabled || host == "" {
@@ -449,7 +450,7 @@ func (e *LoginEditor) updateWebsitePreview(download bool) {
 				return
 			}
 			e.faviconValue = model.NewFavicon(host, data, format)
-			e.favicon.SetFavicon(e.faviconValue)
+			e.favicon.SetLogin(e.Title.Text, e.faviconValue)
 		})
 	}()
 }

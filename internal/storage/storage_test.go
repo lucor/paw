@@ -134,7 +134,15 @@ func TestVaultMetadataAppearanceDefaultsAndValidation(t *testing.T) {
 		want model.VaultAppearance
 	}{
 		{name: "missing appearance", data: `{"name":"Personal"}`, want: model.DefaultVaultAppearance()},
-		{name: "unsupported identifiers", data: `{"name":"Personal","icon":"upload","color":"pink"}`, want: model.DefaultVaultAppearance()},
+		{name: "unsupported identifiers", data: `{"name":"Personal","icon":"upload","color":"unknown"}`, want: model.DefaultVaultAppearance()},
+		{
+			name: "new palette color",
+			data: `{"name":"Personal","icon":"paw","color":"pink"}`,
+			want: model.VaultAppearance{
+				Icon:  "paw",
+				Color: "pink",
+			},
+		},
 		{name: "supported identifiers", data: `{"name":"Personal","icon":"folder","color":"purple"}`, want: model.VaultAppearance{Icon: "folder", Color: "purple"}},
 		{name: "no color", data: `{"name":"Personal","icon":"paw","color":"none"}`, want: model.VaultAppearance{Icon: "paw", Color: "none"}},
 		{name: "preserve configured vault icon", data: `{"name":"Personal","icon":"vault","color":"red"}`, want: model.VaultAppearance{Icon: "vault", Color: "red"}},

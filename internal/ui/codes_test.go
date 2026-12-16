@@ -11,7 +11,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
@@ -26,8 +26,8 @@ import (
 func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 	for _, count := range []int{1, 2} {
 		t.Run(codeCountLabel(count), func(t *testing.T) {
-			application := test.NewTempApp(t)
-			window := test.NewTempWindow(t, nil)
+			application := fynetest.NewTempApp(t)
+			window := fynetest.NewTempWindow(t, nil)
 			opener := &testCodeEntryOpener{}
 			entries := make([]codesEntry, count)
 			for index := range entries {
@@ -44,7 +44,8 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			var copyButton *iconButton
 			var progress *widget.ProgressBar
 			var rows []*ActionRow
-			for _, object := range test.LaidOutObjects(view.View) {
+			var loginPreview *iconPreview
+			for _, object := range fynetest.LaidOutObjects(view.View) {
 				switch object := object.(type) {
 				case *iconButton:
 					if object.AccessibilityLabel() == "Copy verification code" {
@@ -54,16 +55,21 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 					progress = object
 				case *ActionRow:
 					rows = append(rows, object)
+				case *iconPreview:
+					loginPreview = object
 				}
 			}
+			require.NotNil(t, loginPreview)
+			require.NotNil(t, loginPreview.initial)
+			require.Equal(t, "G", loginPreview.initial.Text)
 			require.NotNil(t, copyButton)
 			require.NotNil(t, progress)
 			require.Len(t, rows, count)
 			require.Regexp(t, `^[0-9]+s$`, progress.TextFormatter())
-			test.Tap(copyButton)
+			fynetest.Tap(copyButton)
 			require.Regexp(t, `^[0-9]{6}$`, application.Clipboard().Content())
 			require.Empty(t, opener.opened, "copying a code must not navigate to the entry")
-			test.Tap(rows[0].button)
+			fynetest.Tap(rows[0].button)
 			require.Equal(t, "entry-0", opener.opened)
 
 			view.Clear()
@@ -74,18 +80,21 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 }
 
 func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	codes := newCodesView(t.Context(), []codesEntry{{Title: "GitHub", Credential: testTOTPCredential()}}, nil)
 	options := entryListFixture()
 	options.Codes = codes.View
 	view := NewEntryList(options)
-	test.NewTempWindow(t, view)
+	fynetest.NewTempWindow(t, view)
 	navigation := findPilotNavigation(t, view)
 	navigation.Select(1)
-	var vaultSelector, vaultActions, addHidden, fallbackIcon bool
-	for _, object := range test.LaidOutObjects(view) {
+	var vaultSelector, vaultActions, addHidden, loginResource, loginInitial bool
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if row, ok := object.(*ActionRow); ok && row.title.Text == "GitHub" {
-			fallbackIcon = row.leading.Resource == icons.Globe
+			loginResource = row.leading.Resource == icons.Login
+		}
+		if preview, ok := object.(*iconPreview); ok && preview.initial != nil {
+			loginInitial = preview.initial.Text == "G"
 		}
 		if button, ok := object.(*iconButton); ok {
 			switch button.AccessibilityLabel() {
@@ -101,25 +110,26 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.True(t, vaultSelector)
 	require.True(t, vaultActions)
 	require.True(t, addHidden, "Codes must hide the Add entry action")
-	require.True(t, fallbackIcon, "missing entry icons use the globe fallback")
+	require.True(t, loginResource)
+	require.True(t, loginInitial, "Login rows use the title initial when no favicon is available")
 	require.Equal(t, 1, navigation.Selected)
 	require.True(t, navigation.buttons[1].selected)
-	renderer := test.WidgetRenderer(navigation.buttons[1]).(*navigationButtonRenderer)
+	renderer := fynetest.WidgetRenderer(navigation.buttons[1]).(*navigationButtonRenderer)
 	require.Equal(t, icons.CodesActive, renderer.icon.Resource)
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 
 func TestCodesViewEmptyState(t *testing.T) {
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	view := newCodesView(t.Context(), nil, nil)
-	window := test.NewTempWindow(t, view.View)
+	window := fynetest.NewTempWindow(t, view.View)
 	window.Resize(fyne.NewSize(440, 720))
 	window.Show()
 	texts := auditTexts(view.View)
 	require.Contains(t, texts, "0 codes")
 	require.Contains(t, texts, "No verification codes")
 	require.Contains(t, texts, "Verification codes from your login items will appear here.")
-	for _, object := range test.LaidOutObjects(view.View) {
+	for _, object := range fynetest.LaidOutObjects(view.View) {
 		label, ok := object.(*widget.Label)
 		if !ok {
 			continue
@@ -140,20 +150,20 @@ func TestCodesViewEmptyState(t *testing.T) {
 func TestCodesViewNarrowLayout(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
-			app := test.NewTempApp(t)
+			app := fynetest.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			view := newCodesView(t.Context(), []codesEntry{{
 				Title:    "A very long verification service name that should wrap safely",
 				Username: "a.very.long.account.name@example.test", Icon: icons.Globe,
 				Credential: testTOTPCredential(),
 			}}, nil)
-			window := test.NewTempWindow(t, view.View)
+			window := fynetest.NewTempWindow(t, view.View)
 			window.Show()
 			window.Resize(fyne.NewSize(320, 620))
 			var code *widget.Label
 			var progress *widget.ProgressBar
 			var copyButton *iconButton
-			for _, object := range test.LaidOutObjects(view.View) {
+			for _, object := range fynetest.LaidOutObjects(view.View) {
 				switch object := object.(type) {
 				case *widget.Label:
 					if regexp.MustCompile(`^[0-9]{3} [0-9]{3}$`).MatchString(object.Text) {
@@ -191,8 +201,8 @@ type testCodeEntryOpener struct{ opened string }
 func (o *testCodeEntryOpener) openCodeEntry(itemID string) { o.opened = itemID }
 
 func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	firstLogin := codeLoginFixture(t, "GitHub", true)
 	firstLogin.Metadata.Favicon = &model.Favicon{Host: "github.com"}
 	secondLogin := codeLoginFixture(t, "Other login", false)
@@ -214,12 +224,20 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	require.Contains(t, auditTexts(firstCodes.View), "GitHub")
 	require.Contains(t, auditTexts(firstCodes.View), "dev@example.com")
 	require.Equal(t, icons.Login, firstCodes.entries[0].Icon, "an empty favicon uses the login fallback icon")
+	var firstInitial string
+	for _, object := range fynetest.LaidOutObjects(firstCodes.View) {
+		if preview, ok := object.(*iconPreview); ok && preview.initial != nil {
+			firstInitial = preview.initial.Text
+			break
+		}
+	}
+	require.Equal(t, "G", firstInitial, "the production Codes view shows the Login initial")
 	window.SetContent(application.main)
 	navigation := findPilotNavigation(t, application.main.Content)
 	navigation.Select(1)
 	application.openCodeEntry(firstLogin.ID)
 	require.NotSame(t, application.main, window.Content())
-	test.Tap(uiIconButton(t, window.Content(), "Back"))
+	fynetest.Tap(uiIconButton(t, window.Content(), "Back"))
 	require.Same(t, application.main, window.Content(), "Back restores the existing shell and scroll state")
 	require.Same(t, firstCodes, application.codesView)
 	require.Equal(t, 1, navigation.Selected)

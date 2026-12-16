@@ -103,12 +103,32 @@ func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	}
 }
 
-func TestFaviconPreviewUsesGlobeForMissingFavicon(t *testing.T) {
+func TestLoginEditorPreviewUpdatesInitialAndUsesGenericIconWithoutLetters(t *testing.T) {
 	fynetest.NewTempApp(t)
 	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
-	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
+	require.NotNil(t, editor.favicon.initial)
+	require.Equal(t, "G", editor.favicon.initial.Text)
+	editor.Title.SetText("Example")
+	require.Equal(t, "E", editor.favicon.initial.Text)
+	editor.Title.SetText("123")
+	require.Nil(t, editor.favicon.initial)
+	require.Equal(t, icons.Login.Name(), editor.favicon.icon.Resource.Name())
 	editor.Websites[0].SetText("")
-	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
+	require.Equal(t, icons.Login.Name(), editor.favicon.icon.Resource.Name())
+}
+
+func TestLoginEditorKeepsStoredFaviconWhenDownloaderIsDisabled(t *testing.T) {
+	fynetest.NewTempApp(t)
+	installPawTheme(model.ThemeSystem)
+	item := loginEditorFixture(t)
+	favicon := darkFaviconFixture()
+	item.Metadata.Favicon = favicon
+	editor := newTestLoginEditor(t, item, false)
+	require.Nil(t, editor.favicon.initial)
+	require.Same(t, favicon, editor.favicon.icon.Resource)
+	editor.Title.SetText("Example")
+	require.Same(t, favicon, editor.favicon.icon.Resource)
+	require.Nil(t, editor.favicon.initial)
 }
 
 func TestNewLoginEditorHeaderAndDirtyState(t *testing.T) {
@@ -834,7 +854,8 @@ func TestLoginEditorWebsiteRemovalAndFavicon(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, updated.Scope.URLs)
 	require.Nil(t, updated.Metadata.Favicon)
-	require.Equal(t, icons.Globe.Name(), editor.favicon.icon.Resource.Name())
+	require.NotNil(t, editor.favicon.initial)
+	require.Equal(t, "G", editor.favicon.initial.Text)
 }
 
 func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
@@ -960,6 +981,63 @@ func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
 		t.Fatalf("disabled downloader initiated request for %q", host)
 	default:
 	}
+}
+
+func TestLoginEditorDownloadsWhenMatchingStoredFaviconIsEmpty(t *testing.T) {
+	fynetest.NewTempApp(t)
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://initial.example"}
+	item.Metadata.Favicon = &model.Favicon{Host: "changed.example"}
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{})
+	require.NoError(t, err)
+	requested := make(chan string, 1)
+	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		requested <- address.Hostname()
+		return nil, "", errors.New("synthetic download failure")
+	}
+
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://changed.example")
+		editor.Websites[0].FocusLost()
+	})
+	select {
+	case host := <-requested:
+		require.Equal(t, "changed.example", host)
+	case <-time.After(time.Second):
+		t.Fatal("empty stored favicon blocked the download")
+	}
+}
+
+func TestLoginEditorKeepsInitialWhenFaviconDownloadFails(t *testing.T) {
+	fynetest.NewTempApp(t)
+	installPawTheme(model.ThemeSystem)
+	item, err := model.NewLogin("GitHub", "", "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Scope = &cxf.CredentialScope{URLs: []string{"https://original.example"}, AndroidApps: []cxf.AndroidAppID{}}
+	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{})
+	require.NoError(t, err)
+	requested := make(chan string, 1)
+	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		requested <- address.Hostname()
+		return nil, "", errors.New("synthetic download failure")
+	}
+
+	fyne.DoAndWait(func() {
+		editor.Websites[0].SetText("https://changed.example")
+		editor.Websites[0].FocusLost()
+	})
+	require.Equal(t, "changed.example", <-requested)
+	require.Eventually(t, func() bool {
+		_, pending := loginEditorFaviconRequestState(editor)
+		return !pending
+	}, time.Second, 10*time.Millisecond, "the failed favicon request must finish before checking the fallback")
+	var letter string
+	fyne.DoAndWait(func() {
+		if editor.favicon.initial != nil {
+			letter = editor.favicon.initial.Text
+		}
+	})
+	require.Equal(t, "G", letter, "a failed download leaves the title fallback visible")
 }
 
 func loginEditorFaviconRequestState(editor *LoginEditor) (uint64, bool) {

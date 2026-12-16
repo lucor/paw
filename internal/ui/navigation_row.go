@@ -17,7 +17,7 @@ func navigationRowIcon(resource fyne.Resource) fyne.CanvasObject {
 	iconSize := pawSize(pawSizeNameListIcon)
 	frameSize := pawSize(pawSizeNameListIconFrame)
 	areaSize := pawSize(pawSizeNameListIconArea)
-	if favicon, ok := resource.(*model.Favicon); ok && len(favicon.Data) > 0 {
+	if favicon, _ := resource.(*model.Favicon); favicon.HasData() {
 		preview := newIconPreviewWithIconSize(favicon, iconSize)
 		return container.NewGridWrap(fyne.NewSquareSize(areaSize), container.NewCenter(container.NewGridWrap(fyne.NewSquareSize(frameSize), preview)))
 	}

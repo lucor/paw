@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/container"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -22,7 +23,7 @@ import (
 func TestFaviconPreviewBackgroundStaysLightAcrossThemes(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
-			app := test.NewTempApp(t)
+			app := fynetest.NewTempApp(t)
 			pawTheme := newPawTheme()
 			pawTheme.setVariant(variant, true)
 			app.Settings().SetTheme(pawTheme)
@@ -37,7 +38,7 @@ func TestFaviconPreviewBackgroundStaysLightAcrossThemes(t *testing.T) {
 			preview.SetResource(icons.Globe)
 			require.Equal(t, theme.Color(theme.ColorNameInputBackground), preview.background.FillColor)
 			require.NotEqual(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
-			preview.SetFavicon(favicon)
+			preview.SetResource(favicon)
 			require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
 
 			other := theme.VariantDark
@@ -52,29 +53,35 @@ func TestFaviconPreviewBackgroundStaysLightAcrossThemes(t *testing.T) {
 }
 
 func TestFaviconPreviewIsUsedInVaultListAndActionRows(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	installPawTheme(model.ThemeSystem)
 	favicon := darkFaviconFixture()
 	options := entryListFixture()
 	options.Entries[0].Icon = favicon
 	list := NewEntryList(options)
-	test.NewTempWindow(t, list)
-	listPreviews := 0
-	for _, object := range test.LaidOutObjects(list) {
+	fynetest.NewTempWindow(t, list)
+	listFavicons := 0
+	listInitials := 0
+	for _, object := range fynetest.LaidOutObjects(list) {
 		if preview, ok := object.(*iconPreview); ok {
-			listPreviews++
 			preview.CreateRenderer().Refresh()
 			require.Equal(t, pawSize(pawSizeNameListIcon), preview.iconSize)
-			require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
+			if preview.favicon {
+				listFavicons++
+				require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
+			} else if preview.initial != nil {
+				listInitials++
+			}
 		}
 	}
-	require.Positive(t, listPreviews)
+	require.Positive(t, listFavicons)
+	require.Positive(t, listInitials)
 
 	row := NewActionRow("GitHub", "dev@example.com", favicon, func() {})
 	row.SetFlat(true)
-	test.NewTempWindow(t, row)
+	fynetest.NewTempWindow(t, row)
 	var codesPreview *iconPreview
-	for _, object := range test.LaidOutObjects(row) {
+	for _, object := range fynetest.LaidOutObjects(row) {
 		if preview, ok := object.(*iconPreview); ok {
 			codesPreview = preview
 			preview.CreateRenderer().Refresh()
@@ -87,11 +94,11 @@ func TestFaviconPreviewIsUsedInVaultListAndActionRows(t *testing.T) {
 }
 
 func TestEntryDetailUsesFaviconPreview(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	installPawTheme(model.ThemeSystem)
 	item := detailFixture(t)
 	item.Metadata.Favicon = darkFaviconFixture()
-	window := test.NewTempWindow(t, nil)
+	window := fynetest.NewTempWindow(t, nil)
 	view, err := NewEntryDetail(context.Background(), item, window, EntryDetailOptions{
 		Back:   func() {},
 		Edit:   func() {},
@@ -100,7 +107,7 @@ func TestEntryDetailUsesFaviconPreview(t *testing.T) {
 	require.NoError(t, err)
 	window.SetContent(view)
 	var preview *iconPreview
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if candidate, ok := object.(*iconPreview); ok {
 			preview = candidate
 			preview.CreateRenderer().Refresh()
@@ -110,6 +117,146 @@ func TestEntryDetailUsesFaviconPreview(t *testing.T) {
 	require.NotNil(t, preview)
 	require.Equal(t, pawSize(pawSizeNameDetailIcon), preview.iconSize)
 	require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
+}
+
+func TestLoginInitialDerivationUsesStableUnicodeVectors(t *testing.T) {
+	tests := []struct {
+		title      string
+		wantLetter string
+		wantColor  string
+	}{
+		{title: "GitHub", wantLetter: "G", wantColor: "green"},
+		{title: "  GitHub ", wantLetter: "G", wantColor: "green"},
+		{title: "Example", wantLetter: "E", wantColor: "blue"},
+		{title: "google", wantLetter: "G", wantColor: "teal"},
+		{title: "Market", wantLetter: "M", wantColor: "indigo"},
+		{title: "Media", wantLetter: "M", wantColor: "lime"},
+		{title: "🔐école", wantLetter: "É", wantColor: "blue"},
+		{title: "straße", wantLetter: "S", wantColor: "gray"},
+		{title: "123 🔐", wantLetter: "", wantColor: ""},
+		{title: "", wantLetter: "", wantColor: ""},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.title, func(t *testing.T) {
+			letter, palette := loginInitial(testCase.title)
+			require.Equal(t, testCase.wantLetter, letter)
+			require.Equal(t, testCase.wantColor, palette.id)
+		})
+	}
+	letter, palette := loginInitial("  GITHUB  ")
+	require.Equal(t, "G", letter)
+	require.Equal(t, "green", palette.id)
+}
+
+func TestLoginPreviewRendersInitialAndStoredFaviconPriority(t *testing.T) {
+	fynetest.NewTempApp(t)
+	installPawTheme(model.ThemeSystem)
+	preview := newLoginIconPreview("GitHub", nil, pawSize(pawSizeNameDetailIcon))
+	renderer := preview.CreateRenderer()
+	renderer.Refresh()
+	require.NotNil(t, preview.initial)
+	require.Equal(t, "G", preview.initial.Text)
+	require.True(t, preview.initial.TextStyle.Bold)
+	require.Equal(t, fyne.TextAlignCenter, preview.initial.Alignment)
+	require.Equal(t, preview.iconSize, preview.initial.TextSize)
+	require.Equal(t, theme.Color(theme.ColorNameForeground), preview.initial.Color)
+	palette, ok := uiColorPaletteByID("green")
+	require.True(t, ok)
+	require.Equal(t, uiPaletteColor(palette, false), preview.background.FillColor)
+
+	favicon := darkFaviconFixture()
+	preview.SetLogin("GitHub", favicon)
+	require.Nil(t, preview.initial)
+	require.Same(t, favicon, preview.icon.Resource)
+	require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
+
+	preview.SetLogin("GitHub", &model.Favicon{})
+	require.NotNil(t, preview.initial, "an empty favicon uses the title initial")
+	require.Equal(t, "G", preview.initial.Text)
+	preview.SetLogin("123", nil)
+	require.Nil(t, preview.initial)
+	require.Equal(t, icons.Login.Name(), preview.icon.Resource.Name())
+}
+
+func TestLoginPreviewUsesVaultPaletteInLightAndDarkThemes(t *testing.T) {
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		t.Run(variantName(variant), func(t *testing.T) {
+			app := fynetest.NewTempApp(t)
+			pawTheme := newPawTheme()
+			pawTheme.setVariant(variant, true)
+			app.Settings().SetTheme(pawTheme)
+			preview := newLoginIconPreview("GitHub", nil, pawSize(pawSizeNameDetailIcon))
+			renderer := preview.CreateRenderer()
+			renderer.Refresh()
+			palette, ok := uiColorPaletteByID("green")
+			require.True(t, ok)
+			require.Equal(t, uiPaletteColor(palette, variant == theme.VariantDark), preview.background.FillColor)
+			require.Equal(t, theme.Color(theme.ColorNameForeground), preview.initial.Color)
+		})
+	}
+}
+
+func TestLoginInitialInkIsCentered(t *testing.T) {
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		t.Run(variantName(variant), func(t *testing.T) {
+			app := fynetest.NewTempApp(t)
+			app.Settings().SetTheme(screenshotTheme{Theme: newPawTheme(), variant: variant})
+			view := screenshotLoginInitials()
+			window := fynetest.NewTempWindow(t, view)
+			window.Resize(fyne.NewSize(400, 120))
+			objects := fynetest.LaidOutObjects(view)
+			capture := window.Canvas().Capture()
+			initials := 0
+			for _, object := range objects {
+				preview, ok := object.(*iconPreview)
+				if !ok || preview.initial == nil {
+					continue
+				}
+				initials++
+				pos := app.Driver().AbsolutePositionForObject(preview.background)
+				size := preview.background.Size()
+				frame := image.Rect(int(pos.X), int(pos.Y), int(pos.X+size.Width), int(pos.Y+size.Height))
+				foreground, _, _, _ := preview.initial.Color.RGBA()
+				background, _, _, _ := preview.background.FillColor.RGBA()
+				// Include antialiased edges with at least one quarter of the text contrast.
+				threshold := (foreground + 3*background) / 4
+				var ink image.Rectangle
+				for y := frame.Min.Y; y < frame.Max.Y; y++ {
+					for x := frame.Min.X; x < frame.Max.X; x++ {
+						red, _, _, _ := capture.At(x, y).RGBA()
+						if (foreground > background && red >= threshold) || (foreground < background && red <= threshold) {
+							ink = ink.Union(image.Rect(x, y, x+1, y+1))
+						}
+					}
+				}
+				require.False(t, ink.Empty(), "missing initial %s", preview.initial.Text)
+				require.True(t, ink.In(frame.Inset(1)), "initial %s reaches the frame edge", preview.initial.Text)
+				require.InDelta(t, frame.Min.X+frame.Max.X, ink.Min.X+ink.Max.X, 3, "horizontal center of %s", preview.initial.Text)
+				require.InDelta(t, frame.Min.Y+frame.Max.Y, ink.Min.Y+ink.Max.Y, 3, "vertical center of %s", preview.initial.Text)
+			}
+			require.Equal(t, 16, initials)
+		})
+	}
+}
+
+func TestActionRowReusesLoginIconWithoutRetainingPreviousPreview(t *testing.T) {
+	fynetest.NewTempApp(t)
+	row := NewActionRow("GitHub", "user@example.com", icons.Login, nil)
+	row.SetLeadingObject(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIconFrame)), newLoginIconPreview("GitHub", nil, pawSize(pawSizeNameListIcon))))
+	require.True(t, row.customLeading)
+
+	row.SetContent("Password", "", icons.Password)
+	require.False(t, row.customLeading, "an ordinary icon clears a recycled Login initial")
+	require.Equal(t, icons.Password.Name(), row.leading.Resource.Name())
+
+	favicon := darkFaviconFixture()
+	row.SetContent("GitHub", "user@example.com", favicon)
+	require.True(t, row.customLeading, "a stored favicon uses the normal favicon preview")
+
+	row.SetContent("Example", "", icons.Login)
+	row.SetLeadingObject(container.NewGridWrap(fyne.NewSquareSize(pawSize(pawSizeNameListIconFrame)), newLoginIconPreview("Example", icons.Login, pawSize(pawSizeNameListIcon))))
+	require.True(t, row.customLeading)
+	require.Equal(t, icons.Login.Name(), row.leading.Resource.Name())
 }
 
 func darkFaviconFixture() *model.Favicon {

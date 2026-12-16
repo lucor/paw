@@ -18,14 +18,14 @@ type vaultColorOption struct {
 	id string
 }
 
-var vaultColors = []vaultColorOption{
-	{id: "none"},
-	{id: "gray"},
-	{id: "blue"},
-	{id: "green"},
-	{id: "purple"},
-	{id: "orange"},
-	{id: "red"},
+// vaultColorOptions returns the uncolored option followed by the shared palette entries.
+func vaultColorOptions() []vaultColorOption {
+	options := make([]vaultColorOption, 0, len(uiColorPalettes)+1)
+	options = append(options, vaultColorOption{id: "none"})
+	for _, palette := range uiColorPalettes {
+		options = append(options, vaultColorOption{id: palette.id})
+	}
+	return options
 }
 
 var vaultIcons = []struct {
@@ -81,6 +81,7 @@ func newVaultAppearanceView(options vaultAppearanceOptions) fyne.CanvasObject {
 			iconButtons = append(iconButtons, container.NewGridWrap(fyne.NewSize(64, 44), button))
 		}
 	}
+	vaultColors := vaultColorOptions()
 	colorButtons := make([]fyne.CanvasObject, 0, len(vaultColors))
 	refreshColors := func() {
 		colorButtons = colorButtons[:0]
@@ -144,7 +145,8 @@ func newVaultAppearanceView(options vaultAppearanceOptions) fyne.CanvasObject {
 	refreshIcons()
 	refreshColors()
 	iconGrid = container.NewGridWithColumns(4, iconButtons...)
-	colorRow = container.NewHBox(colorButtons...)
+	// Use two rows so the palette fits the narrow vault appearance page.
+	colorRow = container.NewGridWithColumns((len(vaultColors)+1)/2, colorButtons...)
 
 	headerBack := widget.NewButtonWithIcon("", icons.Back, options.Back)
 	headerBack.Importance = widget.LowImportance
