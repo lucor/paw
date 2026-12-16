@@ -60,6 +60,7 @@ type EntryListOptions struct {
 	AddVault         func()
 	AddEntry         func(EntryKind)
 	Codes            fyne.CanvasObject
+	SetCodesVisible  func(bool) fyne.CanvasObject
 	Settings         fyne.CanvasObject
 	OnFilterChanged  func(search, category, tag string)
 	SectionState     *int
@@ -288,6 +289,9 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	pages := []fyne.CanvasObject{page, options.Codes, options.Settings}
 	content := container.NewStack(page)
 	navigation.OnSelected = func(index int) {
+		if options.SetCodesVisible != nil {
+			pages[1] = options.SetCodesVisible(index == 1)
+		}
 		if options.SectionState != nil {
 			*options.SectionState = index
 		}

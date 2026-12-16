@@ -5,6 +5,7 @@ package test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -22,6 +23,37 @@ func NewApp() fyne.App {
 // NewTempApp creates a Fyne test app that is closed when the test ends.
 func NewTempApp(t testing.TB) fyne.App {
 	return fynetest.NewTempApp(t)
+}
+
+// NewSerializedTempApp creates a Fyne test app for tests with background UI work.
+func NewSerializedTempApp(t testing.TB) fyne.App {
+	base := fynetest.NewTempApp(t)
+	app := &serializedApp{
+		App:    base,
+		driver: &serializedDriver{Driver: base.Driver()},
+	}
+	fyne.SetCurrentApp(app)
+	return app
+}
+
+type serializedApp struct {
+	fyne.App
+	driver fyne.Driver
+}
+
+func (a *serializedApp) Driver() fyne.Driver { return a.driver }
+
+type serializedDriver struct {
+	fyne.Driver
+	mu sync.Mutex
+}
+
+func (d *serializedDriver) DoFromGoroutine(f func(), _ bool) {
+	// The Fyne test driver runs callbacks on the calling goroutine, so
+	// background dispatch and test actions need the same serialization.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f()
 }
 
 // NewTempWindow creates a Fyne test window that is closed when the test ends.

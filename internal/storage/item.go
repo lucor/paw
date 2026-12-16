@@ -180,9 +180,9 @@ func (s *FileStorage) LoadItem(vault *model.Vault, itemID string) (*model.Item, 
 	return loadItemInRoot(root, vault, itemID, stateHash)
 }
 
-// loadItemInRoot reads and decrypts one item from an open vault root.
+// loadItemInRoot decrypts an item whose ID and hash come from a vault summary.
 func loadItemInRoot(root *os.Root, vault *model.Vault, itemID, stateHash string) (*model.Item, error) {
-	if !vaultHasItem(vault, itemID) || !isVaultID(itemID) || !validStateHash(stateHash) {
+	if !isVaultID(itemID) || !validStateHash(stateHash) {
 		return nil, fmt.Errorf("item is not in the vault")
 	}
 	r, err := root.Open(itemRelativePath(itemID, stateHash))

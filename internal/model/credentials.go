@@ -72,6 +72,24 @@ func UpdateOptionalEditableField(value string, previous *cxf.EditableField, fiel
 	return UpdateEditableField(value, previous, fieldType)
 }
 
+// TOTPCredential decodes the first TOTP credential, if present.
+func (item *Item) TOTPCredential() (*cxf.TOTP, error) {
+	for _, raw := range item.Credentials {
+		kind, err := cxf.CredentialTypeOf(raw)
+		if err != nil {
+			return nil, err
+		}
+		if kind == cxf.CredentialTypeTOTP {
+			var credential cxf.TOTP
+			if err := json.Unmarshal(raw, &credential); err != nil {
+				return nil, err
+			}
+			return &credential, nil
+		}
+	}
+	return nil, nil
+}
+
 // DecodeCredentials reads supported credentials once, keeping their original positions.
 func DecodeCredentials(raws []jsontext.Value) (Credentials, error) {
 	decoded := Credentials{BasicAuthIndex: -1, NoteIndex: -1, TOTPIndex: -1, SSHKeyIndex: -1, APIKeyIndex: -1, CreditCardIndex: -1, WiFiIndex: -1}

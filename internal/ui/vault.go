@@ -4,7 +4,6 @@
 package ui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -132,6 +131,7 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 	}
 	return NewUnlockVault(info, a.storage, UnlockVaultOptions{
 		OnUnlocked: func(vault *model.Vault) {
+			a.vaultSection = 0
 			a.setVaultView(vault, info.ID)
 			a.showCurrentVaultView()
 		},
@@ -198,6 +198,7 @@ func (a *app) unlockVaultForAgent(vaultID string) error {
 				a.cancelAgentUnlock = nil
 				a.revokeAgentSession(info.ID)
 				delete(a.unlockedVault, info.ID)
+				a.vaultSection = 0
 				a.setVaultView(vault, info.ID)
 				a.showCurrentVaultView()
 				unlockDone <- nil
@@ -255,7 +256,6 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 	}
 	categoryIDs := map[model.ItemType]string{0: "all", model.LoginItemType: "login", model.PasswordItemType: "password", model.NoteItemType: "note", model.SSHKeyItemType: "ssh", model.APIKeyItemType: "api_key", model.CreditCardItemType: "credit_card", model.WiFiItemType: "wifi"}
 	var rows []EntryRow
-	var codeEntries []codesEntry
 	for _, account := range vault.Accounts {
 		for _, item := range account.Items {
 			summary := item
@@ -265,29 +265,9 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 				subtitle = *summary.Subtitle
 			}
 			rows = append(rows, EntryRow{Title: summary.Title, Subtitle: subtitle, Category: categoryIDs[kind], Tags: summary.Tags, Icon: summaryIcon(&summary), Open: func() { openItem(&summary) }})
-			if kind != model.LoginItemType {
-				continue
-			}
-			loaded, err := a.storage.LoadItem(vault, summary.ID)
-			if err != nil {
-				log.Printf("unable to load login TOTP for %q: %v", summary.Title, err)
-				continue
-			}
-			credentials, err := model.DecodeCredentials(loaded.Credentials)
-			if err != nil || credentials.TOTP == nil {
-				continue
-			}
-			username := credentials.TOTP.Username
-			if username == "" {
-				username = subtitle
-			}
-			codeEntries = append(codeEntries, codesEntry{Title: summary.Title, Username: username, ItemID: summary.ID, Icon: summaryIcon(&summary), Credential: *credentials.TOTP})
 		}
 	}
 	tags := availableItemTags(vault)
-	codesContext, codesCancel := context.WithCancel(context.Background())
-	a.codesCancel = codesCancel
-	a.codesView = newCodesView(codesContext, codeEntries, a)
 	vaults, err := a.storage.Vaults()
 	if err != nil {
 		fyne.LogError("Unable to list vaults", err)
@@ -336,7 +316,7 @@ func (a *app) makeCurrentVaultView() fyne.CanvasObject {
 		Tag:             filter.Tag,
 		Search:          filter.Name,
 		Category:        categoryIDs[filter.ItemType],
-		Codes:           a.codesView.View,
+		SetCodesVisible: a.setCodesVisible,
 		SectionState:    &a.vaultSection,
 		SetTagFilter:    &a.filterListByTag,
 		AddEntry: func(kind EntryKind) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -25,21 +26,72 @@ func ValidateItemTitle(title string) error {
 
 // ItemTypeOf reads Paw's item category from a CXF summary extension.
 func ItemTypeOf(item *cxf.Item) (ItemType, error) {
-	if item == nil {
-		return 0, fmt.Errorf("item summary is nil")
-	}
-	index, _, err := findItemExtension(item.Extensions)
+	raw, err := summaryItemExtension(item)
 	if err != nil {
 		return 0, err
+	}
+	metadata, err := decodeItemExtension(raw)
+	return metadata.Type, err
+}
+
+func summaryItemExtension(item *cxf.Item) (jsontext.Value, error) {
+	if item == nil {
+		return nil, fmt.Errorf("item summary is nil")
+	}
+	index, raw, err := findItemExtension(item.Extensions)
+	if err != nil {
+		return nil, err
 	}
 	if index < 0 {
-		return 0, fmt.Errorf("missing Paw item metadata")
+		return nil, fmt.Errorf("missing Paw item metadata")
 	}
-	metadata, err := decodeItemExtension(item.Extensions[index])
+	return raw, nil
+}
+
+// LoginTOTPStatus reports whether a summary is a login and its indexed TOTP status.
+// A nil status means the login has yet to be indexed.
+func LoginTOTPStatus(summary *cxf.Item) (bool, *bool, error) {
+	raw, err := summaryItemExtension(summary)
 	if err != nil {
-		return 0, err
+		return false, nil, err
 	}
-	return metadata.Type, nil
+	var status struct {
+		Type    *ItemType `json:"type"`
+		HasTOTP *bool     `json:"hasTOTP"`
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return false, nil, fmt.Errorf("invalid login TOTP status")
+	}
+	if status.Type == nil || !validItemType(*status.Type) {
+		return false, nil, fmt.Errorf("invalid Paw item metadata")
+	}
+	return *status.Type == LoginItemType, status.HasTOTP, nil
+}
+
+// SetSummaryTOTP records the derived TOTP status without replacing other metadata.
+func SetSummaryTOTP(summary *cxf.Item, present bool) error {
+	index, raw, err := findItemExtension(summary.Extensions)
+	if err != nil {
+		return err
+	}
+	if index < 0 {
+		return fmt.Errorf("missing Paw item metadata")
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	fields["hasTOTP"] = jsontext.Value("false")
+	if present {
+		fields["hasTOTP"] = jsontext.Value("true")
+	}
+	encoded, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	summary.Extensions = slices.Clone(summary.Extensions)
+	summary.Extensions[index] = encoded
+	return nil
 }
 
 // Item combines a CXF item with Paw-specific metadata.
@@ -93,7 +145,7 @@ func (item *Item) Summary() (*cxf.Item, error) {
 		scope = &value
 	}
 
-	return &cxf.Item{
+	summary := &cxf.Item{
 		ID:          item.ID,
 		CreationAt:  creationAt,
 		ModifiedAt:  modifiedAt,
@@ -103,7 +155,17 @@ func (item *Item) Summary() (*cxf.Item, error) {
 		Tags:        append([]string(nil), item.Tags...),
 		Credentials: []jsontext.Value{},
 		Extensions:  []jsontext.Value{extension},
-	}, nil
+	}
+	if item.Metadata.Type == LoginItemType {
+		credential, err := item.TOTPCredential()
+		if err != nil {
+			return nil, err
+		}
+		if err := SetSummaryTOTP(summary, credential != nil); err != nil {
+			return nil, err
+		}
+	}
+	return summary, nil
 }
 
 // Validate checks the CXF item and Paw metadata.

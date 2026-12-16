@@ -4,10 +4,12 @@
 package ui
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -19,7 +21,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
-	pawtest "go.lucor.dev/paw/internal/test"
+	"go.lucor.dev/paw/internal/test"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -200,56 +202,237 @@ type testCodeEntryOpener struct{ opened string }
 
 func (o *testCodeEntryOpener) openCodeEntry(itemID string) { o.opened = itemID }
 
+func TestUnlockDefersCodesUntilNavigation(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	const password = "test vault password"
+	vault := test.CreateVaultWithPassword(t, store, "Personal", password)
+	login := codeLoginFixture(t, "GitHub", true)
+	require.NoError(t, store.StoreItem(vault, login))
+
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(nil),
+		storage:       store,
+		filter:        make(map[string]*vaultFilterOptions),
+		vaultSection:  1, // Codes was selected before the vault locked.
+		unlockedVault: make(map[string]*model.Vault),
+	}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
+	var unlockView *UnlockVault
+	fyne.DoAndWait(func() {
+		a.setVaultViewByInfo(model.VaultInfo{
+			ID:   vault.Accounts[0].ID,
+			Name: "Personal",
+		}, nil, nil)
+		unlockView = a.main.Content.(*UnlockVault)
+		unlockView.password.SetText(password)
+		fynetest.Tap(unlockView.button)
+	})
+	waitForUnlock(t, unlockView)
+
+	var content fyne.CanvasObject
+	var initiallyLoaded bool
+	fyne.DoAndWait(func() {
+		content = a.main.Content
+		initiallyLoaded = a.codesView != nil
+	})
+	require.False(t, initiallyLoaded)
+	navigation := findPilotNavigation(t, content)
+	var initialSection int
+	fyne.DoAndWait(func() {
+		initialSection = navigation.Selected
+		fynetest.Tap(navigation.buttons[1].button)
+	})
+	require.Zero(t, initialSection)
+	waitForCodes(t, a)
+	var texts []string
+	fyne.DoAndWait(func() { texts = auditTexts(a.main.Content) })
+	require.Contains(t, texts, "1 code")
+	require.Contains(t, texts, "GitHub")
+
+	var released, entryCleared, displayCleared bool
+	fyne.DoAndWait(func() {
+		codes := a.codesView
+		fynetest.Tap(navigation.buttons[2].button)
+		released = a.codesView == nil
+		entryCleared = codes.entries[0].Credential.Secret == ""
+		displayCleared = codes.displays[0].settings.Secret == ""
+	})
+	require.True(t, released)
+	require.True(t, entryCleared)
+	require.True(t, displayCleared)
+}
+
 func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
-	fynetest.NewTempApp(t)
+	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	firstLogin := codeLoginFixture(t, "GitHub", true)
 	firstLogin.Metadata.Favicon = &model.Favicon{Host: "github.com"}
 	secondLogin := codeLoginFixture(t, "Other login", false)
 	workLogin := codeLoginFixture(t, "Work Git", true)
-	store, err := storage.NewFileStorage(t.TempDir())
+	store, err := storage.NewFileStorage(test.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	firstVault := pawtest.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
-	secondVault := pawtest.CreateVault(t, store, "Work", model.DefaultVaultAppearance())
+	firstVault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
+	secondVault := test.CreateVault(t, store, "Work", model.DefaultVaultAppearance())
 	require.NoError(t, store.StoreItem(firstVault, firstLogin))
 	require.NoError(t, store.StoreItem(firstVault, secondLogin))
 	require.NoError(t, store.StoreItem(secondVault, workLogin))
 	application := &app{win: window, main: container.NewVScroll(container.NewVBox()), storage: store, filter: make(map[string]*vaultFilterOptions), unlockedVault: map[string]*model.Vault{}}
 	t.Cleanup(func() { fyne.DoAndWait(application.closeCodesView) })
-	application.setVaultView(firstVault, firstVault.Accounts[0].ID)
-	firstCodes := application.codesView
-	require.Len(t, firstCodes.displays, 1, "entries without TOTP are excluded")
-	require.Contains(t, auditTexts(firstCodes.View), "1 code")
-	require.Contains(t, auditTexts(firstCodes.View), "GitHub")
-	require.Contains(t, auditTexts(firstCodes.View), "dev@example.com")
-	require.Equal(t, icons.Login, firstCodes.entries[0].Icon, "an empty favicon uses the login fallback icon")
+	var content fyne.CanvasObject
+	fyne.DoAndWait(func() {
+		application.setVaultView(firstVault, firstVault.Accounts[0].ID)
+		window.SetContent(application.main)
+		content = application.main.Content
+	})
+	navigation := findPilotNavigation(t, content)
+	fyne.DoAndWait(func() { navigation.Select(1) })
+	firstCodes := waitForCodes(t, application)
+	var firstTexts []string
+	var firstCount int
+	var firstIcon fyne.Resource
 	var firstInitial string
-	for _, object := range fynetest.LaidOutObjects(firstCodes.View) {
-		if preview, ok := object.(*iconPreview); ok && preview.initial != nil {
-			firstInitial = preview.initial.Text
-			break
+	fyne.DoAndWait(func() {
+		firstCount = len(firstCodes.displays)
+		firstTexts = auditTexts(firstCodes.View)
+		firstIcon = firstCodes.entries[0].Icon
+		for _, object := range fynetest.LaidOutObjects(firstCodes.View) {
+			if preview, ok := object.(*iconPreview); ok && preview.initial != nil {
+				firstInitial = preview.initial.Text
+				break
+			}
 		}
-	}
+	})
+	require.Equal(t, 1, firstCount, "entries without TOTP are excluded")
+	require.Contains(t, firstTexts, "1 code")
+	require.Contains(t, firstTexts, "GitHub")
+	require.Contains(t, firstTexts, "dev@example.com")
+	require.Equal(t, icons.Login, firstIcon, "an empty favicon uses the login fallback icon")
 	require.Equal(t, "G", firstInitial, "the production Codes view shows the Login initial")
-	window.SetContent(application.main)
-	navigation := findPilotNavigation(t, application.main.Content)
-	navigation.Select(1)
-	application.openCodeEntry(firstLogin.ID)
-	require.NotSame(t, application.main, window.Content())
-	fynetest.Tap(uiIconButton(t, window.Content(), "Back"))
-	require.Same(t, application.main, window.Content(), "Back restores the existing shell and scroll state")
-	require.Same(t, firstCodes, application.codesView)
-	require.Equal(t, 1, navigation.Selected)
+	fyne.DoAndWait(func() { application.openCodeEntry(firstLogin.ID) })
+	detail := test.WindowContent(t, window)
+	require.NotSame(t, application.main, detail)
+	test.TapUI(t, uiIconButton(t, detail, "Back"))
+	require.Same(t, application.main, test.WindowContent(t, window), "Back restores the existing shell and scroll state")
+	var returnedCodes *codesView
+	var returnedSection int
+	fyne.DoAndWait(func() {
+		returnedCodes = application.codesView
+		returnedSection = navigation.Selected
+	})
+	require.Same(t, firstCodes, returnedCodes)
+	require.Equal(t, 1, returnedSection)
 
-	application.setVaultView(secondVault, secondVault.Accounts[0].ID)
-	require.Empty(t, firstCodes.displays[0].settings.Secret, "switching vault clears the prior vault's TOTP")
-	require.Len(t, application.codesView.displays, 1)
-	require.Contains(t, auditTexts(application.codesView.View), "1 code")
+	var firstCleared bool
+	fyne.DoAndWait(func() {
+		application.setVaultView(secondVault, secondVault.Accounts[0].ID)
+		firstCleared = firstCodes.displays[0].settings.Secret == ""
+	})
+	require.True(t, firstCleared, "switching vault clears the prior vault's TOTP")
+	secondCodes := waitForCodes(t, application)
+	var secondCount int
+	var secondTexts []string
+	var secondCleared bool
+	fyne.DoAndWait(func() {
+		secondCount = len(secondCodes.displays)
+		secondTexts = auditTexts(secondCodes.View)
+		application.lockVault()
+		secondCleared = secondCodes.displays[0].settings.Secret == ""
+	})
+	require.Equal(t, 1, secondCount)
+	require.Contains(t, secondTexts, "1 code")
+	require.Contains(t, secondTexts, "Work Git")
+	require.True(t, secondCleared, "locking the vault clears its TOTP")
+}
 
-	secondCodes := application.codesView
-	application.lockVault()
-	require.Empty(t, secondCodes.displays[0].settings.Secret, "locking the vault clears its TOTP")
+func waitForCodes(t *testing.T, a *app) *codesView {
+	t.Helper()
+	var codes *codesView
+	require.Eventually(t, func() bool {
+		fyne.DoAndWait(func() { codes = a.codesView })
+		return codes != nil
+	}, 5*time.Second, 10*time.Millisecond)
+	return codes
+}
+
+func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	require.NoError(t, store.StoreItem(vault, codeLoginFixture(t, "GitHub", true)))
+	a := &app{vault: vault}
+	reader := &slowLoginCodesStore{
+		FileStorage: store,
+		started:     make(chan struct{}),
+		canceled:    make(chan struct{}),
+	}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
+	options := entryListFixture()
+	options.Settings = widget.NewLabel("Settings section")
+	options.SetCodesVisible = func(visible bool) fyne.CanvasObject {
+		a.closeCodesView()
+		if !visible {
+			return nil
+		}
+		return a.openCodes(reader)
+	}
+	var view fyne.CanvasObject
+	fyne.DoAndWait(func() { view = NewEntryList(options) })
+	fynetest.NewTempWindow(t, view)
+	navigation := findPilotNavigation(t, view)
+	fyne.DoAndWait(func() { fynetest.Tap(navigation.buttons[1].button) })
+	select {
+	case <-reader.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Codes did not start loading")
+	}
+	require.Eventually(t, func() bool {
+		var labels []string
+		fyne.DoAndWait(func() { labels = auditTexts(view) })
+		for _, label := range labels {
+			if label == "Loading verification codes…" {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+
+	var texts []string
+	fyne.DoAndWait(func() {
+		fynetest.Tap(navigation.buttons[2].button)
+		texts = auditTexts(view)
+	})
+	require.Contains(t, texts, "Settings section")
+	require.NotContains(t, texts, "Loading verification codes…")
+	select {
+	case <-reader.canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("leaving Codes did not cancel its load")
+	}
+}
+
+type slowLoginCodesStore struct {
+	*storage.FileStorage
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (s *slowLoginCodesStore) LoadLoginCodes(ctx context.Context, _ *model.Vault) (storage.LoginCodes, error) {
+	close(s.started)
+	select {
+	case <-ctx.Done():
+		close(s.canceled)
+		return storage.LoginCodes{}, ctx.Err()
+	case <-time.After(10 * time.Second):
+		return storage.LoginCodes{}, fmt.Errorf("test login scan timed out")
+	}
 }
 
 func codeLoginFixture(t *testing.T, title string, withTOTP bool) *model.Item {
