@@ -15,7 +15,7 @@ require (
 	github.com/google/renameio/v2 v2.0.2
 	github.com/libp2p/zeroconf/v2 v2.2.0
 	github.com/stretchr/testify v1.12.1
-	github.com/urfave/cli/v3 v3.15.0
+	github.com/urfave/cli/v3 v3.15.2
 	go.lucor.dev/cxf v0.0.0-20261025171600-daa288fd4137
 	go.lucor.dev/favicon v0.2.0
 	go.lucor.dev/zxcvbn v0.1.0
