@@ -66,6 +66,13 @@ tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/paw-screenshots.XXXXXX")"
 archive_tmp="${TMPDIR:-/tmp}/paw-screenshots-archive-$$.zip"
 trap 'rm -rf "$tmp_dir" "$archive_tmp"' EXIT
 go run ./cmd/screenshots --output "$tmp_dir/gallery"
+for variant in light dark; do
+    screenshot="$tmp_dir/gallery/restore-review-collision-$variant.png"
+    if [ ! -s "$screenshot" ]; then
+        printf 'Missing or empty screenshot: %s\n' "$screenshot" >&2
+        exit 1
+    fi
+done
 oxipng --opt 2 --strip safe --nb --nc --quiet --recursive "$tmp_dir/gallery"
 cd "$tmp_dir"
 zip -q -X -r "$archive_tmp" gallery
