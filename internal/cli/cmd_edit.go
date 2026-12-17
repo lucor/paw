@@ -1078,8 +1078,8 @@ func (cmd *EditCmd) editLogin(item *model.Item) error {
 	if err != nil {
 		return err
 	}
-	username := usernameValue(credential)
-	username, err = cmd.prompter.askWithDefault("Username", username)
+	originalUsername := usernameValue(credential)
+	username, err := cmd.prompter.askWithDefault("Username", originalUsername)
 	if err != nil {
 		return err
 	}
@@ -1090,7 +1090,9 @@ func (cmd *EditCmd) editLogin(item *model.Item) error {
 			return err
 		}
 	}
-	credential.Username = model.UpdateEditableField(username, credential.Username, cxf.FieldTypeString)
+	if username != originalUsername {
+		credential.Username = model.UpdateEditableField(username, credential.Username, cxf.FieldTypeString)
+	}
 	if changePassword {
 		password, err := cmd.generatePassword(model.PasswordSettingsFromField(credential.Password).Mode)
 		if err != nil {

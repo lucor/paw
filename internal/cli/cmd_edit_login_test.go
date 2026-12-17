@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestRepeatedURLFlagCommandLifecycle(t *testing.T) {
@@ -82,6 +84,91 @@ func TestEditLoginWebsitePromptCancellationDoesNotPersist(t *testing.T) {
 	require.Equal(t, item.Scope.URLs, updated.Scope.URLs)
 	require.Equal(t, item.Credentials, updated.Credentials)
 	require.Equal(t, item.ModifiedAt, updated.ModifiedAt)
+}
+
+func TestEditLoginInteractiveUsernamePresence(t *testing.T) {
+	for _, testCase := range []struct {
+		name           string
+		initial        string
+		submitted      string
+		usernameAbsent bool
+	}{
+		{
+			name:           "leave absent username empty",
+			usernameAbsent: true,
+		},
+		{
+			name: "leave existing empty username unchanged",
+		},
+		{
+			name:           "fill absent username",
+			submitted:      "alice",
+			usernameAbsent: true,
+		},
+		{
+			name:      "change existing username",
+			initial:   "alice",
+			submitted: "bob",
+		},
+		{
+			name:    "clear existing username",
+			initial: "alice",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			base, vault := addTestCommand(t)
+			item := newCLIWebsiteLogin(t, "Example")
+			item.Credentials[0] = test.BasicAuthCredentialFixture(t, testCase.initial, "old-password", testCase.usernameAbsent)
+			original, _, err := item.BasicAuth()
+			require.NoError(t, err)
+			totp := jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha256","period":45,"digits":8,"future":{"keep":true}}`)
+			item.Credentials = append(item.Credentials, totp)
+			require.NoError(t, base.storage.StoreItem(vault, item))
+
+			// Edit item details, decline password, note, TOTP secret and TOTP settings changes, then save.
+			base.prompter = testInteractivePrompter(t, "1\n\nn\nn\nn\nn\n4\n", "https://changed.example")
+			runForm := base.prompter.runForm
+			usernamePromptSeen := false
+			base.prompter.runForm = func(form *huh.Form) error {
+				form.Init()
+				if !strings.Contains(form.View(), "Username") {
+					return runForm(form)
+				}
+				usernamePromptSeen = true
+				form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnd}))
+				for range testCase.initial {
+					form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+				}
+				if testCase.submitted != "" {
+					form.Update(tea.PasteMsg{Content: testCase.submitted})
+				}
+				form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+				return nil
+			}
+			_, _, err = executeSubcommand(t, []string{"edit", "--session", "active", "Personal/login/Example"}, newEditCommand, base, "")
+			require.NoError(t, err)
+			require.True(t, usernamePromptSeen)
+
+			updated := loadLoginForCLI(t, base, vault, "Example")
+			require.Equal(t, []string{"https://changed.example"}, loginURLs(updated))
+			require.Len(t, updated.Credentials, 2)
+			require.Equal(t, totp, updated.Credentials[1])
+			credential, index, err := updated.BasicAuth()
+			require.NoError(t, err)
+			require.Equal(t, original.Password, credential.Password)
+			if testCase.usernameAbsent && testCase.submitted == "" {
+				require.Nil(t, credential.Username)
+				return
+			}
+			require.NotNil(t, credential.Username)
+			require.Equal(t, testCase.submitted, credential.Username.Value)
+			if testCase.usernameAbsent {
+				require.Equal(t, cxf.FieldTypeString, credential.Username.FieldType)
+			} else {
+				test.AssertUsernameMetadata(t, *credential.Username, updated.Credentials[index])
+			}
+		})
+	}
 }
 
 func TestEditLoginExplicitEmptyURLSuppressesPrompt(t *testing.T) {
