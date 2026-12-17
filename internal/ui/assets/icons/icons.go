@@ -178,7 +178,7 @@ var (
 	// Down identifies the vault selection menu.
 	Down = themed("chevron-down")
 	// Codes identifies TOTP codes.
-	Codes = themed("timer")
+	Codes = themed("shield-ellipsis")
 	// Settings opens application settings.
 	Settings = themed("settings")
 	// Settings2 opens custom TOTP settings.
@@ -198,7 +198,7 @@ var (
 	// VaultActive marks the active Vault destination.
 	VaultActive = resource("active/vault.png")
 	// CodesActive marks the active Codes destination.
-	CodesActive = resource("active/timer.png")
+	CodesActive = resource("active/shield-ellipsis.png")
 	// SettingsActive marks the active Settings destination.
 	SettingsActive = resource("active/settings.png")
 )

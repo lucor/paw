@@ -96,7 +96,10 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	view := NewEntryList(options)
 	fynetest.NewTempWindow(t, view)
 	navigation := findPilotNavigation(t, view)
-	navigation.Select(1)
+	renderer := fynetest.WidgetRenderer(navigation.buttons[1]).(*navigationButtonRenderer)
+	require.Equal(t, icons.Codes, renderer.icon.Resource)
+	require.Contains(t, renderer.icon.Resource.Name(), "/shield-ellipsis.png")
+	fynetest.Tap(navigation.buttons[1].button)
 	var vaultSelector, vaultActions, addHidden, loginResource, loginInitial bool
 	for _, object := range fynetest.LaidOutObjects(view) {
 		if row, ok := object.(*ActionRow); ok && row.title.Text == "GitHub" {
@@ -123,8 +126,8 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.True(t, loginInitial, "Login rows use the title initial when no favicon is available")
 	require.Equal(t, 1, navigation.Selected)
 	require.True(t, navigation.buttons[1].selected)
-	renderer := fynetest.WidgetRenderer(navigation.buttons[1]).(*navigationButtonRenderer)
 	require.Equal(t, icons.CodesActive, renderer.icon.Resource)
+	require.Equal(t, "lucide-active/shield-ellipsis.png", renderer.icon.Resource.Name())
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 
