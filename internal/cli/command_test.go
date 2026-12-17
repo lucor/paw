@@ -384,6 +384,12 @@ func TestEditTOTPChangesSettingsWithoutReplacingSecret(t *testing.T) {
 }
 
 func TestConfigureTOTPUsesSharedLimits(t *testing.T) {
+	for _, algorithm := range []string{"SHA1", "SHA256", "SHA512"} {
+		prompter := testInteractivePrompter(t, fmt.Sprintf("y\n%s\n6\n30\n", algorithm))
+		var credential cxf.TOTP
+		require.NoError(t, configureTOTP(prompter, &credential))
+		require.Equal(t, strings.ToLower(algorithm), credential.Algorithm)
+	}
 	for _, digits := range []int{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
 		for _, interval := range []int{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum} {
 			prompter := testInteractivePrompter(t, fmt.Sprintf("y\n%s\n%d\n%d\n", paw.SHA1, digits, interval))

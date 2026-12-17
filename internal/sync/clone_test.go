@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
 )
@@ -49,6 +51,16 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	require.NoError(t, sourceStore.StoreItem(sourceVault, apiKey))
 	beforeAPIKey, err := sourceStore.LoadItem(sourceVault, apiKey.ID)
 	require.NoError(t, err)
+	login, err := model.NewLogin("Login with TOTP", "example", "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, login.SetTOTP(-1, cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Secret:    "JBSWY3DPEHPK3PXP",
+		Algorithm: "sha1",
+		Period:    90,
+		Digits:    6,
+	}))
+	require.NoError(t, sourceStore.StoreItem(sourceVault, login))
 	historicalFile, err := sourceStore.AddAttachment(sourceVault, item.ID, "old.txt", bytes.NewReader([]byte("historical attachment")))
 	require.NoError(t, err)
 	require.NoError(t, sourceStore.RemoveAttachment(sourceVault, item.ID, historicalFile.ID))
@@ -102,7 +114,7 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	require.Equal(t, sourceVault.Accounts[0].ID, info.ID)
 	remote, err := dest.RemoteManifest(ctx, peer)
 	require.NoError(t, err)
-	require.Len(t, remote.Items, 2)
+	require.Len(t, remote.Items, 3)
 	destVault := test.CreateVault(t, destStore, info.Name)
 	require.NotEqual(t, sourceVault.Accounts[0].ID, destVault.Accounts[0].ID)
 	require.NotEqual(t, sourceVault.Key().String(), destVault.Key().String())
@@ -115,9 +127,18 @@ func TestClonePairsBeforeVaultAndCopiesItems(t *testing.T) {
 	require.NoError(t, err)
 	result, err := dest.Execute(ctx, peer, plan)
 	require.NoError(t, err)
-	require.Len(t, result.Completed, 2)
+	require.Len(t, result.Completed, 3)
 	destVault, err = destStore.LoadVault(destVault.Accounts[0].ID, destVault.Key())
 	require.NoError(t, err)
+	loginSummary, err := destVault.FindItem(login.Title, model.LoginItemType)
+	require.NoError(t, err)
+	period, indexed, err := model.LoginTOTPPeriod(loginSummary)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Equal(t, uint16(90), period)
+	clonedLogin, err := destStore.LoadItem(destVault, login.ID)
+	require.NoError(t, err)
+	require.Equal(t, login.Credentials, clonedLogin.Credentials)
 	cloned, err := destStore.LoadItem(destVault, item.ID)
 	require.NoError(t, err)
 	require.Equal(t, item.Title, cloned.Title)

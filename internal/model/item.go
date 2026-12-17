@@ -52,48 +52,34 @@ func summaryItemExtension(item *cxf.Item) (jsontext.Value, error) {
 	return raw, nil
 }
 
-// TOTPStatus describes what a summary says about a login's TOTP.
-type TOTPStatus uint8
-
-const (
-	// TOTPAbsent means the item has no TOTP or is not a login.
-	TOTPAbsent TOTPStatus = iota
-	// TOTPPresent means the login summary says it has a TOTP.
-	TOTPPresent
-	// TOTPUnknown means the login summary has no TOTP flag yet.
-	TOTPUnknown
-)
-
-// LoginTOTPStatus reads the TOTP status from a summary.
-func LoginTOTPStatus(summary *cxf.Item) (TOTPStatus, error) {
+// LoginTOTPPeriod returns the indexed period in seconds. Zero means no usable
+// login TOTP. An unindexed login returns false so it can be checked lazily.
+func LoginTOTPPeriod(summary *cxf.Item) (period uint16, indexed bool, err error) {
 	raw, err := summaryItemExtension(summary)
 	if err != nil {
-		return TOTPAbsent, err
+		return 0, false, err
 	}
-	var status struct {
-		Type    *ItemType `json:"type"`
-		HasTOTP *bool     `json:"hasTOTP"`
+	var metadata struct {
+		Type       *ItemType `json:"type"`
+		TOTPPeriod *uint16   `json:"totpPeriod"`
 	}
-	if err := json.Unmarshal(raw, &status); err != nil {
-		return TOTPAbsent, fmt.Errorf("invalid login TOTP status")
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		return 0, false, fmt.Errorf("invalid login TOTP period")
 	}
-	if status.Type == nil || !validItemType(*status.Type) {
-		return TOTPAbsent, fmt.Errorf("invalid Paw item metadata")
+	if metadata.Type == nil || !validItemType(*metadata.Type) {
+		return 0, false, fmt.Errorf("invalid Paw item metadata")
 	}
-	if *status.Type != LoginItemType {
-		return TOTPAbsent, nil
+	if *metadata.Type != LoginItemType {
+		return 0, true, nil
 	}
-	if status.HasTOTP == nil {
-		return TOTPUnknown, nil
+	if metadata.TOTPPeriod == nil {
+		return 0, false, nil
 	}
-	if *status.HasTOTP {
-		return TOTPPresent, nil
-	}
-	return TOTPAbsent, nil
+	return *metadata.TOTPPeriod, true, nil
 }
 
-// SetSummaryTOTP records the derived TOTP status without replacing other metadata.
-func SetSummaryTOTP(summary *cxf.Item, present bool) error {
+// SetSummaryTOTPPeriod indexes a login without replacing its other metadata.
+func SetSummaryTOTPPeriod(summary *cxf.Item, period uint16) error {
 	index, raw, err := findItemExtension(summary.Extensions)
 	if err != nil {
 		return err
@@ -105,10 +91,8 @@ func SetSummaryTOTP(summary *cxf.Item, present bool) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	fields["hasTOTP"] = jsontext.Value("false")
-	if present {
-		fields["hasTOTP"] = jsontext.Value("true")
-	}
+	delete(fields, "hasTOTP")
+	fields["totpPeriod"] = jsontext.Value(fmt.Sprint(period))
 	encoded, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return err
@@ -174,7 +158,7 @@ func (item *Item) Summary() (*cxf.Item, error) {
 		Extensions:  []jsontext.Value{extension},
 	}
 	if item.Metadata.Type == LoginItemType {
-		var seenBasicAuth, hasTOTP bool
+		var seenBasicAuth bool
 		for _, raw := range item.Credentials {
 			kind, err := cxf.CredentialTypeOf(raw)
 			if err != nil {
@@ -199,11 +183,17 @@ func (item *Item) Summary() (*cxf.Item, error) {
 				if credential.Username.Value != "" {
 					summary.Subtitle = &credential.Username.Value
 				}
-			case cxf.CredentialTypeTOTP:
-				hasTOTP = true
 			}
 		}
-		if err := SetSummaryTOTP(summary, hasTOTP); err != nil {
+		credential, err := item.TOTPCredential()
+		if err != nil {
+			return nil, err
+		}
+		var period uint16
+		if credential != nil {
+			period = UsableTOTPPeriod(*credential)
+		}
+		if err := SetSummaryTOTPPeriod(summary, period); err != nil {
 			return nil, err
 		}
 	} else if item.Subtitle != nil {

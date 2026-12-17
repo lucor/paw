@@ -656,6 +656,11 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	}
 	plain := codeLoginFixture(t, "Login without TOTP", false)
 	require.NoError(t, store.StoreItem(vault, plain))
+	unusable := codeLoginFixture(t, "Login 00 with unusable TOTP", false)
+	credential := testTOTPCredential()
+	credential.Period = 0
+	require.NoError(t, unusable.SetTOTP(-1, credential))
+	require.NoError(t, store.StoreItem(vault, unusable))
 	unindexedPlain := codeLoginFixture(t, "Unindexed login without TOTP", false)
 	require.NoError(t, store.StoreItem(vault, unindexedPlain))
 	writeUnindexedCodesFixture(t, store, vault, lastID, unindexedPlain.ID)
@@ -685,6 +690,7 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	view := waitForCodes(t, a)
 	initialReads := reader.reads()
 	require.Contains(t, initialReads, firstID)
+	require.NotContains(t, initialReads, unusable.ID)
 	require.NotContains(t, initialReads, lastID)
 	require.NotContains(t, initialReads, unindexedPlain.ID)
 	require.Less(t, len(initialReads), 24)
@@ -695,21 +701,26 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	require.Contains(t, laterReads, lastID)
 	require.Contains(t, laterReads, unindexedPlain.ID)
 	require.NotContains(t, append(initialReads, laterReads...), plain.ID)
+	require.NotContains(t, laterReads, unusable.ID)
 	var texts []string
 	fyne.DoAndWait(func() { texts = renderedTexts(view.View) })
 	require.NotContains(t, texts, "Unindexed login without TOTP")
 
 	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
-	statuses := make(map[string]model.TOTPStatus)
+	periods := make(map[string]uint16)
 	for _, summary := range reopened.Accounts[0].Items {
 		if summary.ID == lastID || summary.ID == unindexedPlain.ID {
-			status, err := model.LoginTOTPStatus(&summary)
+			period, indexed, err := model.LoginTOTPPeriod(&summary)
 			require.NoError(t, err)
-			statuses[summary.ID] = status
+			require.True(t, indexed)
+			periods[summary.ID] = period
 		}
 	}
-	require.Equal(t, map[string]model.TOTPStatus{lastID: model.TOTPPresent, unindexedPlain.ID: model.TOTPAbsent}, statuses)
+	require.Equal(t, map[string]uint16{
+		lastID:            30,
+		unindexedPlain.ID: 0,
+	}, periods)
 
 	fyne.DoAndWait(view.list.ScrollToTop)
 	waitForCodes(t, a)
@@ -764,7 +775,7 @@ func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
 	require.Contains(t, texts, "0 codes")
 }
 
-// writeUnindexedCodesFixture writes a vault index with some TOTP flags missing.
+// writeUnindexedCodesFixture writes a vault index with some TOTP periods missing.
 func writeUnindexedCodesFixture(t *testing.T, store *storage.FileStorage, vault *model.Vault, ids ...string) {
 	t.Helper()
 	for index := range vault.Accounts[0].Items {
@@ -774,7 +785,7 @@ func writeUnindexedCodesFixture(t *testing.T, store *storage.FileStorage, vault 
 		}
 		var metadata map[string]jsontext.Value
 		require.NoError(t, json.Unmarshal(summary.Extensions[0], &metadata))
-		delete(metadata, "hasTOTP")
+		delete(metadata, "totpPeriod")
 		raw, err := json.Marshal(metadata, json.Deterministic(true))
 		require.NoError(t, err)
 		summary.Extensions[0] = raw

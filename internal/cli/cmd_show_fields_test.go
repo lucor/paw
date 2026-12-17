@@ -210,31 +210,47 @@ func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	for _, digits := range []uint16{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
 		for _, period := range []uint16{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum, 47, 61} {
-			code, err := generateTOTPCode(cxf.TOTP{
-				Secret:    "JBSWY3DPEHPK3PXP",
-				Algorithm: string(paw.SHA1),
-				Digits:    digits,
-				Period:    period,
-			}, now)
-			require.NoError(t, err)
-			require.Len(t, code, int(digits))
+			for _, algorithm := range []string{"sha1", "sha256", "sha512"} {
+				code, err := generateTOTPCode(cxf.TOTP{
+					Secret:    "JBSWY3DPEHPK3PXP",
+					Algorithm: algorithm,
+					Digits:    digits,
+					Period:    period,
+				}, now)
+				require.NoError(t, err)
+				require.Len(t, code, int(digits))
+			}
 		}
 	}
 	for _, digits := range []uint16{0, paw.TOTPDigitsMinimum - 1, paw.TOTPDigitsMaximum + 1} {
 		_, err := generateTOTPCode(cxf.TOTP{
 			Secret:    "JBSWY3DPEHPK3PXP",
-			Algorithm: string(paw.SHA1),
+			Algorithm: "sha1",
 			Digits:    digits,
 			Period:    30,
 		}, now)
 		require.EqualError(t, err, fmt.Sprintf("digit count must be between %d and %d", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum))
 	}
+	credential := cxf.TOTP{
+		Secret:    "JBSWY3DPEHPK3PXP",
+		Algorithm: "sha1",
+		Digits:    6,
+	}
+	_, err := generateTOTPCode(credential, now)
+	require.EqualError(t, err, "period must be greater than zero")
+	credential.Period = 30
+	credential.Secret = ""
+	_, err = generateTOTPCode(credential, now)
+	require.EqualError(t, err, "secret is empty")
+	credential.Secret = "!!!!!!!!"
+	_, err = generateTOTPCode(credential, now)
+	require.EqualError(t, err, "illegal base32 data at input byte 0")
 }
 
 func TestShowJSONIncludesSecretsAndSelectedTOTP(t *testing.T) {
 	item, err := model.NewLogin("Example", "alice", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
-	item.Credentials = append(item.Credentials, []byte(`{"type":"totp","secret":"OBQXO","period":30,"digits":6,"algorithm":"sha1"}`))
+	item.Credentials = append(item.Credentials, []byte(`{"type":"totp","secret":"obqxo","period":30,"digits":6,"algorithm":"sha1"}`))
 	var output bytes.Buffer
 	cmd := &ShowCmd{
 		command:  &command{out: &output, now: func() time.Time { return time.Date(2024, 2, 9, 23, 3, 59, 0, time.UTC) }},
@@ -243,12 +259,18 @@ func TestShowJSONIncludesSecretsAndSelectedTOTP(t *testing.T) {
 	}
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Contains(t, output.String(), `"password":"password"`)
-	require.Contains(t, output.String(), `"secret":"OBQXO"`)
+	require.Contains(t, output.String(), `"secret":"obqxo"`)
 	require.NotContains(t, output.String(), "003475")
 	output.Reset()
 	cmd.field = "totp"
 	require.NoError(t, cmd.showItem(context.Background(), item))
 	require.Equal(t, "\"003475\"\n", output.String())
+	for _, algorithm := range []string{"SHA1", "Sha256", "md5"} {
+		item.Credentials[1] = jsontext.Value(fmt.Sprintf(`{"type":"totp","secret":"OBQXO","period":30,"digits":6,"algorithm":%q}`, algorithm))
+		output.Reset()
+		require.EqualError(t, cmd.showItem(context.Background(), item), fmt.Sprintf("could not generate TOTP code: unsupported algorithm %q", algorithm))
+		require.Empty(t, output.String())
+	}
 }
 
 func TestShowJSONUsesCXFValuesAndOmitsUnknownExtensions(t *testing.T) {

@@ -138,6 +138,14 @@ func TestLoginTOTPEditSavePersistsCredentialSemantics(t *testing.T) {
 			require.Equal(t, testCase.wantAlgorithm, decoded.TOTP.Algorithm)
 			require.Equal(t, testCase.wantPeriod, decoded.TOTP.Period)
 			require.Equal(t, testCase.wantDigits, decoded.TOTP.Digits)
+			reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := reopened.FindItem(wantTitle, model.LoginItemType)
+			require.NoError(t, err)
+			period, indexed, err := model.LoginTOTPPeriod(summary)
+			require.NoError(t, err)
+			require.True(t, indexed)
+			require.Equal(t, testCase.wantPeriod, period)
 			if testCase.unchangedTOTP {
 				require.JSONEq(t, string(originalRaw), string(loaded.Credentials[2]))
 				return

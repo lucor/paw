@@ -17,7 +17,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
-	"go.lucor.dev/paw/internal/otp"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -41,7 +40,7 @@ type codeEntryOpener interface {
 
 type loginCodesStore interface {
 	LoadLoginCodes(context.Context, *model.Vault) (storage.LoginCodes, error)
-	SaveLoginTOTPStatuses(*model.Vault, storage.LoginCodes) error
+	SaveLoginTOTPPeriods(*model.Vault, storage.LoginCodes) error
 }
 
 // setCodesVisible starts or stops loading codes for the current page.
@@ -59,13 +58,13 @@ func (a *app) prepareCodesView() {
 	view := &codesView{opener: a}
 	if vault != nil && len(vault.Accounts) == 1 {
 		for _, summary := range vault.Accounts[0].Items {
-			status, err := model.LoginTOTPStatus(&summary)
-			if err != nil || status == model.TOTPAbsent {
+			period, indexed, err := model.LoginTOTPPeriod(&summary)
+			if err != nil || (indexed && period == 0) {
 				continue
 			}
 			entry := newCodesEntry(summary)
 			entry.summary = &summary
-			entry.needsCheck = status == model.TOTPUnknown
+			entry.needsCheck = !indexed
 			view.entries = append(view.entries, entry)
 		}
 	}
@@ -127,19 +126,11 @@ type codesView struct {
 	body     *fyne.Container
 }
 
-func validCodeCredential(credential cxf.TOTP) bool {
-	if totpHasher(credential) == nil || credential.Digits < otp.MinDigits || credential.Digits > otp.MaxDigits {
-		return false
-	}
-	_, err := otp.DecodeBase32Secret(credential.Secret)
-	return err == nil
-}
-
 // newCodesView builds a list using codes that are already loaded.
 func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpener) *codesView {
 	view := &codesView{opener: opener}
 	for _, entry := range entries {
-		if validCodeCredential(entry.Credential) {
+		if model.UsableTOTPPeriod(entry.Credential) != 0 {
 			view.entries = append(view.entries, entry)
 		}
 	}
@@ -191,7 +182,7 @@ func (v *codesView) updateContent() {
 			continue
 		}
 		v.visible = append(v.visible, index)
-		// A login with a missing flag counts only after we find its code.
+		// An unindexed login counts only after we find its code.
 		if !entry.needsCheck {
 			count++
 		}
@@ -314,8 +305,8 @@ func (v *codesView) loadVisible(ctx context.Context, store loginCodesStore, vaul
 					return
 				}
 				v.applyCodes(summaries, result)
-				if err := store.SaveLoginTOTPStatuses(vault, result); err != nil {
-					slog.Warn("could not save login TOTP statuses", "component", "ui", "error", err)
+				if err := store.SaveLoginTOTPPeriods(vault, result); err != nil {
+					slog.Warn("could not save login TOTP periods", "component", "ui", "error", err)
 				}
 			})
 		}
@@ -329,9 +320,7 @@ func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
 		loaded[summary.ID] = codesEntry{}
 	}
 	for _, code := range codes.Codes {
-		if validCodeCredential(code.Credential) {
-			loaded[code.Summary.ID] = codesEntry{Credential: code.Credential}
-		}
+		loaded[code.Summary.ID] = codesEntry{Credential: code.Credential}
 	}
 	changed := false
 	entries := v.entries[:0]
@@ -340,12 +329,11 @@ func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
 		if found {
 			available := result.Credential.Secret != ""
 			if entry.needsCheck {
-				switch codes.DiscoveredTOTPStatus(entry.ItemID) {
-				case model.TOTPAbsent:
+				if period, discovered := codes.DiscoveredTOTPPeriod(entry.ItemID); discovered {
 					changed = true
-					continue
-				case model.TOTPPresent:
-					changed = true
+					if period == 0 {
+						continue
+					}
 					entry.needsCheck = false
 				}
 			}

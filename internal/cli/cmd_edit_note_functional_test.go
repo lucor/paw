@@ -150,6 +150,12 @@ func TestEditLoginCommandCreatesOptionalNoteAndCompletesTOTPEdit(t *testing.T) {
 	require.Equal(t, "JBSWY3DPEHPK3PXP", credentials.TOTP.Secret)
 	require.Equal(t, "sha1", credentials.TOTP.Algorithm)
 	require.Equal(t, uint16(45), credentials.TOTP.Period)
+	summary, err := loadedVault.FindItem(item.Title, model.LoginItemType)
+	require.NoError(t, err)
+	period, indexed, err := model.LoginTOTPPeriod(summary)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Equal(t, uint16(45), period)
 	require.Equal(t, uint16(6), credentials.TOTP.Digits)
 	require.Equal(t, "Old issuer", credentials.TOTP.Issuer, "the TOTP editor remains reachable after note editing")
 	var savedTOTP map[string]jsontext.Value

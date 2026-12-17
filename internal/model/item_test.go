@@ -9,41 +9,47 @@ import (
 	"go.lucor.dev/cxf"
 )
 
-func TestLoginTOTPStatus(t *testing.T) {
+func TestLoginTOTPPeriod(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		metadata string
-		want     TOTPStatus
+		period   uint16
+		indexed  bool
 	}{
 		{
 			name:     "login with TOTP",
-			metadata: `{"name":"paw.pm/item","type":8,"hasTOTP":true}`,
-			want:     TOTPPresent,
+			metadata: `{"name":"paw.pm/item","type":8,"totpPeriod":90}`,
+			period:   90,
+			indexed:  true,
 		},
 		{
 			name:     "login without TOTP",
-			metadata: `{"name":"paw.pm/item","type":8,"hasTOTP":false}`,
-			want:     TOTPAbsent,
+			metadata: `{"name":"paw.pm/item","type":8,"totpPeriod":0}`,
+			indexed:  true,
 		},
 		{
-			name:     "login without a flag",
+			name:     "login without an indexed period",
 			metadata: `{"name":"paw.pm/item","type":8}`,
-			want:     TOTPUnknown,
 		},
 		{
-			name:     "note without a flag",
+			name:     "old boolean does not supply a period",
+			metadata: `{"name":"paw.pm/item","type":8,"hasTOTP":false}`,
+		},
+		{
+			name:     "note without a period",
 			metadata: `{"name":"paw.pm/item","type":2}`,
-			want:     TOTPAbsent,
+			indexed:  true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			summary := &cxf.Item{Extensions: []jsontext.Value{jsontext.Value(tt.metadata)}}
-			status, err := LoginTOTPStatus(summary)
+			period, indexed, err := LoginTOTPPeriod(summary)
 			require.NoError(t, err)
-			require.Equal(t, tt.want, status)
+			require.Equal(t, tt.period, period)
+			require.Equal(t, tt.indexed, indexed)
 		})
 	}
-	_, err := LoginTOTPStatus(&cxf.Item{})
+	_, _, err := LoginTOTPPeriod(&cxf.Item{})
 	require.Error(t, err)
 }
 
@@ -286,7 +292,7 @@ func TestLoginSummaryDerivesSubtitleFromFirstBasicAuth(t *testing.T) {
 		name        string
 		credentials []jsontext.Value
 		want        *string
-		wantTOTP    TOTPStatus
+		wantPeriod  uint16
 		wantError   string
 	}{
 		{
@@ -298,7 +304,7 @@ func TestLoginSummaryDerivesSubtitleFromFirstBasicAuth(t *testing.T) {
 			name:        "TOTP before BasicAuth",
 			credentials: []jsontext.Value{totp, first, second},
 			want:        ptr("first-user"),
-			wantTOTP:    TOTPPresent,
+			wantPeriod:  30,
 		},
 		{
 			name:        "first BasicAuth username missing",
@@ -315,7 +321,7 @@ func TestLoginSummaryDerivesSubtitleFromFirstBasicAuth(t *testing.T) {
 		{
 			name:        "TOTP without BasicAuth",
 			credentials: []jsontext.Value{totp},
-			wantTOTP:    TOTPPresent,
+			wantPeriod:  30,
 		},
 		{
 			name:        "invalid TOTP still fails validation",
@@ -343,11 +349,92 @@ func TestLoginSummaryDerivesSubtitleFromFirstBasicAuth(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tt.want, summary.Subtitle)
 			require.Equal(t, ptr("Original CXF subtitle"), item.Subtitle)
-			status, err := LoginTOTPStatus(summary)
+			period, indexed, err := LoginTOTPPeriod(summary)
 			require.NoError(t, err)
-			require.Equal(t, tt.wantTOTP, status)
+			require.True(t, indexed)
+			require.Equal(t, tt.wantPeriod, period)
 		})
 	}
+}
+
+func TestLoginSummaryIndexesPeriodOfFirstTOTP(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		first  jsontext.Value
+		period uint16
+	}{
+		{
+			name:   "sha1",
+			first:  jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6}`),
+			period: 30,
+		},
+		{
+			name:   "sha256",
+			first:  jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha256","period":45,"digits":8}`),
+			period: 45,
+		},
+		{
+			name:   "first period outside editor range",
+			first:  jsontext.Value(`{"type":"totp","secret":"jbswy3dpehpk3pxp","algorithm":"sha512","period":90,"digits":8}`),
+			period: 90,
+		},
+		{
+			name:  "first period is zero",
+			first: jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":0,"digits":6}`),
+		},
+		{
+			name:  "first algorithm is unsupported",
+			first: jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha3","period":30,"digits":6}`),
+		},
+		{
+			name:  "first algorithm is uppercase",
+			first: jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"SHA1","period":30,"digits":6}`),
+		},
+		{
+			name:  "first algorithm is mixed case",
+			first: jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"Sha256","period":30,"digits":6}`),
+		},
+		{
+			name:  "first digit count is unusable",
+			first: jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":11}`),
+		},
+		{
+			name:  "first secret is empty",
+			first: jsontext.Value(`{"type":"totp","secret":"","algorithm":"sha1","period":30,"digits":6}`),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			second := jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":45,"digits":6}`)
+			item := &Item{
+				Item: cxf.Item{
+					ID:          "AQ",
+					Title:       "Example",
+					Credentials: []jsontext.Value{tt.first.Clone(), second.Clone()},
+				},
+				Metadata: ItemMetadata{Type: LoginItemType},
+			}
+			before, err := item.StateHash()
+			require.NoError(t, err)
+			summary, err := item.Summary()
+			require.NoError(t, err)
+			period, indexed, err := LoginTOTPPeriod(summary)
+			require.NoError(t, err)
+			require.True(t, indexed)
+			require.Equal(t, tt.period, period)
+			require.Empty(t, summary.Credentials)
+			require.NotContains(t, string(summary.Extensions[0]), "hasTOTP")
+			require.Equal(t, []jsontext.Value{tt.first, second}, item.Credentials)
+			after, err := item.StateHash()
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
+
+	note, err := NewNote("Note", "Example")
+	require.NoError(t, err)
+	summary, err := note.Summary()
+	require.NoError(t, err)
+	require.NotContains(t, string(summary.Extensions[0]), "totpPeriod")
 }
 
 // TestItemSummaryRejectsInvalidItem checks invalid items cannot produce summaries.

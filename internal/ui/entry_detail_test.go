@@ -6,12 +6,15 @@ package ui
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"hash"
 	"slices"
 	"strings"
 	"testing"
@@ -830,34 +833,48 @@ func findDetailScroll(t *testing.T, view fyne.CanvasObject) *container.Scroll {
 }
 
 func TestEntryDetailTOTPCopyUsesCXFParameters(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
-	item := detailFixture(t)
-	credential := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha256", Period: 45, Digits: 8}
-	raw, err := json.Marshal(credential, json.Deterministic(true))
-	require.NoError(t, err)
-	item.Credentials = append(item.Credentials, raw)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	view, err := newTestEntryDetail(ctx, item, window)
-	require.NoError(t, err)
-	window.SetContent(view)
-	require.NotContains(t, auditTexts(view), credential.Secret)
-	var copyCode *iconButton
-	for _, object := range test.LaidOutObjects(view) {
-		if button, ok := object.(*iconButton); ok && button.AccessibilityLabel() == "Copy verification code" {
-			copyCode = button
-		}
+	for algorithm, hasher := range map[string]func() hash.Hash{
+		"sha1":   sha1.New,
+		"sha256": sha256.New,
+		"sha512": sha512.New,
+	} {
+		t.Run(algorithm, func(t *testing.T) {
+			test.NewTempApp(t)
+			window := test.NewTempWindow(t, nil)
+			item := detailFixture(t)
+			credential := cxf.TOTP{
+				Type:      cxf.CredentialTypeTOTP,
+				Secret:    "obqxo",
+				Algorithm: algorithm,
+				Period:    75,
+				Digits:    8,
+			}
+			raw, err := json.Marshal(credential, json.Deterministic(true))
+			require.NoError(t, err)
+			item.Credentials = append(item.Credentials, raw)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			view, err := newTestEntryDetail(ctx, item, window)
+			require.NoError(t, err)
+			window.SetContent(view)
+			require.NotContains(t, auditTexts(view), credential.Secret)
+			var copyCode *iconButton
+			for _, object := range test.LaidOutObjects(view) {
+				if button, ok := object.(*iconButton); ok && button.AccessibilityLabel() == "Copy verification code" {
+					copyCode = button
+				}
+			}
+			require.NotNil(t, copyCode)
+			before := time.Now().UTC()
+			test.Tap(copyCode)
+			after := time.Now().UTC()
+			first, err := otp.TOTPFromBase32(hasher, credential.Secret, before, int(credential.Period), int(credential.Digits))
+			require.NoError(t, err)
+			second, err := otp.TOTPFromBase32(hasher, credential.Secret, after, int(credential.Period), int(credential.Digits))
+			require.NoError(t, err)
+			require.Contains(t, []string{first, second}, fyne.CurrentApp().Clipboard().Content())
+		})
 	}
-	require.NotNil(t, copyCode)
-	before := time.Now().UTC()
-	test.Tap(copyCode)
-	after := time.Now().UTC()
-	first, err := otp.TOTPFromBase32(sha256.New, credential.Secret, before, 45, 8)
-	require.NoError(t, err)
-	second, err := otp.TOTPFromBase32(sha256.New, credential.Secret, after, 45, 8)
-	require.NoError(t, err)
-	require.Contains(t, []string{first, second}, fyne.CurrentApp().Clipboard().Content())
 }
 
 func TestEntryDetailTOTPCodeAndProgressShareRow(t *testing.T) {
@@ -922,7 +939,10 @@ func TestEntryDetailHidesUnavailableTOTP(t *testing.T) {
 	for _, credential := range []cxf.TOTP{
 		{Type: cxf.CredentialTypeTOTP, Algorithm: "sha1", Period: 30, Digits: 6},
 		{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "md5", Period: 30, Digits: 6},
+		{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "SHA1", Period: 30, Digits: 6},
+		{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "Sha256", Period: 30, Digits: 6},
 		{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 0, Digits: 6},
+		{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 11},
 	} {
 		test.NewTempApp(t)
 		window := test.NewTempWindow(t, nil)
@@ -938,7 +958,20 @@ func TestEntryDetailHidesUnavailableTOTP(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, auditTexts(view), "TOTP")
 		require.NotContains(t, auditTexts(view), "Code unavailable")
+		require.NotContains(t, auditTexts(view), "Verification code")
 	}
+}
+
+func TestTOTPDisplayRejectsMalformedBase32(t *testing.T) {
+	test.NewTempApp(t)
+	display, ok := newTOTPDisplay(cxf.TOTP{
+		Secret:    "!!!!!!!!",
+		Period:    30,
+		Digits:    6,
+		Algorithm: "sha1",
+	})
+	require.False(t, ok)
+	require.Nil(t, display)
 }
 
 func TestEntryDetailHeaderAndNarrowLayout(t *testing.T) {

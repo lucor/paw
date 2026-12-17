@@ -6,11 +6,13 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 	"strings"
 
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/otp"
+	"go.lucor.dev/paw/internal/paw"
 )
 
 // NormalizeTOTPSecret removes supported formatting characters from a Base32 authenticator secret and converts it to uppercase.
@@ -88,6 +90,43 @@ func (item *Item) TOTPCredential() (*cxf.TOTP, error) {
 		}
 	}
 	return nil, nil
+}
+
+// ValidateTOTP returns the hash and decoded key needed to generate a code.
+func ValidateTOTP(credential cxf.TOTP) (func() hash.Hash, []byte, error) {
+	if credential.Secret == "" {
+		return nil, nil, errors.New("secret is empty")
+	}
+	if credential.Period == 0 {
+		return nil, nil, errors.New("period must be greater than zero")
+	}
+	if credential.Digits < otp.MinDigits || credential.Digits > otp.MaxDigits {
+		return nil, nil, fmt.Errorf("digit count must be between %d and %d", otp.MinDigits, otp.MaxDigits)
+	}
+	var algorithm paw.TOTPHash
+	switch credential.Algorithm {
+	case "sha1":
+		algorithm = paw.SHA1
+	case "sha256":
+		algorithm = paw.SHA256
+	case "sha512":
+		algorithm = paw.SHA512
+	default:
+		return nil, nil, fmt.Errorf("unsupported algorithm %q", credential.Algorithm)
+	}
+	key, err := otp.DecodeBase32Secret(credential.Secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	return algorithm.Hasher(), key, nil
+}
+
+// UsableTOTPPeriod returns zero if Paw cannot generate a code from the credential.
+func UsableTOTPPeriod(credential cxf.TOTP) uint16 {
+	if _, _, err := ValidateTOTP(credential); err != nil {
+		return 0
+	}
+	return credential.Period
 }
 
 // DecodeCredentials reads supported credentials once, keeping their original positions.

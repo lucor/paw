@@ -6,8 +6,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"hash"
-	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -15,8 +13,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/otp"
-	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
@@ -39,18 +37,6 @@ func newTOTPDisplay(credential cxf.TOTP) (*TOTPDisplay, bool) {
 		return nil, false
 	}
 	return display, true
-}
-
-func totpHasher(credential cxf.TOTP) func() hash.Hash {
-	if credential.Secret == "" || credential.Period == 0 || credential.Digits == 0 {
-		return nil
-	}
-	switch credential.Algorithm {
-	case "sha1", "sha256", "sha512":
-		return paw.TOTPHash(strings.ToUpper(credential.Algorithm)).Hasher()
-	default:
-		return nil
-	}
 }
 
 func newTOTPDisplayWidgets() *TOTPDisplay {
@@ -79,21 +65,18 @@ func (d *TOTPDisplay) Update() bool {
 }
 
 func (d *TOTPDisplay) updateAt(now time.Time) bool {
-	if d.settings.Secret == "" {
-		return false
-	}
 	period := int64(d.settings.Period)
 	if period == 0 {
 		return false
 	}
 	counter := now.Unix() / period
-	// The code stays the same until the next period starts.
+	// Only decode the key when generating a code. The intervening ticks update the countdown.
 	if d.codeValue == "" || d.counter != counter {
-		hasher := totpHasher(d.settings)
-		if hasher == nil {
+		hasher, key, err := model.ValidateTOTP(d.settings)
+		if err != nil {
 			return false
 		}
-		value, err := otp.TOTPFromBase32(hasher, d.settings.Secret, now, int(period), int(d.settings.Digits))
+		value, err := otp.TOTP(hasher, key, now, int(period), int(d.settings.Digits))
 		if err != nil {
 			d.codeValue = ""
 			d.code.SetText("")

@@ -15,7 +15,6 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/otp"
-	"go.lucor.dev/paw/internal/paw"
 )
 
 // ShowCmd shows an item details
@@ -789,24 +788,9 @@ func (cmd *ShowCmd) currentTime() time.Time {
 
 // generateTOTPCode returns the current code for an authenticator credential.
 func generateTOTPCode(credential cxf.TOTP, now time.Time) (string, error) {
-	if credential.Secret == "" {
-		return "", fmt.Errorf("secret is empty")
-	}
-	if credential.Period == 0 {
-		return "", fmt.Errorf("period must be greater than zero")
-	}
-	if credential.Digits < paw.TOTPDigitsMinimum || credential.Digits > paw.TOTPDigitsMaximum {
-		return "", fmt.Errorf("digit count must be between %d and %d", paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum)
-	}
-	algorithm := strings.ToUpper(credential.Algorithm)
-	switch algorithm {
-	case string(paw.SHA1), string(paw.SHA256), string(paw.SHA512):
-	default:
-		return "", fmt.Errorf("unsupported algorithm %q", credential.Algorithm)
-	}
-	code, err := otp.TOTPFromBase32(paw.TOTPHash(algorithm).Hasher(), credential.Secret, now.UTC(), int(credential.Period), int(credential.Digits))
+	hasher, key, err := model.ValidateTOTP(credential)
 	if err != nil {
 		return "", err
 	}
-	return code, nil
+	return otp.TOTP(hasher, key, now.UTC(), int(credential.Period), int(credential.Digits))
 }

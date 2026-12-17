@@ -130,7 +130,7 @@ func TestRestorePreservesItemsAndCreatesCopy(t *testing.T) {
 	require.Len(t, vaults, 2)
 }
 
-func TestRestorePersistsDerivedLoginSubtitle(t *testing.T) {
+func TestRestorePersistsDerivedLoginSubtitleAndTOTPPeriod(t *testing.T) {
 	ctx := context.Background()
 	store, vault := newItemStoreVault(t)
 	username := "work@example.com"
@@ -138,6 +138,13 @@ func TestRestorePersistsDerivedLoginSubtitle(t *testing.T) {
 	item, err := model.NewLogin("Example", username, "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	item.Subtitle = &originalSubtitle
+	require.NoError(t, item.SetTOTP(-1, cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Secret:    "JBSWY3DPEHPK3PXP",
+		Algorithm: "sha1",
+		Period:    75,
+		Digits:    6,
+	}))
 	require.NoError(t, store.StoreItem(vault, item))
 
 	stored, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
@@ -160,9 +167,14 @@ func TestRestorePersistsDerivedLoginSubtitle(t *testing.T) {
 	restoredSummary, err := reopened.FindItem(item.Title, model.LoginItemType)
 	require.NoError(t, err)
 	require.Equal(t, summary.Subtitle, restoredSummary.Subtitle)
+	period, indexed, err := model.LoginTOTPPeriod(restoredSummary)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Equal(t, uint16(75), period)
 	restoredItem, err := store.LoadItem(reopened, item.ID)
 	require.NoError(t, err)
 	require.Equal(t, &originalSubtitle, restoredItem.Subtitle)
+	require.Equal(t, storedItem.Credentials, restoredItem.Credentials)
 }
 
 // TestRestoreRejectsStorageLockContention leaves existing vaults and directories unchanged.

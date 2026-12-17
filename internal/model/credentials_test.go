@@ -13,6 +13,110 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+func TestValidateTOTP(t *testing.T) {
+	for _, tt := range []struct {
+		algorithm string
+		hashSize  int
+	}{
+		{
+			algorithm: "sha1",
+			hashSize:  20,
+		},
+		{
+			algorithm: "sha256",
+			hashSize:  32,
+		},
+		{
+			algorithm: "sha512",
+			hashSize:  64,
+		},
+	} {
+		t.Run(tt.algorithm, func(t *testing.T) {
+			credential := cxf.TOTP{
+				Secret:    "obqxo",
+				Period:    75,
+				Digits:    6,
+				Algorithm: tt.algorithm,
+			}
+			hasher, key, err := ValidateTOTP(credential)
+			require.NoError(t, err)
+			require.Equal(t, []byte("paw"), key)
+			require.Equal(t, tt.hashSize, hasher().Size())
+			require.Equal(t, uint16(75), UsableTOTPPeriod(credential))
+		})
+	}
+
+	for _, tt := range []struct {
+		secret    string
+		period    uint16
+		digits    uint16
+		algorithm string
+		wantError string
+	}{
+		{
+			period:    30,
+			digits:    6,
+			algorithm: "sha1",
+			wantError: "secret is empty",
+		},
+		{
+			secret:    "!!!!!!!!",
+			period:    30,
+			digits:    6,
+			algorithm: "sha1",
+			wantError: "illegal base32 data at input byte 0",
+		},
+		{
+			secret:    "obqxo",
+			digits:    6,
+			algorithm: "sha1",
+			wantError: "period must be greater than zero",
+		},
+		{
+			secret:    "obqxo",
+			period:    30,
+			digits:    4,
+			algorithm: "sha1",
+			wantError: "digit count must be between 5 and 10",
+		},
+		{
+			secret:    "obqxo",
+			period:    30,
+			digits:    6,
+			algorithm: "SHA1",
+			wantError: `unsupported algorithm "SHA1"`,
+		},
+		{
+			secret:    "obqxo",
+			period:    30,
+			digits:    6,
+			algorithm: "Sha256",
+			wantError: `unsupported algorithm "Sha256"`,
+		},
+		{
+			secret:    "obqxo",
+			period:    30,
+			digits:    6,
+			algorithm: "md5",
+			wantError: `unsupported algorithm "md5"`,
+		},
+	} {
+		t.Run(tt.wantError, func(t *testing.T) {
+			credential := cxf.TOTP{
+				Secret:    tt.secret,
+				Period:    tt.period,
+				Digits:    tt.digits,
+				Algorithm: tt.algorithm,
+			}
+			hasher, key, err := ValidateTOTP(credential)
+			require.EqualError(t, err, tt.wantError)
+			require.Nil(t, hasher)
+			require.Nil(t, key)
+			require.Zero(t, UsableTOTPPeriod(credential))
+		})
+	}
+}
+
 func TestUpdateOptionalEditableField(t *testing.T) {
 	previous := &cxf.EditableField{
 		ID:        ptr("aGVsbG8"),

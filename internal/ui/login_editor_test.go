@@ -528,6 +528,11 @@ func TestTOTPSettingsDialogRejectsUnsupportedParameters(t *testing.T) {
 func TestTOTPSettingsUseSharedParameterRanges(t *testing.T) {
 	require.Equal(t, []string{"5", "6", "7", "8", "9", "10"}, totpDigitOptions)
 	current := cxf.TOTP{Type: cxf.CredentialTypeTOTP, Algorithm: "sha1", Digits: 6, Period: 30}
+	for _, algorithm := range []string{"SHA1", "SHA256", "SHA512"} {
+		updated, err := validatedTOTPSettings(current, algorithm, "6", 30)
+		require.NoError(t, err)
+		require.Equal(t, strings.ToLower(algorithm), updated.Algorithm)
+	}
 	for _, digits := range []int{paw.TOTPDigitsMinimum, paw.TOTPDigitsMaximum} {
 		for _, interval := range []int{paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum} {
 			updated, err := validatedTOTPSettings(current, string(paw.SHA1), strconv.Itoa(digits), interval)
