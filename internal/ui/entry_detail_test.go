@@ -15,9 +15,11 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"hash"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -877,59 +879,88 @@ func TestEntryDetailTOTPCopyUsesCXFParameters(t *testing.T) {
 	}
 }
 
-func TestEntryDetailTOTPCodeAndProgressShareRow(t *testing.T) {
-	for _, width := range []float32{430, 320} {
-		t.Run(fmt.Sprintf("width-%d", int(width)), func(t *testing.T) {
-			test.NewTempApp(t)
-			window := test.NewTempWindow(t, nil)
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			view, err := newTestEntryDetail(ctx, loginTOTPFixture(t), window)
-			require.NoError(t, err)
-			window.SetContent(view)
-			window.Resize(fyne.NewSize(width, 926))
-
-			var code *widget.Label
-			var progress *widget.ProgressBar
-			var copyCode *iconButton
-			for _, object := range test.LaidOutObjects(view) {
-				switch object := object.(type) {
-				case *widget.Label:
-					if displayed := strings.ReplaceAll(object.Text, " ", ""); len(displayed) == 6 && strings.Trim(displayed, "0123456789") == "" {
-						code = object
+func TestEntryDetailTOTPCountdownRow(t *testing.T) {
+	previousZone := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = previousZone })
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		for _, width := range []int{320, 430} {
+			name := fmt.Sprintf("entry-detail-login-totp-%s-%d", variantName(variant), width)
+			t.Run(name, func(t *testing.T) {
+				app := test.NewTempApp(t)
+				app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
+				window := test.NewTempWindow(t, nil)
+				synctest.Test(t, func(t *testing.T) {
+					digits := uint16(6)
+					if width == 320 {
+						digits = 10
 					}
-				case *widget.ProgressBar:
-					progress = object
-				case *iconButton:
-					if object.AccessibilityLabel() == "Copy verification code" {
-						copyCode = object
-					}
-				}
-			}
-			require.NotNil(t, code)
-			require.NotNil(t, progress)
-			require.NotNil(t, copyCode)
-			require.Regexp(t, `^[0-9]{3} [0-9]{3}$`, code.Text)
-			require.Regexp(t, `^[0-9]+s$`, progress.TextFormatter())
-			require.Greater(t, progress.Size().Width, float32(0))
-			driver := fyne.CurrentApp().Driver()
-			codePosition := driver.AbsolutePositionForObject(code)
-			progressPosition := driver.AbsolutePositionForObject(progress)
-			copyPosition := driver.AbsolutePositionForObject(copyCode)
-			codeCenterY := codePosition.Y + code.Size().Height/2
-			progressCenterY := progressPosition.Y + progress.Size().Height/2
-			require.InDelta(t, codeCenterY, progressCenterY, 3)
-			require.GreaterOrEqual(t, progressPosition.X, codePosition.X+code.Size().Width)
-			require.GreaterOrEqual(t, copyPosition.X, progressPosition.X+progress.Size().Width)
-			require.LessOrEqual(t, copyPosition.X+copyCode.Size().Width, width)
-		})
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					view, err := newTestEntryDetail(ctx, loginTOTPFixture(t, digits), window)
+					require.NoError(t, err)
+					window.SetContent(view)
+					window.Resize(fyne.NewSize(float32(width), 926))
+					time.Sleep(5 * time.Second)
+					synctest.Wait()
+					code, countdown := detailCodeRow(t, view, digits)
+					copyCode := uiIconButton(t, view, "Copy verification code")
+					require.NotNil(t, copyCode)
+					require.Contains(t, auditTexts(view), "Verification code")
+					require.Equal(t, "25", countdown.seconds.Text)
+					require.InDelta(t, 300, countdown.sweep.EndAngle, 0.01)
+					require.GreaterOrEqual(t, code.Size().Width, code.MinSize().Width)
+					require.Positive(t, countdown.Size().Width)
+					driver := app.Driver()
+					left := driver.AbsolutePositionForObject(code)
+					ring := driver.AbsolutePositionForObject(countdown)
+					right := driver.AbsolutePositionForObject(copyCode)
+					center := left.Y + code.Size().Height/2
+					require.InDelta(t, center, ring.Y+countdown.Size().Height/2, 3)
+					require.InDelta(t, center, right.Y+copyCode.Size().Height/2, 3)
+					require.GreaterOrEqual(t, left.X, float32(0))
+					require.GreaterOrEqual(t, ring.X, left.X+code.Size().Width)
+					require.GreaterOrEqual(t, right.X, ring.X+countdown.Size().Width)
+					require.LessOrEqual(t, right.X+copyCode.Size().Width, float32(width))
+					test.AssertImageMatches(t, name+".png", window.Canvas().Capture())
+				})
+			})
+		}
 	}
 }
 
-func loginTOTPFixture(t *testing.T) *model.Item {
+func detailCodeRow(t *testing.T, view fyne.CanvasObject, digits uint16) (*widget.Label, *totpCountdown) {
+	t.Helper()
+	var code *widget.Label
+	var countdown *totpCountdown
+	pattern := regexp.MustCompile(fmt.Sprintf("^[0-9]{%d} [0-9]{%d}$", digits/2, digits/2))
+	for _, object := range test.LaidOutObjects(view) {
+		switch object := object.(type) {
+		case *widget.Label:
+			if pattern.MatchString(object.Text) {
+				code = object
+			}
+		case *totpCountdown:
+			countdown = object
+		case *widget.ProgressBar:
+			t.Fatal("unexpected progress bar in Login Detail")
+		}
+	}
+	require.NotNil(t, code)
+	require.NotNil(t, countdown)
+	return code, countdown
+}
+
+func loginTOTPFixture(t *testing.T, digits uint16) *model.Item {
 	t.Helper()
 	item := detailFixture(t)
-	raw, err := json.Marshal(cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 6}, json.Deterministic(true))
+	raw, err := json.Marshal(cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Secret:    "JBSWY3DPEHPK3PXP",
+		Algorithm: "sha1",
+		Period:    30,
+		Digits:    digits,
+	}, json.Deterministic(true))
 	require.NoError(t, err)
 	item.Credentials = append(item.Credentials, raw)
 	return item
@@ -959,6 +990,10 @@ func TestEntryDetailHidesUnavailableTOTP(t *testing.T) {
 		require.NotContains(t, auditTexts(view), "TOTP")
 		require.NotContains(t, auditTexts(view), "Code unavailable")
 		require.NotContains(t, auditTexts(view), "Verification code")
+		require.Nil(t, detailIconButton(view, "Copy verification code"))
+		for _, object := range test.LaidOutObjects(view) {
+			require.IsNotType(t, &totpCountdown{}, object)
+		}
 	}
 }
 
@@ -1291,7 +1326,7 @@ func TestEntryDetailLoginSeparatesVisibleFields(t *testing.T) {
 	window := test.NewTempWindow(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	view, err := newTestEntryDetail(ctx, loginTOTPFixture(t), window)
+	view, err := newTestEntryDetail(ctx, loginTOTPFixture(t, 6), window)
 	require.NoError(t, err)
 	window.SetContent(view)
 	window.Resize(fyne.NewSize(430, 926))

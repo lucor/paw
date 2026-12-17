@@ -5,12 +5,10 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
@@ -22,18 +20,16 @@ import (
 type TOTPDisplay struct {
 	settings  cxf.TOTP
 	code      *widget.Label
-	progress  *widget.ProgressBar
+	countdown *totpCountdown
 	copy      *iconButton
 	codeValue string
-	remaining int
 	counter   int64
 }
 
-// newTOTPDisplay builds the code and progress bar for Login Detail.
+// newTOTPDisplay builds the code and countdown for Login Detail.
 func newTOTPDisplay(credential cxf.TOTP) (*TOTPDisplay, bool) {
 	display := newTOTPCodeDisplay(headingStyle)
-	display.progress = widget.NewProgressBar()
-	display.progress.TextFormatter = func() string { return fmt.Sprintf("%ds", display.remaining) }
+	display.countdown = newTOTPCountdown()
 	display.settings = credential
 	if !display.Update() {
 		return nil, false
@@ -45,7 +41,7 @@ func newTOTPCodeDisplay(style textStyle) *TOTPDisplay {
 	display := &TOTPDisplay{code: newText("", style)}
 	display.copy = newIconButton("Copy verification code", icons.Copy, func() {
 		now := time.Now()
-		if display.progress != nil {
+		if display.countdown != nil {
 			if display.updateAt(now) {
 				detailCopy("Verification code", display.Value())
 			}
@@ -62,8 +58,8 @@ func newTOTPCodeDisplay(style textStyle) *TOTPDisplay {
 
 // View returns the code and countdown on a single expanding row.
 func (d *TOTPDisplay) View() fyne.CanvasObject {
-	progress := container.New(layout.NewCustomPaddedVBoxLayout(0), layout.NewSpacer(), d.progress, layout.NewSpacer())
-	return container.NewBorder(nil, nil, d.code, container.NewCenter(d.copy), progress)
+	actions := container.NewHBox(d.countdown, container.NewCenter(d.copy))
+	return container.NewBorder(nil, nil, d.code, actions)
 }
 
 // Update calculates the current code and remaining period seconds.
@@ -87,13 +83,8 @@ func (d *TOTPDisplay) updateAt(now time.Time) bool {
 			d.code.SetText(formatted)
 		}
 	}
-	if d.progress != nil {
-		period := int64(d.settings.Period)
-		remaining := int(period - now.Unix()%period)
-		if d.remaining != remaining || d.progress.Value != float64(remaining)/float64(period) {
-			d.remaining = remaining
-			d.progress.SetValue(float64(remaining) / float64(period))
-		}
+	if d.countdown != nil {
+		d.countdown.setPeriod(d.settings.Period, now)
 	}
 	return true
 }
@@ -144,12 +135,12 @@ func (d *TOTPDisplay) Run(ctx context.Context) {
 func (d *TOTPDisplay) Clear() {
 	d.settings = cxf.TOTP{}
 	d.codeValue = ""
-	d.remaining = 0
+	d.counter = 0
 	if d.code.Text != "" {
 		d.code.SetText("")
 	}
-	if d.progress != nil {
-		d.progress.SetValue(0)
+	if d.countdown != nil {
+		d.countdown.setPeriod(0, time.Time{})
 	}
 }
 

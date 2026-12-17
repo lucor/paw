@@ -55,7 +55,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.NotNil(t, display)
 
 			var copyButton *iconButton
-			var countdowns []*codesCountdown
+			var countdowns []*totpCountdown
 			var rows []*codeRow
 			var loginPreview *iconPreview
 			for _, object := range renderedObjects(view.View) {
@@ -64,7 +64,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 					if object.AccessibilityLabel() == "Copy verification code" {
 						copyButton = object
 					}
-				case *codesCountdown:
+				case *totpCountdown:
 					if object.Visible() {
 						countdowns = append(countdowns, object)
 					}
@@ -78,7 +78,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.NotNil(t, loginPreview.initial)
 			require.Equal(t, "G", loginPreview.initial.Text)
 			require.NotNil(t, copyButton)
-			require.Equal(t, []*codesCountdown{view.toolbarCountdown}, countdowns)
+			require.Equal(t, []*totpCountdown{view.toolbarCountdown}, countdowns)
 			require.Len(t, rows, count)
 			require.Regexp(t, `^[0-9]+$`, view.toolbarCountdown.seconds.Text)
 			fynetest.Tap(copyButton)

@@ -168,7 +168,7 @@ type codesView struct {
 	requests         chan cxf.Item
 	count            *widget.Label
 	body             *fyne.Container
-	toolbarCountdown *codesCountdown
+	toolbarCountdown *totpCountdown
 	now              time.Time
 }
 
@@ -210,7 +210,7 @@ func (v *codesView) build() {
 	v.count.Wrapping = fyne.TextWrapOff
 	title := newText("Verification codes", titleStyle)
 	title.Truncation = fyne.TextTruncateEllipsis
-	v.toolbarCountdown = newCodesCountdown()
+	v.toolbarCountdown = newTOTPCountdown()
 	toolbar := container.NewHBox(container.NewCenter(v.count), v.toolbarCountdown)
 	heading := container.NewBorder(nil, nil, nil, toolbar, title)
 	search := newSearchEntry("Search codes…", "", func(value string) {
@@ -311,7 +311,7 @@ type codeRow struct {
 	username   *widget.Label
 	preview    *iconPreview
 	display    *TOTPDisplay
-	countdown  *codesCountdown
+	countdown  *totpCountdown
 	period     *widget.Label
 	credential *fyne.Container
 	header     *fyne.Container
@@ -330,7 +330,7 @@ func (v *codesView) createRow() fyne.CanvasObject {
 		username:  newText(" ", captionStyle),
 		preview:   newLoginIconPreview("", icons.Login, pawSize(pawSizeNameListIcon)),
 		display:   newTOTPCodeDisplay(titleStyle),
-		countdown: newCodesCountdown(),
+		countdown: newTOTPCountdown(),
 		period:    newText("", sectionTitleStyle),
 		index:     -1,
 	}

@@ -16,7 +16,7 @@ import (
 
 const countdownCircle = 360
 
-type codesCountdown struct {
+type totpCountdown struct {
 	widget.BaseWidget
 	track     *canvas.Arc
 	sweep     *canvas.Arc
@@ -25,8 +25,8 @@ type codesCountdown struct {
 	remaining int64
 }
 
-func newCodesCountdown() *codesCountdown {
-	countdown := &codesCountdown{
+func newTOTPCountdown() *totpCountdown {
+	countdown := &totpCountdown{
 		track:   canvas.NewArc(0, countdownCircle, 0, color.Transparent),
 		sweep:   canvas.NewArc(0, 0, 0, color.Transparent),
 		seconds: canvas.NewText("", color.Transparent),
@@ -36,7 +36,7 @@ func newCodesCountdown() *codesCountdown {
 	return countdown
 }
 
-func (c *codesCountdown) setPeriod(period uint16, now time.Time) {
+func (c *totpCountdown) setPeriod(period uint16, now time.Time) {
 	if c.period != period {
 		c.period = period
 		c.remaining = 0
@@ -51,7 +51,7 @@ func (c *codesCountdown) setPeriod(period uint16, now time.Time) {
 	c.Show()
 }
 
-func (c *codesCountdown) updateAt(now time.Time) {
+func (c *totpCountdown) updateAt(now time.Time) {
 	period := int64(c.period)
 	if period == 0 {
 		return
@@ -67,12 +67,12 @@ func (c *codesCountdown) updateAt(now time.Time) {
 	c.sweep.Refresh()
 }
 
-func (c *codesCountdown) AccessibilityLabel() string { return c.seconds.Text + " seconds remaining" }
+func (c *totpCountdown) AccessibilityLabel() string { return c.seconds.Text + " seconds remaining" }
 
-func (*codesCountdown) AccessibilityRole() fyne.AccessibleRole { return fyne.AccessibleRoleText }
+func (*totpCountdown) AccessibilityRole() fyne.AccessibleRole { return fyne.AccessibleRoleText }
 
-func (c *codesCountdown) CreateRenderer() fyne.WidgetRenderer {
-	renderer := &codesCountdownRenderer{
+func (c *totpCountdown) CreateRenderer() fyne.WidgetRenderer {
+	renderer := &totpCountdownRenderer{
 		objects:   []fyne.CanvasObject{c.track, c.sweep, c.seconds},
 		countdown: c,
 	}
@@ -80,19 +80,19 @@ func (c *codesCountdown) CreateRenderer() fyne.WidgetRenderer {
 	return renderer
 }
 
-type codesCountdownRenderer struct {
+type totpCountdownRenderer struct {
 	objects   []fyne.CanvasObject
-	countdown *codesCountdown
+	countdown *totpCountdown
 	size      fyne.Size
 }
 
-func (r *codesCountdownRenderer) MinSize() fyne.Size { return r.size }
+func (r *totpCountdownRenderer) MinSize() fyne.Size { return r.size }
 
-func (r *codesCountdownRenderer) Objects() []fyne.CanvasObject { return r.objects }
+func (r *totpCountdownRenderer) Objects() []fyne.CanvasObject { return r.objects }
 
-func (*codesCountdownRenderer) Destroy() {}
+func (*totpCountdownRenderer) Destroy() {}
 
-func (r *codesCountdownRenderer) Layout(size fyne.Size) {
+func (r *totpCountdownRenderer) Layout(size fyne.Size) {
 	diameter := min(r.size.Width, size.Width, size.Height)
 	square := fyne.NewSquareSize(diameter)
 	position := fyne.NewPos((size.Width-diameter)/2, (size.Height-diameter)/2)
@@ -106,7 +106,7 @@ func (r *codesCountdownRenderer) Layout(size fyne.Size) {
 	c.seconds.Move(fyne.NewPos(position.X, (size.Height-height)/2))
 }
 
-func (r *codesCountdownRenderer) Refresh() {
+func (r *totpCountdownRenderer) Refresh() {
 	c := r.countdown
 	th := c.Theme()
 	variant := fyne.CurrentApp().Settings().ThemeVariant()
