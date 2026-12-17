@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
@@ -45,6 +46,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			view := newCodesView(t.Context(), entries, opener)
 			window.SetContent(view.View)
 			window.Resize(fyne.NewSize(440, 720))
+			window.Show()
 			require.Contains(t, auditTexts(view.View), codeCountLabel(count))
 			require.Contains(t, auditTexts(view.View), "GitHub")
 			require.Contains(t, auditTexts(view.View), "dev@example.com")
@@ -53,18 +55,20 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.NotNil(t, display)
 
 			var copyButton *iconButton
-			var progress *widget.ProgressBar
-			var rows []*ActionRow
+			var countdowns []*codesCountdown
+			var rows []*codeRow
 			var loginPreview *iconPreview
-			for _, object := range fynetest.LaidOutObjects(view.View) {
+			for _, object := range renderedObjects(view.View) {
 				switch object := object.(type) {
 				case *iconButton:
 					if object.AccessibilityLabel() == "Copy verification code" {
 						copyButton = object
 					}
-				case *widget.ProgressBar:
-					progress = object
-				case *ActionRow:
+				case *codesCountdown:
+					if object.Visible() {
+						countdowns = append(countdowns, object)
+					}
+				case *codeRow:
 					rows = append(rows, object)
 				case *iconPreview:
 					loginPreview = object
@@ -74,13 +78,13 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			require.NotNil(t, loginPreview.initial)
 			require.Equal(t, "G", loginPreview.initial.Text)
 			require.NotNil(t, copyButton)
-			require.NotNil(t, progress)
+			require.Equal(t, []*codesCountdown{view.toolbarCountdown}, countdowns)
 			require.Len(t, rows, count)
-			require.Regexp(t, `^[0-9]+s$`, progress.TextFormatter())
+			require.Regexp(t, `^[0-9]+$`, view.toolbarCountdown.seconds.Text)
 			fynetest.Tap(copyButton)
 			require.Regexp(t, `^[0-9]{6}$`, application.Clipboard().Content())
 			require.Empty(t, opener.opened, "copying a code must not navigate to the entry")
-			fynetest.Tap(rows[0].button)
+			tapCodeRow(window, rows[0])
 			require.Equal(t, "entry-0", opener.opened)
 
 			view.Clear()
@@ -104,8 +108,8 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	fynetest.Tap(navigation.buttons[1].button)
 	var vaultSelector, vaultActions, addHidden, loginResource, loginInitial bool
 	for _, object := range fynetest.LaidOutObjects(view) {
-		if row, ok := object.(*ActionRow); ok && row.title.Text == "GitHub" {
-			loginResource = row.leading.Resource == icons.Login
+		if row, ok := object.(*codeRow); ok && row.title.Text == "GitHub" {
+			loginResource = row.preview.icon.Resource == icons.Login
 		}
 		if preview, ok := object.(*iconPreview); ok && preview.initial != nil {
 			loginInitial = preview.initial.Text == "G"
@@ -143,6 +147,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	github := codeLoginFixture(t, "github", false)
 	decoy := testTOTPCredential()
 	decoy.Digits = 8
+	decoy.Period = 15
 	require.NoError(t, github.SetTOTP(-1, decoy))
 	loginName := "work@example.com"
 	mail, err := model.NewLogin("Webmail", loginName, "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
@@ -172,6 +177,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	var content fyne.CanvasObject
 	var codes *codesView
 	fyne.DoAndWait(func() {
+		installPawTheme(model.ThemeLight)
 		a.setVaultView(vault, vault.Accounts[0].ID)
 		window.SetContent(a.main)
 		window.Resize(fyne.NewSize(440, 720))
@@ -202,7 +208,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	search := codesSearchEntry(t, codes.View)
 	findMailRow := func() *codeRow {
 		for _, object := range renderedObjects(codes.View) {
-			if row, ok := object.(*codeRow); ok && row.header.title.Text == mail.Title {
+			if row, ok := object.(*codeRow); ok && row.title.Text == mail.Title {
 				return row
 			}
 		}
@@ -247,6 +253,8 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		require.Contains(t, texts, "1 code")
 		require.Contains(t, texts, github.Title)
 		require.NotContains(t, texts, mail.Title)
+		require.NotContains(t, texts, "15-second codes")
+		fyne.DoAndWait(func() { require.EqualValues(t, 15, codes.toolbarCountdown.period) })
 
 		fyne.DoAndWait(func() { search.SetText("TEAM") })
 		texts = codesRenderedTexts(t, window)
@@ -254,6 +262,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		require.Contains(t, texts, mail.Title)
 		require.NotContains(t, texts, github.Title)
 		require.NotContains(t, texts, plain.Title)
+		fyne.DoAndWait(func() { require.EqualValues(t, 30, codes.toolbarCountdown.period) })
 
 		for _, query := range []string{originalSubtitle, mailTOTP.Username, mailTOTP.Issuer} {
 			fyne.DoAndWait(func() { search.SetText(query) })
@@ -261,19 +270,23 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 			require.Contains(t, texts, "0 codes")
 			require.Contains(t, texts, "No results found")
 			require.NotContains(t, texts, "No verification codes")
+			fyne.DoAndWait(func() { require.False(t, codes.toolbarCountdown.Visible()) })
 		}
 		test.TapUI(t, clear)
 		texts = codesRenderedTexts(t, window)
 		require.Contains(t, texts, "2 codes")
 		require.Contains(t, texts, github.Title)
 		require.Contains(t, texts, mail.Title)
-		require.Less(t, slices.Index(texts, github.Title), slices.Index(texts, mail.Title), "Codes follows Entries title ordering")
+		require.Less(t, slices.Index(texts, "15-second codes"), slices.Index(texts, github.Title))
+		require.Less(t, slices.Index(texts, github.Title), slices.Index(texts, "30-second codes"))
+		require.Less(t, slices.Index(texts, "30-second codes"), slices.Index(texts, mail.Title))
+		fyne.DoAndWait(func() { require.False(t, codes.toolbarCountdown.Visible()) })
 	})
 	t.Run("filtered row actions", func(t *testing.T) {
 		var row *codeRow
 		var icon fyne.Resource
 		var credential cxf.TOTP
-		var counter int64
+		var before, after time.Time
 		var copied string
 		fyne.DoAndWait(func() {
 			search.SetText(mail.Title)
@@ -281,18 +294,20 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 			if row != nil {
 				icon = row.preview.icon.Resource
 				credential = row.display.settings
+				before = time.Now()
 				fynetest.Tap(row.display.copy)
-				counter = row.display.counter
+				after = time.Now()
 				copied = application.Clipboard().Content()
 			}
 		})
 		require.NotNil(t, row)
 		require.Equal(t, mail.Metadata.Favicon, icon)
 		require.Equal(t, mailTOTP, credential)
-		period := int64(mailTOTP.Period)
-		expected, err := otp.TOTPFromBase32(sha1.New, mailTOTP.Secret, time.Unix(counter*period, 0), int(period), int(mailTOTP.Digits))
+		first, err := otp.TOTPFromBase32(sha1.New, mailTOTP.Secret, before, int(mailTOTP.Period), int(mailTOTP.Digits))
 		require.NoError(t, err)
-		require.Equal(t, expected, copied)
+		last, err := otp.TOTPFromBase32(sha1.New, mailTOTP.Secret, after, int(mailTOTP.Period), int(mailTOTP.Digits))
+		require.NoError(t, err)
+		require.Contains(t, []string{first, last}, copied)
 		require.Same(t, a.main, test.WindowContent(t, window), "copy keeps Codes open")
 
 		opener := &testCodeEntryOpener{}
@@ -303,7 +318,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		})
 		require.Equal(t, mail.ID, opener.opened)
 
-		test.TapUI(t, row.header.button)
+		fyne.DoAndWait(func() { tapCodeRow(window, row) })
 		detail := test.WindowContent(t, window)
 		require.NotSame(t, a.main, detail)
 		require.Contains(t, codesRenderedTexts(t, window), mail.Title)
@@ -371,25 +386,31 @@ func TestCodesViewNarrowLayout(t *testing.T) {
 		t.Run(variantName(variant), func(t *testing.T) {
 			app := fynetest.NewTempApp(t)
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
+			credential := testTOTPCredential()
+			credential.Digits = 10
 			view := newCodesView(t.Context(), []codesEntry{{
-				Title:    "A very long verification service name that should wrap safely",
-				Subtitle: "a.very.long.account.name@example.test", Icon: icons.Globe,
-				Credential: testTOTPCredential(),
+				Title:      "A very long verification service name that should truncate",
+				Subtitle:   "a.very.long.account.name@example.test",
+				ItemID:     "long",
+				Credential: credential,
 			}}, nil)
 			window := fynetest.NewTempWindow(t, view.View)
 			window.Show()
 			window.Resize(fyne.NewSize(320, 620))
 			var code *widget.Label
-			var progress *widget.ProgressBar
+			var row *codeRow
+			var arcs []*canvas.Arc
 			var copyButton *iconButton
 			for _, object := range renderedObjects(view.View) {
 				switch object := object.(type) {
 				case *widget.Label:
-					if regexp.MustCompile(`^[0-9]{3} [0-9]{3}$`).MatchString(object.Text) {
+					if regexp.MustCompile(`^[0-9]{5} [0-9]{5}$`).MatchString(object.Text) {
 						code = object
 					}
-				case *widget.ProgressBar:
-					progress = object
+				case *codeRow:
+					row = object
+				case *canvas.Arc:
+					arcs = append(arcs, object)
 				case *iconButton:
 					if object.AccessibilityLabel() == "Copy verification code" {
 						copyButton = object
@@ -397,22 +418,29 @@ func TestCodesViewNarrowLayout(t *testing.T) {
 				}
 			}
 			require.NotNil(t, code)
-			require.NotNil(t, progress)
+			require.NotNil(t, row)
 			require.NotNil(t, copyButton)
-			require.Greater(t, progress.Size().Width, float32(0))
-			require.InDelta(t, progress.MinSize().Height, progress.Size().Height, 0.1, "the progress bar keeps its native minimum height")
-			progressCenter := app.Driver().AbsolutePositionForObject(progress).Y + progress.Size().Height/2
+			require.Len(t, arcs, 2, "the toolbar alone contains a countdown")
+			require.Equal(t, fyne.TextTruncateEllipsis, row.title.Truncation)
+			require.Equal(t, fyne.TextTruncateEllipsis, row.username.Truncation)
+			require.GreaterOrEqual(t, code.Size().Width, code.MinSize().Width)
+			codeCenter := app.Driver().AbsolutePositionForObject(code).Y + code.Size().Height/2
 			copyCenter := app.Driver().AbsolutePositionForObject(copyButton).Y + copyButton.Size().Height/2
-			require.InDelta(t, copyCenter, progressCenter, 3, "the native progress bar and Copy action should share a row")
+			require.InDelta(t, copyCenter, codeCenter, 3, "the code and Copy action should share a row")
 			driver := app.Driver()
 			codePosition := driver.AbsolutePositionForObject(code)
-			progressPosition := driver.AbsolutePositionForObject(progress)
+			titlePosition := driver.AbsolutePositionForObject(row.title)
 			copyPosition := driver.AbsolutePositionForObject(copyButton)
-			require.GreaterOrEqual(t, progressPosition.X, codePosition.X+code.Size().Width)
-			require.GreaterOrEqual(t, copyPosition.X, progressPosition.X+progress.Size().Width)
+			require.GreaterOrEqual(t, codePosition.X, titlePosition.X+row.title.Size().Width)
+			require.GreaterOrEqual(t, copyPosition.X, codePosition.X+code.Size().Width)
 			require.LessOrEqual(t, copyPosition.X+copyButton.Size().Width, float32(320))
 		})
 	}
+}
+
+func tapCodeRow(window fyne.Window, row *codeRow) {
+	position := fyne.CurrentApp().Driver().AbsolutePositionForObject(row.title)
+	fynetest.TapCanvas(window.Canvas(), position.Add(fyne.NewPos(4, row.title.Size().Height/2)))
 }
 
 type testCodeEntryOpener struct{ opened string }
@@ -616,13 +644,13 @@ func waitForCodes(t testing.TB, a *app) *codesView {
 		var ready bool
 		fyne.DoAndWait(func() {
 			codes = a.codesView
-			if codes == nil {
+			if codes == nil || codes.indexing {
 				return
 			}
 			ready = len(codes.entries) == 0
 			for _, object := range renderedObjects(codes.View) {
-				if row, ok := object.(*codeRow); ok {
-					if row.display.Value() == "" {
+				if row, ok := object.(*codeRow); ok && row.credential.Visible() {
+					if row.display.Value() == "" && row.display.code.Text != "Unavailable" {
 						ready = false
 						return
 					}
@@ -643,7 +671,12 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	vault := test.CreateVault(t, store, "Personal")
 	var firstID, middleID, lastID string
 	for index := range 24 {
-		login := codeLoginFixture(t, fmt.Sprintf("Login %02d", index), true)
+		login := codeLoginFixture(t, fmt.Sprintf("Login %02d", index), index != 23)
+		if index == 23 {
+			credential := testTOTPCredential()
+			credential.Period = 45
+			require.NoError(t, login.SetTOTP(-1, credential))
+		}
 		require.NoError(t, store.StoreItem(vault, login))
 		switch index {
 		case 0:
@@ -688,23 +721,37 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	navigation := findPilotNavigation(t, main)
 	fyne.DoAndWait(func() { fynetest.Tap(navigation.buttons[1].button) })
 	view := waitForCodes(t, a)
+	initialTexts := codesRenderedTexts(t, window)
+	require.Contains(t, initialTexts, "30-second codes")
+	require.NotContains(t, initialTexts, "45-second codes")
 	initialReads := reader.reads()
+	require.GreaterOrEqual(t, len(initialReads), 2)
 	require.Contains(t, initialReads, firstID)
 	require.NotContains(t, initialReads, unusable.ID)
-	require.NotContains(t, initialReads, lastID)
-	require.NotContains(t, initialReads, unindexedPlain.ID)
+	require.ElementsMatch(t, []string{lastID, unindexedPlain.ID}, initialReads[:2], "the first batch indexes only unknown summaries")
+	require.NotContains(t, initialReads[2:], lastID, "an offscreen summary is read only for its period")
+	require.NotContains(t, initialReads[2:], unindexedPlain.ID)
 	require.Less(t, len(initialReads), 24)
+	var retained bool
+	fyne.DoAndWait(func() {
+		for _, entry := range view.entries {
+			retained = retained || (entry.ItemID == lastID && entry.Credential.Secret != "")
+		}
+	})
+	require.False(t, retained, "the indexing pass does not retain offscreen secrets")
 
 	fyne.DoAndWait(view.list.ScrollToBottom)
 	waitForCodes(t, a)
 	laterReads := reader.reads()
 	require.Contains(t, laterReads, lastID)
-	require.Contains(t, laterReads, unindexedPlain.ID)
+	require.NotContains(t, laterReads, unindexedPlain.ID)
 	require.NotContains(t, append(initialReads, laterReads...), plain.ID)
 	require.NotContains(t, laterReads, unusable.ID)
 	var texts []string
 	fyne.DoAndWait(func() { texts = renderedTexts(view.View) })
 	require.NotContains(t, texts, "Unindexed login without TOTP")
+	require.NotContains(t, texts, "30-second codes", "the first group header scrolls out of view")
+	require.Contains(t, texts, "45-second codes")
 
 	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
@@ -718,7 +765,7 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[string]uint16{
-		lastID:            30,
+		lastID:            45,
 		unindexedPlain.ID: 0,
 	}, periods)
 
@@ -772,11 +819,34 @@ func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	texts := codesRenderedTexts(t, window)
 	require.Contains(t, texts, unreadable.Title)
+	require.Contains(t, texts, "Unavailable logins")
 	require.Contains(t, texts, "0 codes")
+	opener := &testCodeEntryOpener{}
+	fyne.DoAndWait(func() {
+		view := a.codesView
+		view.opener = opener
+		require.False(t, view.toolbarCountdown.Visible())
+		for _, object := range renderedObjects(view.View) {
+			if row, ok := object.(*codeRow); ok && row.credential.Visible() {
+				require.True(t, row.display.copy.Disabled())
+				tapCodeRow(window, row)
+			}
+		}
+	})
+	require.Equal(t, unreadable.ID, opener.opened)
+	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	for _, summary := range reopened.Accounts[0].Items {
+		if summary.ID == unreadable.ID {
+			_, indexed, err := model.LoginTOTPPeriod(&summary)
+			require.NoError(t, err)
+			require.False(t, indexed, "an unreadable login must remain unresolved")
+		}
+	}
 }
 
 // writeUnindexedCodesFixture writes a vault index with some TOTP periods missing.
-func writeUnindexedCodesFixture(t *testing.T, store *storage.FileStorage, vault *model.Vault, ids ...string) {
+func writeUnindexedCodesFixture(t testing.TB, store *storage.FileStorage, vault *model.Vault, ids ...string) {
 	t.Helper()
 	for index := range vault.Accounts[0].Items {
 		summary := &vault.Accounts[0].Items[index]
@@ -822,12 +892,24 @@ func (s *observedLoginCodesStore) reads() []string {
 }
 
 func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
+	for _, unindexed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unindexed=%t", unindexed), func(t *testing.T) {
+			testCodesNavigationWhileLoading(t, unindexed)
+		})
+	}
+}
+
+func testCodesNavigationWhileLoading(t *testing.T, unindexed bool) {
 	test.NewSerializedTempApp(t)
 	store, err := storage.NewFileStorage(test.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	vault := test.CreateVault(t, store, "Personal")
-	require.NoError(t, store.StoreItem(vault, codeLoginFixture(t, "GitHub", true)))
+	login := codeLoginFixture(t, "GitHub", true)
+	require.NoError(t, store.StoreItem(vault, login))
+	if unindexed {
+		writeUnindexedCodesFixture(t, store, vault, login.ID)
+	}
 	a := &app{vault: vault}
 	reader := &slowLoginCodesStore{
 		FileStorage: store,
@@ -846,7 +928,8 @@ func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
 	}
 	var view fyne.CanvasObject
 	fyne.DoAndWait(func() { view = NewEntryList(options) })
-	fynetest.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
+	fyne.DoAndWait(func() { window.Resize(fyne.NewSize(320, 540)) })
 	navigation := findPilotNavigation(t, view)
 	fyne.DoAndWait(func() { fynetest.Tap(navigation.buttons[1].button) })
 	select {
@@ -857,16 +940,49 @@ func TestCodesNavigationRemainsAvailableWhileLoading(t *testing.T) {
 	require.Eventually(t, func() bool {
 		var labels []string
 		fyne.DoAndWait(func() { labels = renderedTexts(view) })
-		return slices.Contains(labels, "GitHub") && slices.Contains(labels, "…")
+		if unindexed {
+			return slices.Contains(labels, "Loading verification codes…") && !slices.Contains(labels, login.Title)
+		}
+		return slices.Contains(labels, login.Title) && slices.Contains(labels, "…")
 	}, 5*time.Second, 10*time.Millisecond)
 
 	var texts []string
+	var visible, visibleAfterLeave bool
+	var bodyCenter fyne.Position
+	var left, right, activityY, messageY float32
 	fyne.DoAndWait(func() {
+		codes := a.codesView
+		driver := fyne.CurrentApp().Driver()
+		bodyCenter = driver.AbsolutePositionForObject(codes.body).Add(fyne.NewPos(codes.body.Size().Width/2, codes.body.Size().Height/2))
+		for _, object := range renderedObjects(codes.body) {
+			switch item := object.(type) {
+			case *widget.Activity:
+				visible = item.Visible() && item.Size().Width > 0
+				position := driver.AbsolutePositionForObject(item)
+				left = position.X
+				activityY = position.Y + item.Size().Height/2
+			case *widget.Label:
+				if item.Text == "Loading verification codes…" {
+					position := driver.AbsolutePositionForObject(item)
+					right = position.X + item.Size().Width
+					messageY = position.Y + item.Size().Height/2
+				}
+			}
+		}
 		fynetest.Tap(navigation.buttons[2].button)
+		visibleAfterLeave = codes.activity != nil && codes.activity.Visible()
 		texts = auditTexts(view)
 	})
+	require.Equal(t, unindexed, visible)
+	if unindexed {
+		require.InDelta(t, bodyCenter.X, (left+right)/2, 1)
+		require.InDelta(t, bodyCenter.Y, activityY, 1)
+		require.InDelta(t, bodyCenter.Y, messageY, 1)
+	}
+	require.False(t, visibleAfterLeave)
 	require.Contains(t, texts, "Settings section")
 	require.NotContains(t, texts, "…")
+	require.NotContains(t, texts, "Loading verification codes…")
 	select {
 	case <-reader.canceled:
 	case <-time.After(5 * time.Second):

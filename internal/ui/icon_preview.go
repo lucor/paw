@@ -95,6 +95,13 @@ func (f *iconPreview) SetLogin(title string, favicon *model.Favicon) {
 		f.SetResource(icons.Login)
 		return
 	}
+	if f.initial != nil && f.initial.Text == letter {
+		if f.palette != palette {
+			f.palette = palette
+			f.Refresh()
+		}
+		return
+	}
 	f.favicon = false
 	f.palette = palette
 	f.icon.Hide()

@@ -31,6 +31,19 @@ func (codes LoginCodes) DiscoveredTOTPPeriod(itemID string) (uint16, bool) {
 	return discovery.period, found
 }
 
+// PeriodForSummary checks the item version before using an unsaved discovery.
+func (codes LoginCodes) PeriodForSummary(summary cxf.Item) (uint16, bool) {
+	discovery, found := codes.discovered[summary.ID]
+	if !found {
+		return 0, false
+	}
+	hash, err := summaryStateHash(summary)
+	if err != nil || hash != discovery.hash {
+		return 0, false
+	}
+	return discovery.period, true
+}
+
 type loginTOTPPeriod struct {
 	hash   string
 	period uint16

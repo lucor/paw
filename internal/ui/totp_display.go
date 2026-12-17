@@ -29,9 +29,11 @@ type TOTPDisplay struct {
 	counter   int64
 }
 
-// newTOTPDisplay builds the compact TOTP row used by Login Detail and Codes.
+// newTOTPDisplay builds the code and progress bar for Login Detail.
 func newTOTPDisplay(credential cxf.TOTP) (*TOTPDisplay, bool) {
-	display := newTOTPDisplayWidgets()
+	display := newTOTPCodeDisplay(headingStyle)
+	display.progress = widget.NewProgressBar()
+	display.progress.TextFormatter = func() string { return fmt.Sprintf("%ds", display.remaining) }
 	display.settings = credential
 	if !display.Update() {
 		return nil, false
@@ -39,15 +41,20 @@ func newTOTPDisplay(credential cxf.TOTP) (*TOTPDisplay, bool) {
 	return display, true
 }
 
-func newTOTPDisplayWidgets() *TOTPDisplay {
-	display := &TOTPDisplay{
-		code:     newText("", headingStyle),
-		progress: widget.NewProgressBar(),
-	}
-	display.progress.TextFormatter = func() string { return fmt.Sprintf("%ds", display.remaining) }
+func newTOTPCodeDisplay(style textStyle) *TOTPDisplay {
+	display := &TOTPDisplay{code: newText("", style)}
 	display.copy = newIconButton("Copy verification code", icons.Copy, func() {
-		if display.Update() {
-			detailCopy("Verification code", display.Value())
+		now := time.Now()
+		if display.progress != nil {
+			if display.updateAt(now) {
+				detailCopy("Verification code", display.Value())
+			}
+			return
+		}
+		// Copy the current code while the list and group indicator stay on
+		// their shared tick.
+		if value, _ := display.codeAt(now); value != "" {
+			detailCopy("Verification code", value)
 		}
 	})
 	return display
@@ -65,33 +72,51 @@ func (d *TOTPDisplay) Update() bool {
 }
 
 func (d *TOTPDisplay) updateAt(now time.Time) bool {
-	period := int64(d.settings.Period)
-	if period == 0 {
-		return false
-	}
-	counter := now.Unix() / period
-	// Only decode the key when generating a code. The intervening ticks update the countdown.
-	if d.codeValue == "" || d.counter != counter {
-		hasher, key, err := model.ValidateTOTP(d.settings)
-		if err != nil {
-			return false
-		}
-		value, err := otp.TOTP(hasher, key, now, int(period), int(d.settings.Digits))
-		if err != nil {
+	value, counter := d.codeAt(now)
+	if value == "" {
+		if d.codeValue != "" {
 			d.codeValue = ""
 			d.code.SetText("")
-			return false
 		}
-		d.counter = counter
-		d.codeValue = value
-		d.code.SetText(formatTOTPCode(value))
+		return false
 	}
-	remaining := int(period - now.Unix()%period)
-	if d.remaining != remaining || d.progress.Value != float64(remaining)/float64(period) {
-		d.remaining = remaining
-		d.progress.SetValue(float64(remaining) / float64(period))
+	d.counter = counter
+	if d.codeValue != value {
+		d.codeValue = value
+		if formatted := formatTOTPCode(value); d.code.Text != formatted {
+			d.code.SetText(formatted)
+		}
+	}
+	if d.progress != nil {
+		period := int64(d.settings.Period)
+		remaining := int(period - now.Unix()%period)
+		if d.remaining != remaining || d.progress.Value != float64(remaining)/float64(period) {
+			d.remaining = remaining
+			d.progress.SetValue(float64(remaining) / float64(period))
+		}
 	}
 	return true
+}
+
+func (d *TOTPDisplay) codeAt(now time.Time) (string, int64) {
+	period := int64(d.settings.Period)
+	if period == 0 {
+		return "", 0
+	}
+	counter := now.Unix() / period
+	// Decode the key only when a new code is needed.
+	if d.codeValue != "" && d.counter == counter {
+		return d.codeValue, counter
+	}
+	hasher, key, err := model.ValidateTOTP(d.settings)
+	if err != nil {
+		return "", 0
+	}
+	value, err := otp.TOTP(hasher, key, now, int(period), int(d.settings.Digits))
+	if err != nil {
+		return "", 0
+	}
+	return value, counter
 }
 
 // Value returns the current code without spaces.
@@ -120,8 +145,12 @@ func (d *TOTPDisplay) Clear() {
 	d.settings = cxf.TOTP{}
 	d.codeValue = ""
 	d.remaining = 0
-	d.code.SetText("")
-	d.progress.SetValue(0)
+	if d.code.Text != "" {
+		d.code.SetText("")
+	}
+	if d.progress != nil {
+		d.progress.SetValue(0)
+	}
 }
 
 func formatTOTPCode(value string) string {

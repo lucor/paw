@@ -4,6 +4,8 @@
 package ui
 
 import (
+	"context"
+	"fmt"
 	"runtime"
 	"testing"
 	"time"
@@ -14,6 +16,57 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/test"
 )
+
+func BenchmarkCodesViewport(b *testing.B) {
+	for _, workload := range []string{"Scroll", "SteadyTick"} {
+		b.Run(workload, func(b *testing.B) {
+			application := fynetest.NewTempApp(b)
+			var view *codesView
+			fyne.DoAndWait(func() {
+				installPawTheme(model.ThemeLight)
+				entries := make([]codesEntry, 90)
+				favicon := darkFaviconFixture()
+				names := []string{"Atlas", "Amber", "Box", "Cloud", "Delta", "Drive", "Mail", "Studio", "Work"}
+				for index := range entries {
+					// Keep the mix of initials and favicons at both ends after sorting.
+					title := fmt.Sprintf("%03d %s", index, names[index%len(names)])
+					entries[index] = codesEntry{
+						Title:      title,
+						ItemID:     title,
+						Subtitle:   "dev@example.com",
+						Credential: testTOTPCredential(),
+					}
+					if index%3 == 2 {
+						entries[index].Icon = favicon
+					}
+				}
+				ctx, cancel := context.WithCancel(b.Context())
+				view = newCodesView(ctx, entries, nil)
+				cancel() // This benchmark supplies its own clock samples.
+				window := application.NewWindow("Codes")
+				b.Cleanup(func() { fyne.DoAndWait(window.Close) })
+				window.SetContent(view.View)
+				window.Resize(fyne.NewSize(440, 650))
+				window.Show()
+				view.updateDisplays(time.Unix(60, 0))
+			})
+			b.ReportAllocs()
+			fyne.DoAndWait(func() {
+				second := int64(61)
+				for b.Loop() {
+					switch workload {
+					case "Scroll":
+						view.list.ScrollToBottom()
+						view.list.ScrollToTop()
+					case "SteadyTick":
+						view.updateDisplays(time.Unix(second, 0))
+						second = 123 - second
+					}
+				}
+			})
+		})
+	}
+}
 
 // BenchmarkVaultInteractions uses the Fyne test driver and Paw's default
 // password work factor. It measures the live heap after garbage collection.

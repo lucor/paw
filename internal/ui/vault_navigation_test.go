@@ -57,7 +57,7 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 	fyne.DoAndWait(func() {
 		finalTexts = renderedTexts(codes.View)
 		for _, object := range renderedObjects(codes.View) {
-			if row, ok := object.(*codeRow); ok && row.header.title.Text == "Login 089" {
+			if row, ok := object.(*codeRow); ok && row.title.Text == "Login 089" {
 				lastRow = row
 				break
 			}
@@ -65,15 +65,15 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 		if lastRow == nil {
 			return
 		}
-		lastRow.display.updateAt(time.Unix(59, 0))
+		codes.updateDisplays(time.Unix(59, 0))
 		before = lastRow.display.Value()
-		secondsBefore = lastRow.display.progress.TextFormatter()
-		lastRow.display.updateAt(time.Unix(60, 0))
+		secondsBefore = codes.toolbarCountdown.seconds.Text
+		codes.updateDisplays(time.Unix(60, 0))
 		after = lastRow.display.Value()
-		secondsAfter = lastRow.display.progress.TextFormatter()
+		secondsAfter = codes.toolbarCountdown.seconds.Text
 		fynetest.Tap(lastRow.display.copy)
 		copied = fyne.CurrentApp().Clipboard().Content()
-		copiedFromRow = lastRow.display.Value()
+		copiedFromRow, _ = lastRow.display.codeAt(time.Now())
 	})
 	require.Contains(t, initialTexts, "90 codes")
 	require.Contains(t, initialTexts, "Login 000")
@@ -89,15 +89,15 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, expectedBefore, before)
 	require.Equal(t, expectedAfter, after)
-	require.Equal(t, "1s", secondsBefore)
-	require.Equal(t, "30s", secondsAfter)
+	require.Equal(t, "1", secondsBefore)
+	require.Equal(t, "30", secondsAfter)
 	require.Regexp(t, "^[0-9]{6}$", copied)
 	require.Equal(t, copiedFromRow, copied)
 
 	var detailTexts, settingsTexts, vaultTexts []string
 	var cleared bool
 	fyne.DoAndWait(func() {
-		fynetest.Tap(lastRow.header.button)
+		tapCodeRow(a.win, lastRow)
 		detailTexts = auditTexts(a.win.Content())
 	})
 	require.Contains(t, detailTexts, "Login 089")

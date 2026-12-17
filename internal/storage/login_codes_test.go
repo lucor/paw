@@ -162,6 +162,8 @@ func TestSaveLoginTOTPPeriodsIgnoresDiscoveryFromChangedItem(t *testing.T) {
 	require.NoError(t, store.StoreItem(vault, login))
 	require.ErrorIs(t, store.SaveLoginTOTPPeriods(stale, codes), ErrStaleVault)
 	clearPeriod()
+	_, current := codes.PeriodForSummary(vault.Accounts[0].Items[0])
+	require.False(t, current)
 	require.NoError(t, store.SaveLoginTOTPPeriods(vault, codes))
 
 	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())

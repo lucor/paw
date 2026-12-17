@@ -164,6 +164,12 @@ func TestLoginPreviewRendersInitialAndStoredFaviconPriority(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, uiPaletteColor(palette, false), preview.background.FillColor)
 
+	initial := preview.initial
+	preview.SetLogin("GitLab", nil)
+	require.Same(t, initial, preview.initial)
+	_, updated := loginInitial("GitLab")
+	require.Equal(t, uiPaletteColor(updated, false), preview.background.FillColor)
+
 	favicon := darkFaviconFixture()
 	preview.SetLogin("GitHub", favicon)
 	require.Nil(t, preview.initial)
