@@ -94,16 +94,6 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	emptyDescription := newText("Use + to add your first item.", captionStyle)
 	emptyDescription.Alignment = fyne.TextAlignCenter
 	empty := container.NewCenter(container.NewVBox(emptyTitle, emptyDescription))
-	input := widget.NewEntry()
-	clearSearch := widget.NewButtonWithIcon("", theme.ContentClearIcon(), func() { input.SetText("") })
-	clearSearch.Importance = widget.LowImportance
-	input.ActionItem = clearSearch
-	if search == "" {
-		clearSearch.Hide()
-	}
-	input.SetPlaceHolder("Search entries…")
-	input.SetText(search)
-	input.SetIcon(theme.SearchIcon())
 	if len(options.Categories) == 0 {
 		options.Categories = []EntryCategory{{ID: "all", Label: "All items", Icon: icons.List}}
 	}
@@ -150,16 +140,7 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 		visible = nil
 		query := strings.ToLower(strings.TrimSpace(search))
 		for _, entry := range entries {
-			textMatches := query == "" || strings.Contains(strings.ToLower(entry.Title+" "+entry.Subtitle), query)
-			if query != "" && !textMatches {
-				for _, value := range entry.Tags {
-					if strings.Contains(strings.ToLower(value), query) {
-						textMatches = true
-						break
-					}
-				}
-			}
-			if (category == "all" || entry.Category == category) && textMatches && (tag == "" || slices.Contains(entry.Tags, tag)) {
+			if (category == "all" || entry.Category == category) && (tag == "" || slices.Contains(entry.Tags, tag)) && matchesEntrySearch(query, entry.Title, entry.Subtitle, entry.Tags) {
 				visible = append(visible, entry)
 			}
 		}
@@ -207,16 +188,10 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	if tag != "" && !slices.Contains(tags, tag) {
 		tag = ""
 	}
-	input.OnChanged = func(value string) {
+	input := newSearchEntry("Search entries…", search, func(value string) {
 		search = value
-		if value == "" {
-			clearSearch.Hide()
-		} else {
-			clearSearch.Show()
-		}
-		input.Refresh()
 		changed()
-	}
+	})
 	var vaultButton *iconButton
 	vaultButton = newIconButton("Select vault", nil, func() {
 		var menu *widget.PopUp
@@ -326,6 +301,41 @@ func NewEntryList(options EntryListOptions) fyne.CanvasObject {
 	refresh()
 	main := newSecondaryPage(vaultHeader, nil, content)
 	return container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), navigation), nil, nil, main)
+}
+
+func newSearchEntry(placeholder, value string, onChanged func(string)) *widget.Entry {
+	input := widget.NewEntry()
+	clearSearch := widget.NewButtonWithIcon("", theme.ContentClearIcon(), func() { input.SetText("") })
+	clearSearch.Importance = widget.LowImportance
+	input.ActionItem = clearSearch
+	if value == "" {
+		clearSearch.Hide()
+	}
+	input.SetPlaceHolder(placeholder)
+	input.SetText(value)
+	input.SetIcon(theme.SearchIcon())
+	input.OnChanged = func(value string) {
+		if value == "" {
+			clearSearch.Hide()
+		} else {
+			clearSearch.Show()
+		}
+		input.Refresh()
+		onChanged(value)
+	}
+	return input
+}
+
+func matchesEntrySearch(query, title, subtitle string, tags []string) bool {
+	if query == "" || strings.Contains(strings.ToLower(title+" "+subtitle), query) {
+		return true
+	}
+	for _, tag := range tags {
+		if strings.Contains(strings.ToLower(tag), query) {
+			return true
+		}
+	}
+	return false
 }
 
 // entryRowIcon returns a Login-aware icon for list entries and a category icon otherwise.

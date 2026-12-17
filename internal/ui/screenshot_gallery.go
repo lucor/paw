@@ -315,9 +315,9 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	codeContext, cancelCodes := context.WithCancel(context.Background())
 	defer cancelCodes()
 	codesView := newCodesView(codeContext, []codesEntry{
-		{Title: "GitHub", Username: "dev@example.com", ItemID: "github", Icon: githubFavicon, Credential: screenshotTOTPCredential()},
-		{Title: "Google", Username: "user@gmail.com", ItemID: "google", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
-		{Title: "GitLab", Username: "dev@example.com", ItemID: "gitlab", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
+		{Title: "GitHub", Subtitle: "dev@example.com", ItemID: "github", Icon: githubFavicon, Credential: screenshotTOTPCredential()},
+		{Title: "Google", Subtitle: "user@gmail.com", ItemID: "google", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
+		{Title: "GitLab", Subtitle: "dev@example.com", ItemID: "gitlab", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
 	}, nil)
 	codesOptions := screenshotEntryListFixture()
 	codesOptions.Codes = codesView.View

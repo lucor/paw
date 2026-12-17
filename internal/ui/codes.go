@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 	"weak"
 
@@ -21,9 +22,10 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
-// codesEntry holds a login summary and its code settings while Codes is open.
+// codesEntry uses summary metadata so a login keeps the same identity and
+// remains searchable while its TOTP credential is still being loaded.
 type codesEntry struct {
-	Title, Username string
+	Title, Subtitle string
 	ItemID          string
 	Icon            fyne.Resource
 	Credential      cxf.TOTP
@@ -105,21 +107,16 @@ func newCodesEntry(summary cxf.Item) codesEntry {
 		Icon:   summaryIcon(&summary),
 	}
 	if summary.Subtitle != nil {
-		entry.Username = *summary.Subtitle
+		entry.Subtitle = *summary.Subtitle
 	}
 	return entry
-}
-
-func (entry *codesEntry) username() string {
-	if entry.Credential.Username != "" {
-		return entry.Credential.Username
-	}
-	return entry.Username
 }
 
 // codesView displays the TOTP credentials belonging to the active vault.
 type codesView struct {
 	entries  []codesEntry
+	visible  []int
+	query    string
 	rows     []weak.Pointer[codeRow]
 	View     fyne.CanvasObject
 	list     *widget.List
@@ -154,7 +151,10 @@ func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpe
 }
 
 func (v *codesView) build() {
-	v.list = widget.NewList(func() int { return len(v.entries) }, v.createRow, v.bindRow)
+	slices.SortStableFunc(v.entries, func(a, b codesEntry) int {
+		return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
+	})
+	v.list = widget.NewList(func() int { return len(v.visible) }, v.createRow, v.bindRow)
 	v.list.OnSelected = func(index widget.ListItemID) {
 		v.list.Unselect(index)
 		v.openRow(index)
@@ -162,26 +162,51 @@ func (v *codesView) build() {
 	v.count = newText("", bodyStyle)
 	v.count.Wrapping = fyne.TextWrapOff
 	heading := container.NewBorder(nil, nil, newText("Verification codes", headingStyle), v.count, nil)
+	search := newSearchEntry("Search codes…", "", func(value string) {
+		query := strings.ToLower(strings.TrimSpace(value))
+		if query == v.query {
+			return
+		}
+		v.query = query
+		v.updateContent()
+		if len(v.visible) > 0 {
+			v.list.ScrollToTop()
+		}
+	})
 	v.body = container.NewStack()
-	v.View = container.NewBorder(heading, nil, nil, nil, v.body)
+	v.View = container.NewBorder(container.NewVBox(heading, search), nil, nil, nil, v.body)
 	v.updateContent()
 }
 
 func (v *codesView) updateContent() {
-	// A login with a missing flag counts only after we find its code.
+	v.visible = v.visible[:0]
 	count := 0
-	for _, entry := range v.entries {
+	for index := range v.entries {
+		entry := &v.entries[index]
+		var tags []string
+		if entry.summary != nil {
+			tags = entry.summary.Tags
+		}
+		if !matchesEntrySearch(v.query, entry.Title, entry.Subtitle, tags) {
+			continue
+		}
+		v.visible = append(v.visible, index)
+		// A login with a missing flag counts only after we find its code.
 		if !entry.needsCheck {
 			count++
 		}
 	}
 	v.count.SetText(codeCountLabel(count))
-	if len(v.entries) > 0 {
+	if len(v.visible) > 0 {
 		v.body.Objects = []fyne.CanvasObject{v.list}
 	} else {
-		title := newText("No verification codes", headingStyle)
+		message, hint := "No verification codes", "Verification codes from your login items will appear here."
+		if len(v.entries) > 0 {
+			message, hint = "No results found", "Try a different search."
+		}
+		title := newText(message, headingStyle)
 		title.Alignment = fyne.TextAlignCenter
-		description := newText("Verification codes from your login items will appear here.", captionStyle)
+		description := newText(hint, captionStyle)
 		description.Alignment = fyne.TextAlignCenter
 		v.body.Objects = []fyne.CanvasObject{container.NewCenter(container.NewVBox(title, description))}
 	}
@@ -222,13 +247,13 @@ func (v *codesView) bindRow(index widget.ListItemID, object fyne.CanvasObject) {
 	if v.closed {
 		return
 	}
-	entry := &v.entries[index]
+	entry := &v.entries[v.visible[index]]
 	// The same row can need a new code after the user returns to this page.
 	if entry.summary != nil && !entry.requested && v.requests != nil {
 		v.requests <- *entry.summary
 		entry.requested = true
 	}
-	row.header.detail.SetText(entry.username())
+	row.header.detail.SetText(entry.Subtitle)
 	if row.index == index && row.itemID == entry.ItemID {
 		return
 	}
@@ -341,7 +366,6 @@ func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
 		}
 		entry := loaded[row.itemID]
 		if entry.ItemID != "" {
-			row.header.detail.SetText(entry.username())
 			row.showCode(&entry)
 			row.content.Refresh()
 		}
@@ -352,8 +376,8 @@ func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
 }
 
 func (v *codesView) openRow(index widget.ListItemID) {
-	if !v.closed && index >= 0 && v.opener != nil {
-		v.opener.openCodeEntry(v.entries[index].ItemID)
+	if !v.closed && index >= 0 && index < len(v.visible) && v.opener != nil {
+		v.opener.openCodeEntry(v.entries[v.visible[index]].ItemID)
 	}
 }
 

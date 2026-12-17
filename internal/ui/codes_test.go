@@ -6,6 +6,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/otp"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
@@ -38,7 +40,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 			opener := &testCodeEntryOpener{}
 			entries := make([]codesEntry, count)
 			for index := range entries {
-				entries[index] = codesEntry{Title: "GitHub", Username: "dev@example.com", ItemID: fmt.Sprintf("entry-%d", index), Icon: icons.Globe, Credential: testTOTPCredential()}
+				entries[index] = codesEntry{Title: "GitHub", Subtitle: "dev@example.com", ItemID: fmt.Sprintf("entry-%d", index), Icon: icons.Globe, Credential: testTOTPCredential()}
 			}
 			view := newCodesView(t.Context(), entries, opener)
 			window.SetContent(view.View)
@@ -131,6 +133,183 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 
+func TestCodesSearchFromVaultNavigation(t *testing.T) {
+	application := test.NewSerializedTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	github := codeLoginFixture(t, "github", false)
+	decoy := testTOTPCredential()
+	decoy.Digits = 8
+	require.NoError(t, github.SetTOTP(-1, decoy))
+	githubName := "dev@example.com"
+	github.Subtitle = &githubName
+	mail := codeLoginFixture(t, "Webmail", false)
+	mailTOTP := testTOTPCredential()
+	mailTOTP.Secret = "GEZDGNBVGY3TQOJQ"
+	mailTOTP.Username = "mail-authenticator"
+	mailTOTP.Issuer = "external-issuer"
+	require.NoError(t, mail.SetTOTP(-1, mailTOTP))
+	loginName := "work@example.com"
+	mail.Subtitle = &loginName
+	mail.Tags = []string{"Accounts team"}
+	mail.Metadata.Favicon = darkFaviconFixture()
+	plain := codeLoginFixture(t, "Plain login", false)
+	plain.Tags = mail.Tags
+	for _, login := range []*model.Item{mail, github, plain} {
+		require.NoError(t, store.StoreItem(vault, login))
+	}
+	a := &app{
+		win:           window,
+		main:          container.NewVScroll(nil),
+		storage:       store,
+		filter:        make(map[string]*vaultFilterOptions),
+		unlockedVault: make(map[string]*model.Vault),
+	}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
+	var content fyne.CanvasObject
+	var codes *codesView
+	fyne.DoAndWait(func() {
+		a.setVaultView(vault, vault.Accounts[0].ID)
+		window.SetContent(a.main)
+		window.Resize(fyne.NewSize(440, 720))
+		content = a.main.Content
+		codes = a.preparedCodes
+	})
+	navigation := findPilotNavigation(t, content)
+	search := codesSearchEntry(t, codes.View)
+	findMailRow := func() *codeRow {
+		for _, object := range renderedObjects(codes.View) {
+			if row, ok := object.(*codeRow); ok && row.header.title.Text == mail.Title {
+				return row
+			}
+		}
+		return nil
+	}
+
+	var clear *widget.Button
+	var clearVisible bool
+	var pending []string
+	var pendingIcon fyne.Resource
+	fyne.DoAndWait(func() {
+		// The loader cannot apply results until this UI callback returns.
+		fynetest.Tap(navigation.buttons[1].button)
+		clear, _ = search.ActionItem.(*widget.Button)
+		clearVisible = clear != nil && clear.Visible()
+		fynetest.Type(search, "  WORK@EXAMPLE  ")
+		pending = renderedTexts(codes.View)
+		if row := findMailRow(); row != nil {
+			pendingIcon = row.preview.icon.Resource
+		}
+	})
+	waitForCodes(t, a)
+
+	t.Run("search", func(t *testing.T) {
+		require.NotNil(t, clear)
+		require.False(t, clearVisible)
+		require.Contains(t, pending, "…")
+		require.Equal(t, mail.Metadata.Favicon, pendingIcon)
+		loaded := codesRenderedTexts(t, window)
+		for _, texts := range [][]string{pending, loaded} {
+			require.Contains(t, texts, "1 code")
+			require.Contains(t, texts, mail.Title)
+			require.Contains(t, texts, loginName)
+			require.NotContains(t, texts, github.Title)
+			require.NotContains(t, texts, mailTOTP.Username)
+			require.NotContains(t, texts, mailTOTP.Issuer)
+		}
+
+		fyne.DoAndWait(func() { search.SetText("GITHUB") })
+		texts := codesRenderedTexts(t, window)
+		require.Contains(t, texts, "1 code")
+		require.Contains(t, texts, github.Title)
+		require.NotContains(t, texts, mail.Title)
+
+		fyne.DoAndWait(func() { search.SetText("TEAM") })
+		texts = codesRenderedTexts(t, window)
+		require.Contains(t, texts, "1 code")
+		require.Contains(t, texts, mail.Title)
+		require.NotContains(t, texts, github.Title)
+		require.NotContains(t, texts, plain.Title)
+
+		for _, query := range []string{mailTOTP.Username, mailTOTP.Issuer} {
+			fyne.DoAndWait(func() { search.SetText(query) })
+			texts = codesRenderedTexts(t, window)
+			require.Contains(t, texts, "0 codes")
+			require.Contains(t, texts, "No results found")
+			require.NotContains(t, texts, "No verification codes")
+		}
+		test.TapUI(t, clear)
+		texts = codesRenderedTexts(t, window)
+		require.Contains(t, texts, "2 codes")
+		require.Contains(t, texts, github.Title)
+		require.Contains(t, texts, mail.Title)
+		require.Less(t, slices.Index(texts, github.Title), slices.Index(texts, mail.Title), "Codes follows Entries title ordering")
+	})
+	t.Run("filtered row actions", func(t *testing.T) {
+		var row *codeRow
+		var icon fyne.Resource
+		var credential cxf.TOTP
+		var counter int64
+		var copied string
+		fyne.DoAndWait(func() {
+			search.SetText(mail.Title)
+			row = findMailRow()
+			if row != nil {
+				icon = row.preview.icon.Resource
+				credential = row.display.settings
+				fynetest.Tap(row.display.copy)
+				counter = row.display.counter
+				copied = application.Clipboard().Content()
+			}
+		})
+		require.NotNil(t, row)
+		require.Equal(t, mail.Metadata.Favicon, icon)
+		require.Equal(t, mailTOTP, credential)
+		period := int64(mailTOTP.Period)
+		expected, err := otp.TOTPFromBase32(sha1.New, mailTOTP.Secret, time.Unix(counter*period, 0), int(period), int(mailTOTP.Digits))
+		require.NoError(t, err)
+		require.Equal(t, expected, copied)
+		require.Same(t, a.main, test.WindowContent(t, window), "copy keeps Codes open")
+
+		opener := &testCodeEntryOpener{}
+		fyne.DoAndWait(func() {
+			codes.opener = opener
+			codes.list.Select(0)
+			codes.opener = a
+		})
+		require.Equal(t, mail.ID, opener.opened)
+
+		test.TapUI(t, row.header.button)
+		detail := test.WindowContent(t, window)
+		require.NotSame(t, a.main, detail)
+		require.Contains(t, codesRenderedTexts(t, window), mail.Title)
+		test.TapUI(t, uiIconButton(t, detail, "Back"))
+		require.Same(t, a.main, test.WindowContent(t, window))
+		texts := codesRenderedTexts(t, window)
+		require.Contains(t, texts, "1 code")
+		require.Contains(t, texts, mail.Title)
+		require.NotContains(t, texts, github.Title)
+	})
+}
+
+func codesSearchEntry(t testing.TB, view fyne.CanvasObject) *widget.Entry {
+	t.Helper()
+	var found *widget.Entry
+	fyne.DoAndWait(func() {
+		for _, object := range renderedObjects(view) {
+			if entry, ok := object.(*widget.Entry); ok && entry.PlaceHolder == "Search codes…" && entry.Visible() {
+				found = entry
+				break
+			}
+		}
+	})
+	require.NotNil(t, found, "Codes search entry is visible")
+	return found
+}
+
 func codesRenderedTexts(t testing.TB, window fyne.Window) []string {
 	t.Helper()
 	var texts []string
@@ -173,7 +352,7 @@ func TestCodesViewNarrowLayout(t *testing.T) {
 			app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 			view := newCodesView(t.Context(), []codesEntry{{
 				Title:    "A very long verification service name that should wrap safely",
-				Username: "a.very.long.account.name@example.test", Icon: icons.Globe,
+				Subtitle: "a.very.long.account.name@example.test", Icon: icons.Globe,
 				Credential: testTOTPCredential(),
 			}}, nil)
 			window := fynetest.NewTempWindow(t, view.View)
@@ -303,6 +482,8 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	firstLogin := codeLoginFixture(t, "GitHub", true)
+	username := "dev@example.com"
+	firstLogin.Subtitle = &username
 	firstLogin.Metadata.Favicon = &model.Favicon{Host: "github.com"}
 	secondLogin := codeLoginFixture(t, "Other login", false)
 	workLogin := codeLoginFixture(t, "Work Git", true)
@@ -441,13 +622,15 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	vault := test.CreateVault(t, store, "Personal")
-	var firstID, lastID string
+	var firstID, middleID, lastID string
 	for index := range 24 {
 		login := codeLoginFixture(t, fmt.Sprintf("Login %02d", index), true)
 		require.NoError(t, store.StoreItem(vault, login))
 		switch index {
 		case 0:
 			firstID = login.ID
+		case 12:
+			middleID = login.ID
 		case 23:
 			lastID = login.ID
 		}
@@ -512,6 +695,19 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	fyne.DoAndWait(view.list.ScrollToTop)
 	waitForCodes(t, a)
 	require.Empty(t, reader.reads(), "returning to loaded rows should reuse their codes")
+	require.NotContains(t, append(initialReads, laterReads...), middleID)
+
+	search := codesSearchEntry(t, main)
+	fyne.DoAndWait(func() { search.SetText("Login 12") })
+	waitForCodes(t, a)
+	require.Equal(t, []string{middleID}, reader.reads(), "search loads the matching offscreen login")
+	require.Contains(t, codesRenderedTexts(t, window), "Login 12")
+
+	fyne.DoAndWait(func() {
+		search.SetText("")
+		view.list.ScrollToBottom()
+	})
+	require.Contains(t, codesRenderedTexts(t, window), "Login 23")
 }
 
 func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
