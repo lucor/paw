@@ -85,6 +85,23 @@ func TestVaultFilterItemsSearchesTextAndExactTag(t *testing.T) {
 	require.Empty(t, results)
 }
 
+func TestVaultSSHAgentItemsFiltersSummaries(t *testing.T) {
+	key, err := paw.MakeOneTimeKey()
+	require.NoError(t, err)
+	vault, err := NewVault(key, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(`[
+		{"id":"AQEBAQEBAQEBAQEBAQEBAQ","title":"Enabled","credentials":[],"extensions":[{"name":"paw.pm/item","type":16,"addToAgent":true}]},
+		{"id":"AgICAgICAgICAgICAgICAg","title":"Disabled","credentials":[],"extensions":[{"name":"paw.pm/item","type":16,"addToAgent":false}]},
+		{"id":"AwMDAwMDAwMDAwMDAwMDAw","title":"Flag omitted","credentials":[],"extensions":[{"name":"paw.pm/item","type":16}]},
+		{"id":"BAQEBAQEBAQEBAQEBAQEBA","title":"Note","credentials":[],"extensions":[{"name":"paw.pm/item","type":2,"addToAgent":true}]}
+	]`), &vault.Accounts[0].Items))
+
+	summaries, err := vault.SSHAgentItems()
+	require.NoError(t, err)
+	require.Equal(t, vault.Accounts[0].Items[:1], summaries)
+}
+
 // TestVaultMetadataIsCachedAndMarshaled checks metadata stays in memory and edits reach the extension.
 func TestVaultMetadataIsCachedAndMarshaled(t *testing.T) {
 	key, err := paw.MakeOneTimeKey()

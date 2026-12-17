@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -68,6 +69,7 @@ func TestSyncRefreshesChangedSSHAgentIdentities(t *testing.T) {
 	require.NoError(t, store.StoreItem(vault, enabled))
 	newItem := storeSyncSSHKey(t, store, vault, "New")
 	newPublic := syncSSHItemPublicKey(t, newItem)
+	require.NoError(t, os.WriteFile(test.ItemFilePath(t, store.Root(), disabled), []byte("unreadable ciphertext"), 0o600))
 
 	require.NoError(t, cmd.refreshSSHAgentIdentities(vault.Key(), vault.Accounts[0].ID, "active-session", previous))
 

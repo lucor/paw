@@ -108,7 +108,7 @@ func (cmd *UnlockCmd) Run(ctx context.Context, _ *urfave.Command) error {
 
 // addSSHKeysToAgent loads configured SSH items and adds their keys to the agent.
 func (cmd *UnlockCmd) addSSHKeysToAgent(c agent.PawAgent, vault *model.Vault, vaultID, sessionID string) error {
-	summaries, err := vault.FilterItems("", model.SSHKeyItemType)
+	summaries, err := vault.SSHAgentItems()
 	if err != nil {
 		return err
 	}

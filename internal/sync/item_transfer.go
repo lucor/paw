@@ -38,7 +38,7 @@ type SSHAgentIdentity struct {
 
 // SSHAgentIdentities maps enabled SSH public-key blobs to their stored identities.
 func SSHAgentIdentities(store *storage.FileStorage, vault *model.Vault) (map[string]SSHAgentIdentity, error) {
-	summaries, err := vault.FilterItems("", model.SSHKeyItemType)
+	summaries, err := vault.SSHAgentItems()
 	if err != nil {
 		return nil, err
 	}

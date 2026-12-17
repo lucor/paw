@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
+	test "go.lucor.dev/paw/internal/test"
 )
 
 func TestSSHAgentIdentitiesIncludeCommentAndIgnoreDisabledKeys(t *testing.T) {
@@ -54,6 +56,22 @@ func TestSSHAgentIdentitiesIncludeCommentAndIgnoreDisabledKeys(t *testing.T) {
 	identities, err = SSHAgentIdentities(store, vault)
 	require.NoError(t, err)
 	require.Empty(t, identities)
+
+	enabled, err := model.NewSSHKey("Enabled", credential, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	enabled.Metadata.AddToAgent = true
+	require.NoError(t, store.StoreItem(vault, enabled))
+	require.NoError(t, os.Remove(test.ItemFilePath(t, store.Root(), item)))
+	identities, err = SSHAgentIdentities(store, vault)
+	require.NoError(t, err)
+	require.Len(t, identities, 1)
+	require.Equal(t, enabled.ID, identities[string(publicKey.Marshal())].ItemID)
+
+	require.NoError(t, os.Remove(test.ItemFilePath(t, store.Root(), enabled)))
+	identities, err = SSHAgentIdentities(store, vault)
+	require.ErrorContains(t, err, `load SSH key "Enabled"`)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Nil(t, identities)
 }
 
 func TestTransferItemValidationAndExpectedState(t *testing.T) {

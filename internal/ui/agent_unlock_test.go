@@ -4,8 +4,12 @@
 package ui
 
 import (
+	"bytes"
 	"crypto"
 	"errors"
+	"log/slog"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +57,20 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.NoError(t, err)
 	item.Metadata.AddToAgent = true
 	require.NoError(t, application.storage.StoreItem(targetVault, item))
+	disabled, err := model.NewSSHKey("Disabled", sshKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	broken, err := model.NewSSHKey("Enabled but unreadable", sshKey, "", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	broken.Metadata.AddToAgent = true
+	for _, unavailable := range []*model.Item{disabled, broken} {
+		require.NoError(t, application.storage.StoreItem(targetVault, unavailable))
+		require.NoError(t, os.WriteFile(test.ItemFilePath(t, application.storage.Root(), unavailable), []byte("unreadable ciphertext"), 0o600))
+	}
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
 	result := startAgentVaultUnlock(t, application, targetVaultID)
 	unlock, ok := window.Canvas().Content().(*UnlockVault)
 	require.True(t, ok)
@@ -91,6 +109,7 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.Equal(t, []string{targetVaultID + ":stale-session"}, agentClient.revoked)
 	require.Equal(t, "session:"+targetVaultID, application.agentSessions[targetVaultID])
 	require.Same(t, application.main, window.Content())
+	require.Equal(t, 1, strings.Count(logs.String(), "could not load SSH key for agent"))
 }
 
 func TestAgentUnlockCallbackCancellationPreservesGUIState(t *testing.T) {

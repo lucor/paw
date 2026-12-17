@@ -123,6 +123,15 @@ func (vault *Vault) CreationAt() (*uint64, error) {
 
 // FilterItems returns summaries matching title text and item type.
 func (vault *Vault) FilterItems(name string, itemType ItemType, tag ...string) ([]cxf.Item, error) {
+	return vault.filterItems(name, itemType, false, tag...)
+}
+
+// SSHAgentItems returns summaries for SSH keys configured to load into the agent.
+func (vault *Vault) SSHAgentItems() ([]cxf.Item, error) {
+	return vault.filterItems("", SSHKeyItemType, true)
+}
+
+func (vault *Vault) filterItems(name string, itemType ItemType, onlyAddToAgent bool, tag ...string) ([]cxf.Item, error) {
 	if err := vault.Validate(); err != nil {
 		return nil, err
 	}
@@ -136,11 +145,14 @@ func (vault *Vault) FilterItems(name string, itemType ItemType, tag ...string) (
 		if len(tag) > 0 && tag[0] != "" && !slices.Contains(item.Tags, tag[0]) {
 			continue
 		}
-		typeOfItem, err := ItemTypeOf(item)
+		metadata, err := summaryItemMetadata(item)
 		if err != nil {
 			return nil, err
 		}
-		if itemType != 0 && typeOfItem != itemType {
+		if itemType != 0 && metadata.Type != itemType {
+			continue
+		}
+		if onlyAddToAgent && !metadata.AddToAgent {
 			continue
 		}
 		items = append(items, *item)

@@ -316,7 +316,7 @@ func (a *app) removeSSHKeyFromAgent(item *model.Item) error {
 
 // addSSHKeysToAgent adds configured SSH items from the current vault.
 func (a *app) addSSHKeysToAgent() {
-	summaries, err := a.vault.FilterItems("", model.SSHKeyItemType)
+	summaries, err := a.vault.SSHAgentItems()
 	if err != nil {
 		slog.Error("could not list SSH keys for agent", "component", "ui", "error", err)
 		return
