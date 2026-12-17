@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -141,7 +142,7 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 	})
 }
 
-func (a *app) unlockVaultForAgent(vaultID string) error {
+func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) error {
 	vaults, err := a.storage.Vaults()
 	if err != nil {
 		return fmt.Errorf("could not list vaults: %w", err)
@@ -203,9 +204,9 @@ func (a *app) unlockVaultForAgent(vaultID string) error {
 				a.showCurrentVaultView()
 				unlockDone <- nil
 			},
-			Back: func() { cancel(errors.New("vault unlock cancelled"), true) },
+			Back:         func() { cancel(errors.New("vault unlock cancelled"), true) },
+			sshRequester: &requester,
 		})
-		unlockView.setContextMessage()
 		a.cancelAgentUnlock = cancel
 		timer = time.AfterFunc(2*time.Minute, func() {
 			fyne.Do(func() {

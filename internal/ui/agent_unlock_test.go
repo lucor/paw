@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
@@ -71,15 +73,20 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
-	result := startAgentVaultUnlock(t, application, targetVaultID)
-	unlock, ok := window.Canvas().Content().(*UnlockVault)
-	require.True(t, ok)
-	require.Equal(t, []string{"show", "focus"}, application.win.(*agentUnlockTestWindow).events)
-	require.True(t, unlock.contextPanel.Visible())
-	require.Contains(t, auditTexts(unlock.contextPanel), "SSH authentication request")
-	require.Contains(t, auditTexts(unlock.contextPanel), "Unlock this vault to continue.")
+	result := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
+	var unlock *UnlockVault
+	var events, texts []string
+	var visible, hasMore bool
 	var titleTheme, bodyTheme fyne.Theme
 	fyne.DoAndWait(func() {
+		unlock, _ = window.Canvas().Content().(*UnlockVault)
+		if unlock == nil {
+			return
+		}
+		events = append(events, application.win.(*agentUnlockTestWindow).events...)
+		visible = unlock.contextPanel.Visible()
+		texts = auditTexts(unlock.contextPanel)
+		hasMore = findUnlockMoreButton(unlock.content) != nil
 		for _, object := range renderedObjects(unlock.contextPanel) {
 			if label, ok := object.(*widget.Label); ok {
 				switch label.Text {
@@ -91,12 +98,20 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 			}
 		}
 	})
+	require.NotNil(t, unlock)
+	require.Equal(t, []string{"show", "focus"}, events)
+	require.True(t, visible)
+	require.Contains(t, texts, "SSH authentication request")
+	require.Contains(t, texts, "Unknown process")
+	require.Contains(t, texts, "Unlock this vault to continue.")
 	require.NotNil(t, titleTheme)
 	require.Same(t, titleTheme, bodyTheme)
 	require.Zero(t, titleTheme.Size(theme.SizeNameInnerPadding))
-	require.Nil(t, findUnlockMoreButton(unlock.content))
-	unlock.password.SetText("unlock password")
-	fynetest.Tap(unlock.button)
+	require.False(t, hasMore)
+	fyne.DoAndWait(func() {
+		unlock.password.SetText("unlock password")
+		fynetest.Tap(unlock.button)
+	})
 	waitForUnlock(t, unlock)
 	require.NoError(t, <-result)
 	require.NotSame(t, currentVault, application.vault)
@@ -119,12 +134,30 @@ func TestAgentUnlockCallbackCancellationPreservesGUIState(t *testing.T) {
 	application.agentSessions[targetVaultID] = "existing-session"
 	previousMainContent := application.main.Content
 	previousWindowContent := window.Content()
-	result := startAgentVaultUnlock(t, application, targetVaultID)
-	unlock, ok := window.Canvas().Content().(*UnlockVault)
-	require.True(t, ok)
-	back := findUnlockBackButton(unlock.content)
+	path := filepath.Join("example", "bin", "ssh")
+	result := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{
+		PID:  1234,
+		Path: path,
+	})
+	var texts []string
+	var hasIcon bool
+	var back *widget.Button
+	fyne.DoAndWait(func() {
+		unlock := window.Canvas().Content().(*UnlockVault)
+		texts = auditTexts(unlock.contextPanel)
+		back = findUnlockBackButton(unlock.content)
+		for _, object := range renderedObjects(unlock.contextPanel) {
+			if icon, ok := object.(*widget.Icon); ok && icon.Resource == icons.Laptop {
+				hasIcon = true
+			}
+		}
+	})
+	require.Contains(t, texts, "ssh")
+	require.Contains(t, texts, "PID: 1234")
+	require.Contains(t, texts, path)
+	require.True(t, hasIcon)
 	require.NotNil(t, back)
-	fynetest.Tap(back)
+	fyne.DoAndWait(func() { fynetest.Tap(back) })
 	require.EqualError(t, <-result, "vault unlock cancelled")
 	require.Same(t, previousMainContent, application.main.Content)
 	require.Same(t, previousWindowContent, window.Content())
@@ -136,7 +169,7 @@ func TestAgentUnlockCallbackCancellationPreservesGUIState(t *testing.T) {
 
 func TestAgentUnlockNavigationCancelsWithoutRestoringPreviousView(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
-	result := startAgentVaultUnlock(t, application, targetVault.Accounts[0].ID)
+	result := startAgentVaultUnlock(t, application, targetVault.Accounts[0].ID, agent.Requester{})
 	var unlock *UnlockVault
 	fyne.DoAndWait(func() {
 		unlock = window.Canvas().Content().(*UnlockVault)
@@ -156,10 +189,49 @@ func TestAgentUnlockNavigationCancelsWithoutRestoringPreviousView(t *testing.T) 
 	require.Nil(t, application.cancelAgentUnlock)
 }
 
+func TestSSHUnlockRequesterDisplaysPartialAndSafeText(t *testing.T) {
+	test.NewTempApp(t)
+	tests := []struct {
+		name      string
+		requester agent.Requester
+		text      []string
+	}{
+		{
+			name:      "PID only",
+			requester: agent.Requester{PID: 1234},
+			text:      []string{"Unknown process", "PID: 1234"},
+		},
+		{
+			name: "path only with control characters",
+			requester: agent.Requester{
+				Path: filepath.Join("bin\x1b", "ssh\n\u202e.exe\u2028\xff"),
+			},
+			text: []string{
+				"ssh��.exe��",
+				filepath.Join("bin�", "ssh��.exe��"),
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var texts []string
+			fyne.DoAndWait(func() {
+				view := NewUnlockVault(model.VaultInfo{Name: "Target"}, nil, UnlockVaultOptions{
+					sshRequester: &tt.requester,
+				})
+				texts = auditTexts(view.contextPanel)
+			})
+			require.ElementsMatch(t, append([]string{
+				"SSH authentication request", "Unlock this vault to continue.",
+			}, tt.text...), texts)
+		})
+	}
+}
+
 func TestAboutBackAfterCancellingAgentUnlockReturnsToPreviousView(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
 	previousContent := window.Content()
-	result := startAgentVaultUnlock(t, application, targetVault.Accounts[0].ID)
+	result := startAgentVaultUnlock(t, application, targetVault.Accounts[0].ID, agent.Requester{})
 	fyne.DoAndWait(func() {
 		unlock := window.Canvas().Content().(*UnlockVault)
 		application.showAboutPawView(unlock)
@@ -187,11 +259,11 @@ func TestAboutBackAfterCancellingAgentUnlockReturnsToPreviousView(t *testing.T) 
 func TestAgentUnlockCallbackRejectsOverlappingRequest(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
 	targetVaultID := targetVault.Accounts[0].ID
-	firstResult := startAgentVaultUnlock(t, application, targetVaultID)
+	firstResult := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
 	var firstUnlock *UnlockVault
 	fyne.DoAndWait(func() { firstUnlock = window.Canvas().Content().(*UnlockVault) })
 
-	secondResult := startAgentVaultUnlock(t, application, targetVaultID)
+	secondResult := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
 	require.EqualError(t, <-secondResult, "another vault unlock is already pending")
 	var currentContent fyne.CanvasObject
 	fyne.DoAndWait(func() { currentContent = window.Canvas().Content() })
@@ -207,7 +279,7 @@ func TestAgentUnlockCallbackRejectsWhileSyncIsRunning(t *testing.T) {
 	application.syncRun = run
 	previousContent := window.Content()
 	result := make(chan error, 1)
-	go func() { result <- application.unlockVaultForAgent(targetVault.Accounts[0].ID) }()
+	go func() { result <- application.unlockVaultForAgent(targetVault.Accounts[0].ID, agent.Requester{}) }()
 
 	require.EqualError(t, <-result, "cannot unlock vault while Sync is running")
 	var currentContent fyne.CanvasObject
@@ -222,7 +294,7 @@ func TestAgentUnlockCallbackRejectsWhileAttachmentIsBusy(t *testing.T) {
 	application.attachmentBusy = true
 	previousContent := window.Content()
 	result := make(chan error, 1)
-	go func() { result <- application.unlockVaultForAgent(targetVault.Accounts[0].ID) }()
+	go func() { result <- application.unlockVaultForAgent(targetVault.Accounts[0].ID, agent.Requester{}) }()
 
 	require.EqualError(t, <-result, "cannot unlock vault while an attachment operation is running")
 	var currentContent fyne.CanvasObject
@@ -236,7 +308,7 @@ func TestAgentUnlockTimeoutRestoresViewAndIgnoresLateCallback(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
 	targetVaultID := targetVault.Accounts[0].ID
 	previousContent := window.Content()
-	firstResult := startAgentVaultUnlock(t, application, targetVaultID)
+	firstResult := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
 	var firstUnlock *UnlockVault
 	var firstCancel func(error, bool)
 	fyne.DoAndWait(func() {
@@ -252,7 +324,7 @@ func TestAgentUnlockTimeoutRestoresViewAndIgnoresLateCallback(t *testing.T) {
 	fyne.DoAndWait(func() { password = firstUnlock.password.Text })
 	require.Empty(t, password)
 
-	secondResult := startAgentVaultUnlock(t, application, targetVaultID)
+	secondResult := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
 	var secondUnlock *UnlockVault
 	fyne.DoAndWait(func() { secondUnlock = window.Canvas().Content().(*UnlockVault) })
 	fyne.DoAndWait(func() { firstCancel(timeoutErr, true) })
@@ -268,7 +340,7 @@ func TestAgentUnlockTimeoutRestoresViewAndIgnoresLateCallback(t *testing.T) {
 func TestLockAllVaultsCancelsAgentUnlock(t *testing.T) {
 	application, _, targetVault, window := newAgentUnlockTestApp(t)
 	targetVaultID := targetVault.Accounts[0].ID
-	result := startAgentVaultUnlock(t, application, targetVaultID)
+	result := startAgentVaultUnlock(t, application, targetVaultID, agent.Requester{})
 	var unlock *UnlockVault
 	fyne.DoAndWait(func() {
 		unlock = window.Canvas().Content().(*UnlockVault)
@@ -303,7 +375,7 @@ func TestAgentUnlockCallbackRejectsUnknownVaultID(t *testing.T) {
 	previousMainContent := application.main.Content
 	previousWindowContent := window.Content()
 
-	err := application.unlockVaultForAgent("missing-vault-id")
+	err := application.unlockVaultForAgent("missing-vault-id", agent.Requester{})
 
 	require.ErrorContains(t, err, "vault \"missing-vault-id\" does not exist")
 	require.Same(t, currentVault, application.vault)
@@ -347,7 +419,7 @@ func newAgentUnlockTestApp(t *testing.T) (*app, *model.Vault, *model.Vault, fyne
 	return application, currentVault, targetVault, window
 }
 
-func startAgentVaultUnlock(t *testing.T, application *app, vaultID string) <-chan error {
+func startAgentVaultUnlock(t *testing.T, application *app, vaultID string, requester agent.Requester) <-chan error {
 	t.Helper()
 	unlockWindow, ok := application.win.(*agentUnlockTestWindow)
 	require.True(t, ok)
@@ -357,7 +429,7 @@ func startAgentVaultUnlock(t *testing.T, application *app, vaultID string) <-cha
 	}
 	result := make(chan error, 1)
 	go func() {
-		result <- application.unlockVaultForAgent(vaultID)
+		result <- application.unlockVaultForAgent(vaultID, requester)
 	}()
 	select {
 	case <-unlockWindow.viewInstalled:

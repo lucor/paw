@@ -73,7 +73,7 @@ type app struct {
 }
 
 // MakeApp builds Paw's main Fyne interface and its GUI agent unlock callback.
-func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string) error) {
+func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vaultID string, requester agent.Requester) error) {
 	settings, err := s.LoadSettings()
 	if err != nil {
 		dialog.NewError(err, w)

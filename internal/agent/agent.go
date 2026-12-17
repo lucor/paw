@@ -54,11 +54,11 @@ func NewCLI() *Agent {
 }
 
 // NewGUI creates an agent for the graphical application.
-// unlock receives the canonical vault ID without the agent lock
-// held and must authorize the vault and register its managed keys before it
-// returns nil. An error rejects the signing request. Pass nil to disable
-// on-demand unlocking.
-func NewGUI(unlock func(vaultID string) error) *Agent {
+// unlock receives the canonical vault ID and informational requester metadata
+// without the agent lock held. It must authorize the vault and register its
+// managed keys before returning nil. An error rejects the signing request.
+// Pass nil to disable on-demand unlocking.
+func NewGUI(unlock func(vaultID string, requester Requester) error) *Agent {
 	a := &Agent{
 		keyring:     sshagent.NewKeyring(),
 		lockKeyring: sshagent.NewKeyring(),
@@ -85,7 +85,7 @@ type Agent struct {
 	mu       sync.Mutex
 	sessions map[string]session
 	// unlockVault authorizes a vault on demand and registers its managed keys.
-	unlockVault func(vaultID string) error
+	unlockVault func(vaultID string, requester Requester) error
 	// managedKeys retains public identities after session revocation removes
 	// private keys, so List can still show keys after their vaults lock.
 	managedKeys map[string]managedKey
@@ -315,11 +315,11 @@ func (a *Agent) RemoveAll() error {
 
 // Sign signs data with key if it is available and authorized.
 func (a *Agent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
-	return a.sign(key, data, 0, false, false)
+	return a.sign(key, data, 0, false, false, Requester{})
 }
 
 // sign signs data while checking agent lock state and any managed-key session.
-func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags, withFlags, managedOnly bool) (*ssh.Signature, error) {
+func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags, withFlags, managedOnly bool, requester Requester) (*ssh.Signature, error) {
 	a.mu.Lock()
 	if a.locked {
 		a.mu.Unlock()
@@ -343,7 +343,7 @@ func (a *Agent) sign(key ssh.PublicKey, data []byte, flags sshagent.SignatureFla
 			return nil, errors.New("key is locked")
 		}
 		a.mu.Unlock()
-		if err := unlockVault(vaultID); err != nil {
+		if err := unlockVault(vaultID, requester); err != nil {
 			return nil, err
 		}
 		a.mu.Lock()
@@ -406,7 +406,7 @@ func (a *Agent) Unlock(passphrase []byte) error {
 
 // SignWithFlags signs data using the requested SSH signature flags.
 func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
-	return a.sign(key, data, flags, true, false)
+	return a.sign(key, data, flags, true, false, Requester{})
 }
 
 // managedSigner keeps vault-owned signing subject to the current session state.
@@ -420,18 +420,18 @@ func (s managedSigner) PublicKey() ssh.PublicKey { return s.key }
 
 // Sign signs data only while a vault session still authorizes the key.
 func (s managedSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
-	return s.agent.sign(s.key, data, 0, false, true)
+	return s.agent.sign(s.key, data, 0, false, true, Requester{})
 }
 
 // SignWithAlgorithm signs data with an explicitly requested SSH algorithm.
 func (s managedSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	switch algorithm {
 	case ssh.KeyAlgoRSASHA256:
-		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha256, true, true)
+		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha256, true, true, Requester{})
 	case ssh.KeyAlgoRSASHA512:
-		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha512, true, true)
+		return s.agent.sign(s.key, data, sshagent.SignatureFlagRsaSha512, true, true, Requester{})
 	case "", s.key.Type():
-		return s.agent.sign(s.key, data, 0, false, true)
+		return s.agent.sign(s.key, data, 0, false, true, Requester{})
 	default:
 		return nil, errors.New("unsupported signature algorithm")
 	}
@@ -480,16 +480,30 @@ func (a *Agent) serveConn(c net.Conn) {
 }
 
 // serveSSHConn serves standard SSH agent operations without exposing Paw extensions.
-func (a *Agent) serveSSHConn(c net.Conn) {
+func (a *Agent) serveSSHConn(c net.Conn, requester Requester) {
 	defer c.Close()
-	if err := sshagent.ServeAgent(sshOnlyAgent{ExtendedAgent: a}, c); err != io.EOF {
+	if err := sshagent.ServeAgent(sshOnlyAgent{
+		Agent:     a,
+		requester: requester,
+	}, c); err != io.EOF {
 		log.Println("SSH agent client connection ended with error:", err)
 	}
 }
 
 // sshOnlyAgent exposes standard SSH agent operations and rejects extensions.
 type sshOnlyAgent struct {
-	sshagent.ExtendedAgent
+	*Agent
+	requester Requester
+}
+
+// Sign forwards the connection's requester to the on-demand unlock callback.
+func (a sshOnlyAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
+	return a.Agent.sign(key, data, 0, false, false, a.requester)
+}
+
+// SignWithFlags preserves the requester for signing with explicit flags.
+func (a sshOnlyAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
+	return a.Agent.sign(key, data, flags, true, false, a.requester)
 }
 
 // Extension rejects every extension request on an SSH-only connection.

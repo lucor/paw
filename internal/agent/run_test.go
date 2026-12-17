@@ -100,7 +100,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 	const comment = "managed composite key"
 	unlocked := make(chan string, 1)
 	var serverAgent *Agent
-	serverAgent = NewGUI(func(requestedVaultID string) error {
+	serverAgent = NewGUI(func(requestedVaultID string, _ Requester) error {
 		sessionID, err := serverAgent.createSession(&Session{Vault: requestedVaultID})
 		if err != nil {
 			return err
@@ -177,7 +177,7 @@ func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T)
 	unlockStarted := make(chan struct{})
 	continueUnlock := make(chan struct{})
 	var serverAgent *Agent
-	serverAgent = NewGUI(func(vaultID string) error {
+	serverAgent = NewGUI(func(vaultID string, _ Requester) error {
 		close(unlockStarted)
 		<-continueUnlock
 		sessionID, err := serverAgent.createSession(&Session{Vault: vaultID})

@@ -6,6 +6,9 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"unicode"
 
 	"filippo.io/age"
 	"fyne.io/fyne/v2"
@@ -14,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
@@ -44,6 +48,7 @@ type UnlockVaultOptions struct {
 	Back          func()
 	AddVault      func()
 	ChooseAnother func()
+	sshRequester  *agent.Requester
 }
 
 // NewUnlockVault creates a vault unlock view with navigation to Add vault.
@@ -92,7 +97,11 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	contextTitle := newText("SSH authentication request", itemTitleStyle)
 	contextBody := newText("Unlock this vault to continue.", bodyStyle)
 	contextIcon := widget.NewIcon(icons.SSH)
-	contextText := container.NewThemeOverride(container.NewBorder(contextTitle, nil, nil, nil, contextBody), compactTextTheme{})
+	contextDetails := container.NewVBox(contextBody)
+	if options.sshRequester != nil {
+		contextDetails.Add(newSSHRequesterDetails(*options.sshRequester))
+	}
+	contextText := container.NewThemeOverride(container.NewBorder(contextTitle, nil, nil, nil, contextDetails), compactTextTheme{})
 	contextContent := container.NewBorder(nil, nil, container.NewVBox(contextIcon), nil, contextText)
 	padding := theme.Size(theme.SizeNamePadding)
 	inset := 2 * padding
@@ -100,7 +109,9 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	background.CornerRadius = padding
 	panel := container.NewStack(background, container.New(layout.NewCustomPaddedLayout(inset, inset, inset, inset), contextContent))
 	u.contextPanel = container.New(layout.NewCustomPaddedLayout(0, 0, padding, padding), panel)
-	u.contextPanel.Hide()
+	if options.sshRequester == nil {
+		u.contextPanel.Hide()
+	}
 	back := u.clearPasswordWhenLeaving(options.Back)
 	addVault := u.clearPasswordWhenLeaving(options.AddVault)
 	chooseAnother := u.clearPasswordWhenLeaving(options.ChooseAnother)
@@ -109,9 +120,34 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	return u
 }
 
-func (u *UnlockVault) setContextMessage() {
-	u.contextPanel.Show()
-	u.Refresh()
+func newSSHRequesterDetails(requester agent.Requester) fyne.CanvasObject {
+	name := "Unknown process"
+	if requester.Path != "" {
+		name = processDisplayText(filepath.Base(requester.Path))
+	}
+	title := newText(name, bodyStyle)
+	title.Wrapping = fyne.TextWrapBreak
+	details := container.NewVBox(title)
+	if requester.PID > 0 {
+		details.Add(newText(fmt.Sprintf("PID: %d", requester.PID), captionStyle))
+	}
+	if requester.Path != "" {
+		path := newText(processDisplayText(requester.Path), captionStyle)
+		path.Wrapping = fyne.TextWrapBreak
+		details.Add(path)
+	}
+	return container.NewBorder(nil, nil, container.NewVBox(widget.NewIcon(icons.Laptop)), nil, details)
+}
+
+// Keep control characters, invisible formatting, and line separators
+// in filenames from changing how the unlock panel reads.
+func processDisplayText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return '\uFFFD'
+		}
+		return r
+	}, text)
 }
 
 func (u *UnlockVault) clearPasswordWhenLeaving(action func()) func() {

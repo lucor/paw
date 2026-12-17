@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ui: show the requesting process name, PID, and executable path in the SSH vault unlock dialog when available.
 - perf(ui): speed up vault item list updates
 - perf(ui): improve Codes view performance by loading verification codes as you scroll
 
@@ -25,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependencies
 
+- Changed:
+  - `github.com/ebitengine/purego` v0.10.1 is now a direct dependency for macOS SSH requester identification.
 - Updated:
   - `github.com/urfave/cli` v3.14.0 → v3.15.2
 

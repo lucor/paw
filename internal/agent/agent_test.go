@@ -56,7 +56,7 @@ func TestSSHOnlyConnectionSupportsStandardOperationsAndRejectsPawExtensions(t *t
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
 	go func() {
-		server.serveSSHConn(serverConn)
+		server.serveSSHConn(serverConn, Requester{})
 		close(done)
 	}()
 	defer func() {
@@ -91,7 +91,10 @@ func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
 	require.NoError(t, err)
 	vaultID := "canonical-vault-id"
 	var server *Agent
-	server = NewGUI(func(requestedVaultID string) error {
+	server = NewGUI(func(requestedVaultID string, requester Requester) error {
+		if requester != (Requester{}) {
+			return fmt.Errorf("unexpected requester: %+v", requester)
+		}
 		sessionID, err := server.createSession(&Session{Vault: requestedVaultID})
 		if err != nil {
 			return err
@@ -102,7 +105,7 @@ func TestSSHOnlyConnectionSupportsOnDemandUnlock(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
 	go func() {
-		server.serveSSHConn(serverConn)
+		server.serveSSHConn(serverConn, identifyRequester(serverConn))
 		close(done)
 	}()
 	defer func() {
@@ -124,7 +127,7 @@ func TestGUIManagedKeySigningUnlocksVaultOnDemand(t *testing.T) {
 	vaultID := "canonical-vault-id"
 	var server *Agent
 	unlockCalls := 0
-	server = NewGUI(func(requestedVaultID string) error {
+	server = NewGUI(func(requestedVaultID string, _ Requester) error {
 		unlockCalls++
 		require.Equal(t, vaultID, requestedVaultID)
 		sessionID, err := server.createSession(&Session{Vault: requestedVaultID})
@@ -158,7 +161,7 @@ func TestGUIManagedKeySigningRejectsFailedOrMissingUnlock(t *testing.T) {
 			unlockCalls := 0
 			var server *Agent
 			if testCase.withUnlock {
-				server = NewGUI(func(string) error {
+				server = NewGUI(func(string, Requester) error {
 					unlockCalls++
 					return errors.New("unlock rejected")
 				})
@@ -185,7 +188,7 @@ func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
 	publicKey, err := ssh.NewPublicKey(public)
 	require.NoError(t, err)
 	unlockCalls := 0
-	server := NewGUI(func(string) error {
+	server := NewGUI(func(string, Requester) error {
 		unlockCalls++
 		return nil
 	})
@@ -198,7 +201,7 @@ func TestGUIManagedKeySigningRevalidatesAuthorizationAfterUnlock(t *testing.T) {
 
 func TestGUIAgentDoesNotUnlockForOtherSigningRequests(t *testing.T) {
 	unlockCalls := 0
-	server := NewGUI(func(string) error {
+	server := NewGUI(func(string, Requester) error {
 		unlockCalls++
 		return nil
 	})

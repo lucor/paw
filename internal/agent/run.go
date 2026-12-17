@@ -138,6 +138,12 @@ func (s *Server) serveListener(listener net.Listener, control bool, serveErr cha
 			serveErr <- fmt.Errorf("accept agent connection: %w", err)
 			return
 		}
+		var requester Requester
+		if !control && s.agent.unlockVault != nil {
+			// Snapshot before shutdown can close the tracked connection.
+			// A go-winio pipe's Fd is valid only while the pipe stays open.
+			requester = identifyRequester(conn)
+		}
 		s.connectionsMu.Lock()
 		s.connections[conn] = struct{}{}
 		s.connectionsMu.Unlock()
@@ -148,7 +154,7 @@ func (s *Server) serveListener(listener net.Listener, control bool, serveErr cha
 			if control {
 				s.agent.serveConn(conn)
 			} else {
-				s.agent.serveSSHConn(conn)
+				s.agent.serveSSHConn(conn, requester)
 			}
 		}(conn, control)
 	}

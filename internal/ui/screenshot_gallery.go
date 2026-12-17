@@ -28,6 +28,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/cxf"
+	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
@@ -162,8 +163,11 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		Name: "Personal",
 	}, nil, UnlockVaultOptions{
 		Back: func() {},
+		sshRequester: &agent.Requester{
+			PID:  1234,
+			Path: filepath.Join("example", "bin", "ssh"),
+		},
 	})
-	sshUnlock.setContextMessage()
 	capture("unlock-vault-ssh", sshUnlock)
 	captureAt("unlock-vault-ssh-narrow", sshUnlock, fyne.NewSize(320, 640))
 	unlockFailure := NewUnlockVault(model.VaultInfo{
