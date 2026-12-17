@@ -131,6 +131,13 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 
+func codesRenderedTexts(t testing.TB, window fyne.Window) []string {
+	t.Helper()
+	var texts []string
+	fyne.DoAndWait(func() { texts = renderedTexts(window.Content()) })
+	return texts
+}
+
 func TestCodesViewEmptyState(t *testing.T) {
 	app := fynetest.NewTempApp(t)
 	view := newCodesView(t.Context(), nil, nil)
@@ -505,6 +512,41 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	fyne.DoAndWait(view.list.ScrollToTop)
 	waitForCodes(t, a)
 	require.Empty(t, reader.reads(), "returning to loaded rows should reuse their codes")
+}
+
+func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	vault := test.CreateVault(t, store, "Personal")
+	plain := codeLoginFixture(t, "Legacy plain", false)
+	unreadable := codeLoginFixture(t, "Legacy unreadable", true)
+	for _, item := range []*model.Item{plain, unreadable} {
+		require.NoError(t, store.StoreItem(vault, item))
+	}
+	writeUnindexedCodesFixture(t, store, vault, plain.ID, unreadable.ID)
+	hash, err := unreadable.StateHash()
+	require.NoError(t, err)
+	paths, err := filepath.Glob(filepath.Join(store.Root(), "storage", "*", "items", "*", hash+".age"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	require.NoError(t, os.WriteFile(paths[0], []byte("unreadable ciphertext"), 0o600))
+
+	a := &app{vault: vault}
+	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
+	fyne.DoAndWait(func() {
+		window.SetContent(a.openCodes(store))
+		window.Resize(fyne.NewSize(440, 720))
+	})
+	require.Eventually(t, func() bool {
+		texts := codesRenderedTexts(t, window)
+		return slices.Contains(texts, "Unavailable") && !slices.Contains(texts, plain.Title)
+	}, 5*time.Second, 10*time.Millisecond)
+	texts := codesRenderedTexts(t, window)
+	require.Contains(t, texts, unreadable.Title)
+	require.Contains(t, texts, "0 codes")
 }
 
 // writeUnindexedCodesFixture writes a vault index with some TOTP flags missing.

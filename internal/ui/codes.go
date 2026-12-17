@@ -288,7 +288,7 @@ func (v *codesView) loadVisible(ctx context.Context, store loginCodesStore, vaul
 				if ctx.Err() != nil {
 					return
 				}
-				v.applyCodes(summaries, result.Codes)
+				v.applyCodes(summaries, result)
 				if err := store.SaveLoginTOTPStatuses(vault, result); err != nil {
 					slog.Warn("could not save login TOTP statuses", "component", "ui", "error", err)
 				}
@@ -297,13 +297,13 @@ func (v *codesView) loadVisible(ctx context.Context, store loginCodesStore, vaul
 	}
 }
 
-func (v *codesView) applyCodes(summaries []cxf.Item, codes []storage.LoginCode) {
+func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
 	// An item can be read successfully without having a code.
 	loaded := make(map[string]codesEntry, len(summaries))
 	for _, summary := range summaries {
 		loaded[summary.ID] = codesEntry{}
 	}
-	for _, code := range codes {
+	for _, code := range codes.Codes {
 		if validCodeCredential(code.Credential) {
 			loaded[code.Summary.ID] = codesEntry{Credential: code.Credential}
 		}
@@ -315,11 +315,14 @@ func (v *codesView) applyCodes(summaries []cxf.Item, codes []storage.LoginCode) 
 		if found {
 			available := result.Credential.Secret != ""
 			if entry.needsCheck {
-				changed = true
-				if !available {
+				switch codes.DiscoveredTOTPStatus(entry.ItemID) {
+				case model.TOTPAbsent:
+					changed = true
 					continue
+				case model.TOTPPresent:
+					changed = true
+					entry.needsCheck = false
 				}
-				entry.needsCheck = false
 			}
 			entry.unavailable = !available
 			if available {

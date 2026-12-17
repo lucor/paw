@@ -25,6 +25,18 @@ type LoginCodes struct {
 	discovered map[string]loginTOTPStatus
 }
 
+// DiscoveredTOTPStatus reports what a successful read found for an unindexed login.
+func (codes LoginCodes) DiscoveredTOTPStatus(itemID string) model.TOTPStatus {
+	status, found := codes.discovered[itemID]
+	if !found {
+		return model.TOTPUnknown
+	}
+	if status.present {
+		return model.TOTPPresent
+	}
+	return model.TOTPAbsent
+}
+
 type loginTOTPStatus struct {
 	hash    string
 	present bool
