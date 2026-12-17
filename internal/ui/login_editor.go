@@ -237,14 +237,6 @@ func (e *LoginEditor) UpdatedItem() (*model.Item, error) {
 	if err := updated.SetLoginWebsites(e.websiteValues()); err != nil {
 		return nil, err
 	}
-	if e.Username.Text != e.initial.username {
-		if e.Username.Text == "" {
-			updated.Subtitle = nil
-		} else {
-			subtitle := e.Username.Text
-			updated.Subtitle = &subtitle
-		}
-	}
 	if e.faviconValue != nil && strings.EqualFold(e.faviconValue.Host, model.LoginWebsiteHostname(e.primaryWebsite())) {
 		updated.Metadata.Favicon = e.faviconValue
 	}

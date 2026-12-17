@@ -581,8 +581,14 @@ func TestAddLoginExplicitlyEmptyFieldsSuppressPrompts(t *testing.T) {
 			require.NoError(t, err)
 			summary, err := loaded.FindItem("Account", model.LoginItemType)
 			require.NoError(t, err)
+			if testCase.wantUser == "" {
+				require.Nil(t, summary.Subtitle)
+			} else {
+				require.Equal(t, &testCase.wantUser, summary.Subtitle)
+			}
 			item, err := base.storage.LoadItem(loaded, summary.ID)
 			require.NoError(t, err)
+			require.Nil(t, item.Subtitle)
 			auth, _, err := item.BasicAuth()
 			require.NoError(t, err)
 			require.Equal(t, testCase.wantUser, auth.Username.Value)

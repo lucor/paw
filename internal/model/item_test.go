@@ -278,6 +278,78 @@ func TestItemSummaryProjectsPublicFields(t *testing.T) {
 	require.Equal(t, "https://github.com", item.Scope.URLs[0])
 }
 
+func TestLoginSummaryDerivesSubtitleFromFirstBasicAuth(t *testing.T) {
+	first := jsontext.Value(`{"type":"basic-auth","username":{"fieldType":"string","value":"first-user"}}`)
+	second := jsontext.Value(`{"type":"basic-auth","username":{"fieldType":"string","value":"second-user"}}`)
+	totp := jsontext.Value(`{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha1","period":30,"digits":6,"username":"totp-user"}`)
+	for _, tt := range []struct {
+		name        string
+		credentials []jsontext.Value
+		want        *string
+		wantTOTP    TOTPStatus
+		wantError   string
+	}{
+		{
+			name:        "first BasicAuth username",
+			credentials: []jsontext.Value{first, second},
+			want:        ptr("first-user"),
+		},
+		{
+			name:        "TOTP before BasicAuth",
+			credentials: []jsontext.Value{totp, first, second},
+			want:        ptr("first-user"),
+			wantTOTP:    TOTPPresent,
+		},
+		{
+			name:        "first BasicAuth username missing",
+			credentials: []jsontext.Value{jsontext.Value(`{"type":"basic-auth"}`), second},
+		},
+		{
+			name:        "first BasicAuth username empty",
+			credentials: []jsontext.Value{jsontext.Value(`{"type":"basic-auth","username":{"fieldType":"string","value":""}}`), second},
+		},
+		{
+			name:        "no credentials",
+			credentials: []jsontext.Value{},
+		},
+		{
+			name:        "TOTP without BasicAuth",
+			credentials: []jsontext.Value{totp},
+			wantTOTP:    TOTPPresent,
+		},
+		{
+			name:        "invalid TOTP still fails validation",
+			credentials: []jsontext.Value{first, totp, jsontext.Value(`{"type":"totp"}`)},
+			wantError:   "invalid CXF item",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			originalSubtitle := "Original CXF subtitle"
+			item := Item{
+				Item: cxf.Item{
+					ID:          "AAAAAAAAAAAAAAAAAAAAAA",
+					Title:       "Example",
+					Subtitle:    &originalSubtitle,
+					Credentials: tt.credentials,
+				},
+				Metadata: ItemMetadata{Type: LoginItemType},
+			}
+			summary, err := item.Summary()
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				require.Nil(t, summary)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, summary.Subtitle)
+			require.Equal(t, ptr("Original CXF subtitle"), item.Subtitle)
+			status, err := LoginTOTPStatus(summary)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantTOTP, status)
+		})
+	}
+}
+
 // TestItemSummaryRejectsInvalidItem checks invalid items cannot produce summaries.
 func TestItemSummaryRejectsInvalidItem(t *testing.T) {
 	var item *Item

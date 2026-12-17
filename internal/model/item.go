@@ -151,12 +151,6 @@ func (item *Item) Summary() (*cxf.Item, error) {
 		modifiedAt = &value
 	}
 
-	var subtitle *string
-	if item.Subtitle != nil {
-		value := *item.Subtitle
-		subtitle = &value
-	}
-
 	var scope *cxf.CredentialScope
 	if item.Scope != nil {
 		value := *item.Scope
@@ -170,20 +164,47 @@ func (item *Item) Summary() (*cxf.Item, error) {
 		CreationAt:  creationAt,
 		ModifiedAt:  modifiedAt,
 		Title:       item.Title,
-		Subtitle:    subtitle,
 		Scope:       scope,
 		Tags:        append([]string(nil), item.Tags...),
 		Credentials: []jsontext.Value{},
 		Extensions:  []jsontext.Value{extension},
 	}
 	if item.Metadata.Type == LoginItemType {
-		credential, err := item.TOTPCredential()
-		if err != nil {
+		var seenBasicAuth, hasTOTP bool
+		for _, raw := range item.Credentials {
+			kind, err := cxf.CredentialTypeOf(raw)
+			if err != nil {
+				return nil, err
+			}
+			switch kind {
+			case cxf.CredentialTypeBasicAuth:
+				if seenBasicAuth {
+					continue
+				}
+				seenBasicAuth = true
+				var credential struct {
+					Username struct {
+						Value string `json:"value"`
+					} `json:"username"`
+				}
+				if err := json.Unmarshal(raw, &credential); err != nil {
+					return nil, err
+				}
+				// Login lists and search use the username. The original CXF
+				// subtitle remains independent metadata on the complete item.
+				if credential.Username.Value != "" {
+					summary.Subtitle = &credential.Username.Value
+				}
+			case cxf.CredentialTypeTOTP:
+				hasTOTP = true
+			}
+		}
+		if err := SetSummaryTOTP(summary, hasTOTP); err != nil {
 			return nil, err
 		}
-		if err := SetSummaryTOTP(summary, credential != nil); err != nil {
-			return nil, err
-		}
+	} else if item.Subtitle != nil {
+		value := *item.Subtitle
+		summary.Subtitle = &value
 	}
 	return summary, nil
 }

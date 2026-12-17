@@ -110,6 +110,8 @@ func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 			base.prompter = newPrompter(strings.NewReader(""), base.errOut)
 			item, err := model.NewLogin("GitHub", "old-user", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)
+			originalSubtitle := "Imported account"
+			item.Subtitle = &originalSubtitle
 			if testCase.credentialAbsent {
 				item.Credentials = item.Credentials[:0]
 			} else if testCase.usernameAbsent {
@@ -149,8 +151,14 @@ func TestEditScriptedLoginUsernamePresence(t *testing.T) {
 			}
 			summary, err := loaded.FindItem(wantTitle, model.LoginItemType)
 			require.NoError(t, err)
+			if testCase.wantUsername == "" {
+				require.Nil(t, summary.Subtitle)
+			} else {
+				require.Equal(t, &testCase.wantUsername, summary.Subtitle)
+			}
 			updated, err := base.storage.LoadItem(loaded, summary.ID)
 			require.NoError(t, err)
+			require.Equal(t, &originalSubtitle, updated.Subtitle)
 			if testCase.credentialAbsent {
 				require.Empty(t, updated.Credentials)
 				return

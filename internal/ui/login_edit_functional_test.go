@@ -32,6 +32,8 @@ func TestLoginUsernameEditSavePersistsCredentialMetadata(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			item := loginEditorFixture(t)
+			originalSubtitle := "Imported account"
+			item.Subtitle = &originalSubtitle
 			_, basicAuthIndex, err := item.BasicAuth()
 			require.NoError(t, err)
 			item.Credentials[basicAuthIndex] = test.BasicAuthCredentialFixture(t, testCase.initial, "synthetic-secret", testCase.absent)
@@ -54,7 +56,12 @@ func TestLoginUsernameEditSavePersistsCredentialMetadata(t *testing.T) {
 				require.Equal(t, testCase.wantUsername, loadedAuth.Username.Value)
 			}
 			require.Equal(t, originalPassword, loadedAuth.Password, "the unaffected password remains unchanged")
-			require.Equal(t, testCase.wantSubtitle, loaded.Subtitle)
+			require.Equal(t, &originalSubtitle, loaded.Subtitle)
+			loadedVault, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			summary, err := loadedVault.FindItem(item.Title, model.LoginItemType)
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantSubtitle, summary.Subtitle)
 			require.JSONEq(t, string(originalNote), string(loaded.Credentials[1]), "the unaffected note credential remains unchanged")
 			require.JSONEq(t, string(originalTOTP), string(loaded.Credentials[2]), "the unaffected TOTP credential remains unchanged")
 			if testCase.absent {
@@ -67,7 +74,7 @@ func TestLoginUsernameEditSavePersistsCredentialMetadata(t *testing.T) {
 
 			test.AssertUsernameMetadata(t, *loadedAuth.Username, loaded.Credentials[loadedAuthIndex])
 			if testCase.wantUsername != "" {
-				require.Contains(t, test.WindowText(t, window), testCase.wantUsername, "the saved item detail reflects the username subtitle")
+				require.Contains(t, test.WindowText(t, window), testCase.wantUsername, "the saved item detail reflects the username")
 			}
 		})
 	}
@@ -288,7 +295,7 @@ func TestLoginWebsiteChangesDiscardWithoutPersistence(t *testing.T) {
 	require.Empty(t, history.Entries)
 }
 
-func TestCreateLoginWithMultipleWebsitesThroughVault(t *testing.T) {
+func TestLoginCreateEditAndRestoreThroughVault(t *testing.T) {
 	application, window, store, vault := newFunctionalVaultApp(t)
 	var vaultView fyne.CanvasObject
 	fyne.DoAndWait(func() { vaultView = application.main.Content })
@@ -297,6 +304,7 @@ func TestCreateLoginWithMultipleWebsitesThroughVault(t *testing.T) {
 	content := test.WindowContent(t, window)
 	form := test.FindForm(t, content)
 	test.SetFormEntry(t, form, "Title", "Multiple sites")
+	test.SetFormEntry(t, form, "Username", "multiple-sites@example.com")
 	entries := functionalWebsiteEntries(t, window)
 	require.Len(t, entries, 1)
 	fyne.DoAndWait(func() { entries[0].SetText("https://first.example") })
@@ -305,9 +313,39 @@ func TestCreateLoginWithMultipleWebsitesThroughVault(t *testing.T) {
 	require.Len(t, entries, 2)
 	fyne.DoAndWait(func() { entries[1].SetText("second.example/path") })
 	test.TapUI(t, test.FindButton(t, content, "Save"))
-	summary, err := vault.FindItem("Multiple sites", model.LoginItemType)
+	loadedVault, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
+	summary, err := loadedVault.FindItem("Multiple sites", model.LoginItemType)
+	require.NoError(t, err)
+	require.Equal(t, stringPointer("multiple-sites@example.com"), summary.Subtitle)
 	loaded := loadFunctionalItem(t, store, vault, summary.ID)
+	require.Nil(t, loaded.Subtitle)
 	require.Equal(t, []string{"https://first.example", "https://second.example/path"}, loaded.Scope.URLs)
 	require.Contains(t, test.WindowText(t, window), "Multiple sites")
+
+	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Entry actions"))
+	test.TapMenuItem(t, window, "Edit entry")
+	form = test.FindForm(t, test.WindowContent(t, window))
+	test.SetFormEntry(t, form, "Username", "")
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	loadedVault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	clearedSummary, err := loadedVault.FindItem("Multiple sites", model.LoginItemType)
+	require.NoError(t, err)
+	require.Nil(t, clearedSummary.Subtitle)
+
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "History"))
+	historyEntries := historyList(t, test.WindowContent(t, window))
+	fyne.DoAndWait(func() { historyEntries.Select(0) })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Restore"))
+	test.TapUI(t, test.FindButton(t, test.TopOverlay(t, window), "Restore"))
+	loadedVault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	restoredSummary, err := loadedVault.FindItem("Multiple sites", model.LoginItemType)
+	require.NoError(t, err)
+	require.Equal(t, summary.Subtitle, restoredSummary.Subtitle)
+	restored, err := store.LoadItem(loadedVault, restoredSummary.ID)
+	require.NoError(t, err)
+	require.Nil(t, restored.Subtitle)
+	require.Contains(t, test.WindowText(t, window), "multiple-sites@example.com")
 }

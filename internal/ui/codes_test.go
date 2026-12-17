@@ -144,16 +144,16 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	decoy := testTOTPCredential()
 	decoy.Digits = 8
 	require.NoError(t, github.SetTOTP(-1, decoy))
-	githubName := "dev@example.com"
-	github.Subtitle = &githubName
-	mail := codeLoginFixture(t, "Webmail", false)
+	loginName := "work@example.com"
+	mail, err := model.NewLogin("Webmail", loginName, "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
 	mailTOTP := testTOTPCredential()
 	mailTOTP.Secret = "GEZDGNBVGY3TQOJQ"
 	mailTOTP.Username = "mail-authenticator"
 	mailTOTP.Issuer = "external-issuer"
 	require.NoError(t, mail.SetTOTP(-1, mailTOTP))
-	loginName := "work@example.com"
-	mail.Subtitle = &loginName
+	originalSubtitle := "Imported account"
+	mail.Subtitle = &originalSubtitle
 	mail.Tags = []string{"Accounts team"}
 	mail.Metadata.Favicon = darkFaviconFixture()
 	plain := codeLoginFixture(t, "Plain login", false)
@@ -179,6 +179,26 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		codes = a.preparedCodes
 	})
 	navigation := findPilotNavigation(t, content)
+	var entriesSearch *widget.Entry
+	fyne.DoAndWait(func() {
+		for _, object := range renderedObjects(content) {
+			if entry, ok := object.(*widget.Entry); ok && entry.PlaceHolder == "Search entries…" {
+				entriesSearch = entry
+				break
+			}
+		}
+	})
+	require.NotNil(t, entriesSearch)
+	fyne.DoAndWait(func() { entriesSearch.SetText("  WORK@EXAMPLE  ") })
+	entryTexts := codesRenderedTexts(t, window)
+	require.Contains(t, entryTexts, mail.Title)
+	require.Contains(t, entryTexts, loginName)
+	require.NotContains(t, entryTexts, github.Title)
+	for _, query := range []string{originalSubtitle, mailTOTP.Username, mailTOTP.Issuer} {
+		fyne.DoAndWait(func() { entriesSearch.SetText(query) })
+		require.NotContains(t, codesRenderedTexts(t, window), mail.Title)
+	}
+
 	search := codesSearchEntry(t, codes.View)
 	findMailRow := func() *codeRow {
 		for _, object := range renderedObjects(codes.View) {
@@ -217,6 +237,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 			require.Contains(t, texts, mail.Title)
 			require.Contains(t, texts, loginName)
 			require.NotContains(t, texts, github.Title)
+			require.NotContains(t, texts, originalSubtitle)
 			require.NotContains(t, texts, mailTOTP.Username)
 			require.NotContains(t, texts, mailTOTP.Issuer)
 		}
@@ -234,7 +255,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		require.NotContains(t, texts, github.Title)
 		require.NotContains(t, texts, plain.Title)
 
-		for _, query := range []string{mailTOTP.Username, mailTOTP.Issuer} {
+		for _, query := range []string{originalSubtitle, mailTOTP.Username, mailTOTP.Issuer} {
 			fyne.DoAndWait(func() { search.SetText(query) })
 			texts = codesRenderedTexts(t, window)
 			require.Contains(t, texts, "0 codes")
@@ -482,8 +503,6 @@ func TestCodesViewUsesActiveVaultAndLockClearsSecrets(t *testing.T) {
 	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	firstLogin := codeLoginFixture(t, "GitHub", true)
-	username := "dev@example.com"
-	firstLogin.Subtitle = &username
 	firstLogin.Metadata.Favicon = &model.Favicon{Host: "github.com"}
 	secondLogin := codeLoginFixture(t, "Other login", false)
 	workLogin := codeLoginFixture(t, "Work Git", true)

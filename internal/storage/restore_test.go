@@ -130,6 +130,41 @@ func TestRestorePreservesItemsAndCreatesCopy(t *testing.T) {
 	require.Len(t, vaults, 2)
 }
 
+func TestRestorePersistsDerivedLoginSubtitle(t *testing.T) {
+	ctx := context.Background()
+	store, vault := newItemStoreVault(t)
+	username := "work@example.com"
+	originalSubtitle := "Imported account"
+	item, err := model.NewLogin("Example", username, "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	item.Subtitle = &originalSubtitle
+	require.NoError(t, store.StoreItem(vault, item))
+
+	stored, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	summary, err := stored.FindItem(item.Title, model.LoginItemType)
+	require.NoError(t, err)
+	require.Equal(t, &username, summary.Subtitle)
+	storedItem, err := store.LoadItem(stored, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, &originalSubtitle, storedItem.Subtitle)
+
+	var data bytes.Buffer
+	require.NoError(t, WriteCXF(ctx, &data, store, stored))
+	backup, err := ReadPawBackup(ctx, &data, "")
+	require.NoError(t, err)
+	restored, err := store.Restore(ctx, backup, "Restored", "new-master")
+	require.NoError(t, err)
+	reopened, err := store.LoadVault(restored.Accounts[0].ID, restored.Key())
+	require.NoError(t, err)
+	restoredSummary, err := reopened.FindItem(item.Title, model.LoginItemType)
+	require.NoError(t, err)
+	require.Equal(t, summary.Subtitle, restoredSummary.Subtitle)
+	restoredItem, err := store.LoadItem(reopened, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, &originalSubtitle, restoredItem.Subtitle)
+}
+
 // TestRestoreRejectsStorageLockContention leaves existing vaults and directories unchanged.
 func TestRestoreRejectsStorageLockContention(t *testing.T) {
 	source, store, _ := exportFixture(t)
