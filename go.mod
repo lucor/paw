@@ -2,8 +2,8 @@ module go.lucor.dev/paw
 
 go 1.27.0
 
-// fix(mobile): scroll focused entry into view https://github.com/fyne-io/fyne/pull/6679
-replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.4.2-0.20261118173301-2ec12856bbee
+// Use Paw's downstream patches while Fyne 2.9 is in development.
+replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.1
 
 require (
 	charm.land/bubbletea/v2 v2.0.2
@@ -37,7 +37,7 @@ require (
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
 	fyne.io/tools v1.7.5 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/FyshOS/fancyfs v0.0.1 // indirect
+	github.com/FyshOS/fancyfs v0.0.2 // indirect
 	github.com/akavel/rsrc v0.10.2 // indirect
 	github.com/anthonynsimon/bild v0.14.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
@@ -56,7 +56,7 @@ require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/fogleman/gg v1.3.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fyne-io/gl-js v0.2.1-0.20260315212741-029c47fd27e8 // indirect
+	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
 	github.com/fyne-io/glfw-js v0.4.0 // indirect
 	github.com/fyne-io/image v0.1.1 // indirect
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect

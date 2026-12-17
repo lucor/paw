@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changed:
   - `github.com/ebitengine/purego` v0.10.1 is now a direct dependency for macOS SSH requester identification.
 - Updated:
+  - Fyne to Paw's `v2.9.0-dev.paw.1` tag, which includes the Windows notification security fix released in Fyne v2.8.5 ([GHSA-558x-h934-5rwc](https://github.com/fyne-io/fyne/security/advisories/GHSA-558x-h934-5rwc)).
+    The downstream patches are tracked in [lucor/fyne#1](https://github.com/lucor/fyne/pull/1).
   - `github.com/urfave/cli` v3.14.0 → v3.15.2
 
 ## 0.36.0 - 10 Dec 2026
