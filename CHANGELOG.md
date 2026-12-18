@@ -7,22 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.37.0 - 18 Dec 2026
+
 ### Added
 
 - feat(cli,ui): support multiple login website URLs
 - feat(cli,ui): add Wi-Fi item support #18
 - feat(ui): show centered initials for logins without a favicon and offer 12 colors for login initials and vault appearance
-- feat(ui): search verification codes by login title, subtitle, or tag
+- feat(ui): search verification codes by login title, username, or tag
+- feat(ui): group verification codes by refresh interval with one shared countdown per group
 
 ### Changed
 
 - ui: show the requesting process name, PID, and executable path in the SSH vault unlock dialog when available.
 - perf(ui): speed up vault item list updates
 - perf(ui): improve Codes view performance by loading verification codes as you scroll
+- ui: show a circular countdown next to the verification code in login details
+- perf(agent): skip loading SSH keys excluded from the agent during vault unlock and Sync reconciliation.
 
 ### Fixed
 
 - fix(storage,ui): prevent stale settings overwrites
+- fix(model): derive login summary subtitles from the first BasicAuth username and preserve the original CXF subtitle
+- fix(cli): preserve absent usernames during interactive login editing
 
 ### Dependencies
 

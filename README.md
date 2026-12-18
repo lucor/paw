@@ -19,8 +19,9 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 <table>
     <tr>
-        <td><a href="images/list.png"><img alt="Paw showing the items in a vault" src="images/list.png" width="240" /></a></td>
-        <td><a href="images/details.png"><img alt="Paw showing login item details" src="images/details.png" width="240" /></a></td>
+        <td><a href="images/list.png"><img alt="Paw vault showing login items and a Wi-Fi item" src="images/list.png" width="240" /></a></td>
+        <td><a href="images/details.png"><img alt="Paw login showing two website URLs and a verification code with a circular countdown" src="images/details.png" width="240" /></a></td>
+        <td><a href="images/codes.png"><img alt="Paw verification codes grouped by refresh interval, with a shared countdown for each group" src="images/codes.png" width="240" /></a></td>
     </tr>
 </table>
 
@@ -99,15 +100,9 @@ Download and extract the `.tar.xz` package for your architecture. Install GNU Ma
 
 ### Install with Go
 
-If your system has a version of Go supported by Paw, install the latest published release:
+You need a version of Go supported by Paw, a C compiler, and the platform libraries listed in the [Fyne build requirements](https://docs.fyne.io/started/).
 
-```sh
-go install go.lucor.dev/paw@latest
-```
-
-You also need a C compiler and the platform libraries listed in the [Fyne build requirements](https://docs.fyne.io/started/).
-
-To build from source instead, clone the repository and install the executable:
+Run `go install .` from a Paw checkout so Go uses the Fyne replacement in Paw's `go.mod`:
 
 ```sh
 git clone https://github.com/lucor/paw.git
@@ -161,7 +156,7 @@ Details: [Vault encryption](https://paw.pm/docs/security/vault-encryption/) and 
 
 ### Items
 
-Paw supports Login, Password, Secure note, SSH key, and API key items, with item history and encrypted file attachments.
+Paw supports Login, Password, Secure note, SSH key, API key, Credit card, and Wi-Fi items, with item history and encrypted file attachments. Login items can store multiple website URLs.
 
 Details: [Items and history](https://paw.pm/docs/data/items-history/).
 

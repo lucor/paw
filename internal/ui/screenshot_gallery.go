@@ -317,12 +317,9 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 		return errors.New("bottom navigation was not rendered")
 	}
 	codeContext, cancelCodes := context.WithCancel(context.Background())
-	defer cancelCodes()
-	codesView := newCodesView(codeContext, []codesEntry{
-		{Title: "GitHub", Subtitle: "dev@example.com", ItemID: "github", Icon: githubFavicon, Credential: screenshotTOTPCredential()},
-		{Title: "Google", Subtitle: "user@gmail.com", ItemID: "google", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
-		{Title: "GitLab", Subtitle: "dev@example.com", ItemID: "gitlab", Icon: icons.Globe, Credential: screenshotTOTPCredential()},
-	}, nil)
+	codesView := newCodesView(codeContext, screenshotCodesEntries(githubFavicon), nil)
+	cancelCodes()
+	codesView.updateDisplays(time.Unix(35, 0))
 	codesOptions := screenshotEntryListFixture()
 	codesOptions.Codes = codesView.View
 	codesList := NewEntryList(codesOptions)
@@ -365,7 +362,6 @@ func captureScreenshotGallery(outputDir string, variant fyne.ThemeVariant) error
 	test.Tap(emptyNavigation.buttons[1].button)
 	gallery.capture(window, "codes-empty"+suffix)
 	cancelEmpty()
-	cancelCodes()
 	navigation.Select(2)
 
 	login, err := screenshotLoginEditorFixture()
@@ -692,12 +688,22 @@ func screenshotEntryListFixture() EntryListOptions {
 			{ID: "all", Label: "All items", Icon: icons.List}, {ID: "login", Label: "Logins", Icon: icons.Login},
 			{ID: "password", Label: "Passwords", Icon: icons.Password}, {ID: "note", Label: "Notes", Icon: icons.Note},
 			{ID: "ssh", Label: "SSH keys", Icon: icons.SSH},
+			{
+				ID:    "wifi",
+				Label: "Wi-Fi",
+				Icon:  icons.WiFi,
+			},
 		},
 		Vaults: []VaultChoice{{Name: "Personal", Unlocked: true, Active: true, Open: func() {}}, {Name: "Work", Open: func() {}}},
 		Entries: []EntryRow{
 			{Title: "GitHub", Subtitle: "dev@example.com", Category: "login", Icon: icons.Login, Open: func() {}},
 			{Title: "Google", Subtitle: "user@gmail.com", Category: "login", Icon: icons.Login, Open: func() {}},
-			{Title: "Home WiFi", Category: "password", Icon: icons.Password, Open: func() {}},
+			{
+				Title:    "Home Wi-Fi",
+				Category: "wifi",
+				Icon:     icons.WiFi,
+				Open:     func() {},
+			},
 			{Title: "Production server", Subtitle: "deploy", Category: "ssh", Icon: icons.SSH, Open: func() {}},
 			{Title: "Recovery codes", Category: "note", Icon: icons.Note, Open: func() {}},
 		},
@@ -708,9 +714,42 @@ func screenshotTOTPCredential() cxf.TOTP {
 	return cxf.TOTP{Type: cxf.CredentialTypeTOTP, Secret: "JBSWY3DPEHPK3PXP", Algorithm: "sha1", Period: 30, Digits: 6}
 }
 
+func screenshotCodesEntries(githubFavicon fyne.Resource) []codesEntry {
+	github := screenshotTOTPCredential()
+	gitlab := github
+	gitlab.Secret = "GEZDGNBVGY3TQOJQ"
+	google := github
+	google.Period = 20
+	google.Secret = "MFRGGZDFMZTWQ2LK"
+	return []codesEntry{
+		{
+			Title:      "GitHub",
+			Subtitle:   "dev@example.com",
+			ItemID:     "github",
+			Icon:       githubFavicon,
+			Credential: github,
+		},
+		{
+			Title:      "GitLab",
+			Subtitle:   "dev@example.com",
+			ItemID:     "gitlab",
+			Credential: gitlab,
+		},
+		{
+			Title:      "Google",
+			Subtitle:   "user@gmail.com",
+			ItemID:     "google",
+			Credential: google,
+		},
+	}
+}
+
 func screenshotLoginEditorFixture() (*model.Item, error) {
 	item, err := model.NewLogin("GitHub", "dev@example.com", "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	if err != nil {
+		return nil, err
+	}
+	if err := item.SetLoginWebsites([]string{"https://github.com", "https://github.com/login"}); err != nil {
 		return nil, err
 	}
 	credential, err := json.Marshal(screenshotTOTPCredential(), json.Deterministic(true))
