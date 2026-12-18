@@ -15,7 +15,9 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"hash"
+	"image"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -880,6 +882,7 @@ func TestEntryDetailTOTPCopyUsesCXFParameters(t *testing.T) {
 }
 
 func TestEntryDetailTOTPCountdownRow(t *testing.T) {
+	compareScreenshot := runtime.GOOS == "darwin"
 	previousZone := time.Local
 	time.Local = time.UTC
 	t.Cleanup(func() { time.Local = previousZone })
@@ -890,6 +893,7 @@ func TestEntryDetailTOTPCountdownRow(t *testing.T) {
 				app := test.NewTempApp(t)
 				app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 				window := test.NewTempWindow(t, nil)
+				var screenshot image.Image
 				synctest.Test(t, func(t *testing.T) {
 					digits := uint16(6)
 					if width == 320 {
@@ -922,7 +926,16 @@ func TestEntryDetailTOTPCountdownRow(t *testing.T) {
 					require.GreaterOrEqual(t, ring.X, left.X+code.Size().Width)
 					require.GreaterOrEqual(t, right.X, ring.X+countdown.Size().Width)
 					require.LessOrEqual(t, right.X+copyCode.Size().Width, float32(width))
-					test.AssertImageMatches(t, name+".png", window.Canvas().Capture())
+					if compareScreenshot {
+						// Capture while the countdown still uses the simulated clock.
+						screenshot = window.Canvas().Capture()
+					}
+				})
+				t.Run("screenshot", func(t *testing.T) {
+					if !compareScreenshot {
+						t.Skip("compare Login Detail reference screenshots on macOS")
+					}
+					test.AssertImageMatches(t, name+".png", screenshot)
 				})
 			})
 		}
