@@ -12,9 +12,6 @@ Paw provides a desktop app and command-line interface in a single binary, plus a
 
 See the [documentation](https://paw.pm/docs/) for installation and usage instructions.
 
-> [!WARNING]
-> Paw is a work in progress and has not yet undergone an independent security audit. Read the [threat model](https://paw.pm/docs/security/threat-model/) before trusting it with important secrets.
-
 ## Screenshots
 
 <table>
@@ -190,7 +187,7 @@ The device Sync identity is stored in the local vault directory as `sync.age`. I
 
 ## Threat model
 
-The threat model of Paw assumes there are no attackers on your local machine. See the full [threat model](https://paw.pm/docs/security/threat-model/).
+The threat model of Paw assumes there are no attackers on your local machine. Paw relies on established cryptography (such as age) rather than custom schemes, though the application itself has not yet undergone an independent third-party security audit. See the full [threat model](https://paw.pm/docs/security/threat-model/).
 
 To report a security issue or vulnerability, follow the [security policy](https://github.com/lucor/paw/security/policy).
 
