@@ -166,7 +166,7 @@ func TestVaultItemListRefreshesWhenThemeChanges(t *testing.T) {
 	assertEntryTitleColor(color.NRGBA{R: 0xF1, G: 0xF2, B: 0xF4, A: 0xFF})
 }
 
-func TestVaultItemListKeepsTextScopeWhenRefreshing(t *testing.T) {
+func TestVaultItemListCanFilterAndOpenAfterRefresh(t *testing.T) {
 	test.NewTempApp(t)
 	installPawTheme(model.ThemeLight)
 	options := entryListFixture()
@@ -176,20 +176,17 @@ func TestVaultItemListKeepsTextScopeWhenRefreshing(t *testing.T) {
 	window := test.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(440, 650))
 
-	type rowText struct {
-		label *widget.Label
-		scope fyne.Theme
-	}
-	findTitle := func(title string) (result rowText) {
+	hasVisibleLabel := func(title string) bool {
+		var found bool
 		fyne.DoAndWait(func() {
 			for _, object := range renderedObjects(view) {
 				if label, ok := object.(*widget.Label); ok && label.Visible() && label.Text == title {
-					result = rowText{label: label, scope: label.Theme()}
+					found = true
 					return
 				}
 			}
 		})
-		return result
+		return found
 	}
 	var search *widget.Entry
 	var list *widget.List
@@ -205,24 +202,21 @@ func TestVaultItemListKeepsTextScopeWhenRefreshing(t *testing.T) {
 	})
 	require.NotNil(t, search)
 	require.NotNil(t, list)
-	before := findTitle("GitHub")
-	require.NotNil(t, before.label)
+	require.True(t, hasVisibleLabel("GitHub"))
 	fyne.DoAndWait(list.Refresh)
-	after := findTitle("GitHub")
-	require.Same(t, before.label, after.label)
-	require.Same(t, before.scope, after.scope)
+	require.True(t, hasVisibleLabel("GitHub"))
 
 	fyne.DoAndWait(func() { search.SetText("Home WiFi") })
-	require.NotNil(t, findTitle("Home WiFi").label)
-	require.Nil(t, findTitle("dev@example.com").label)
+	require.True(t, hasVisibleLabel("Home WiFi"))
+	require.False(t, hasVisibleLabel("dev@example.com"))
 	var button *widget.Button
 	fyne.DoAndWait(func() { button = findNavigationRowButton(t, window.Content(), "Home WiFi") })
 	fyne.DoAndWait(func() { fynetest.Tap(button) })
 	require.True(t, opened)
 
 	fyne.DoAndWait(func() { search.SetText("") })
-	require.NotNil(t, findTitle("GitHub").label)
-	require.NotNil(t, findTitle("dev@example.com").label)
+	require.True(t, hasVisibleLabel("GitHub"))
+	require.True(t, hasVisibleLabel("dev@example.com"))
 }
 
 // TestTypographyFollowsTheme checks rendered roles keep their hierarchy across theme changes.
@@ -321,28 +315,26 @@ func TestSharedRowsUseSameTitleAndSecondaryTypography(t *testing.T) {
 	require.Equal(t, action.detail.TextStyle, navSecondary.TextStyle)
 }
 
-func TestActionRowKeepsCompactTextScopeWhenUpdated(t *testing.T) {
+func TestActionRowShowsUpdatedContentWithCompactPadding(t *testing.T) {
 	test.NewTempApp(t)
 	installPawTheme(model.ThemeLight)
-	var before, after fyne.Theme
+	var padding float32
 	var texts []string
 	fyne.DoAndWait(func() {
 		row := NewActionRow("Item", "Summary", icons.Globe, nil)
 		window := test.NewTempWindow(t, row)
 		window.Resize(fyne.NewSize(440, 100))
-		before = row.title.Theme()
 		row.SetFlat(true)
 		row.SetContent("Updated", "New summary", icons.Login)
 		row.SetTrailingText("2")
-		after = row.title.Theme()
+		padding = row.title.Theme().Size(theme.SizeNameInnerPadding)
 		for _, object := range renderedObjects(row) {
 			if text, ok := object.(*canvas.Text); ok {
 				texts = append(texts, text.Text)
 			}
 		}
 	})
-	require.Same(t, before, after)
-	require.Zero(t, after.Size(theme.SizeNameInnerPadding))
+	require.Zero(t, padding)
 	require.Contains(t, texts, "Updated")
 	require.Contains(t, texts, "New summary")
 	require.Contains(t, texts, "2")

@@ -19,17 +19,23 @@ import (
 	"go.lucor.dev/paw/internal/test"
 )
 
-func TestVaultNavigationWithManyCodes(t *testing.T) {
-	a, info := newPerformanceVault(t)
+func TestVaultNavigationAfterCodesScroll(t *testing.T) {
+	const password = "test vault password"
+	a, store := newCodesNavigationApp(t)
+	vault := test.CreateVaultWithPassword(t, store, "Personal", password)
+	// Fill more than one viewport while keeping the fixture small.
+	populateCodesNavigationVault(t, store, vault, 24, 23)
+	info := model.VaultInfo{
+		ID:   vault.Accounts[0].ID,
+		Name: "Personal",
+	}
 	var unlockView *UnlockVault
+	var unlocking bool
 	fyne.DoAndWait(func() {
 		a.setVaultViewByInfo(info, nil, nil)
 		unlockView = a.main.Content.(*UnlockVault)
-		unlockView.password.SetText(performanceVaultPassword)
+		unlockView.password.SetText(password)
 		fynetest.Tap(unlockView.button)
-	})
-	var unlocking bool
-	fyne.DoAndWait(func() {
 		unlocking = unlockView.activity.Visible() && unlockView.message.Text == "Unlocking vault…"
 	})
 	require.True(t, unlocking)
@@ -57,7 +63,7 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 	fyne.DoAndWait(func() {
 		finalTexts = renderedTexts(codes.View)
 		for _, object := range renderedObjects(codes.View) {
-			if row, ok := object.(*codeRow); ok && row.title.Text == "Login 089" {
+			if row, ok := object.(*codeRow); ok && row.title.Text == "Login 022" {
 				lastRow = row
 				break
 			}
@@ -75,12 +81,12 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 		copied = fyne.CurrentApp().Clipboard().Content()
 		copiedFromRow, _ = lastRow.display.codeAt(time.Now())
 	})
-	require.Contains(t, initialTexts, "90 codes")
+	require.Contains(t, initialTexts, "23 codes")
 	require.Contains(t, initialTexts, "Login 000")
-	require.NotContains(t, initialTexts, "Login 089", "offscreen logins should have no laid-out widgets")
-	require.Contains(t, finalTexts, "Login 089")
+	require.NotContains(t, initialTexts, "Login 022", "offscreen logins should have no laid-out widgets")
+	require.Contains(t, finalTexts, "Login 022")
 	require.NotContains(t, finalTexts, "Login 000")
-	require.NotContains(t, finalTexts, "Login 090", "logins without TOTP should be excluded")
+	require.NotContains(t, finalTexts, "Login 023", "logins without TOTP should be excluded")
 	require.NotNil(t, lastRow)
 	credential := testTOTPCredential()
 	expectedBefore, err := otp.TOTPFromBase32(sha1.New, credential.Secret, time.Unix(59, 0), 30, 6)
@@ -100,7 +106,7 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 		tapCodeRow(a.win, lastRow)
 		detailTexts = auditTexts(a.win.Content())
 	})
-	require.Contains(t, detailTexts, "Login 089")
+	require.Contains(t, detailTexts, "Login 022")
 	test.TapUI(t, uiIconButton(t, test.WindowContent(t, a.win), "Back"))
 	fyne.DoAndWait(func() {
 		fynetest.Tap(navigation.buttons[2].button)
@@ -110,26 +116,17 @@ func TestVaultNavigationWithManyCodes(t *testing.T) {
 		vaultTexts = auditTexts(a.win.Content())
 	})
 	require.Contains(t, settingsTexts, "Settings")
-	require.Contains(t, vaultTexts, "101 items")
+	require.Contains(t, vaultTexts, "25 items")
 	require.True(t, cleared)
 }
 
-const performanceVaultPassword = "synthetic vault password"
-
-func newPerformanceVault(t testing.TB) (*app, model.VaultInfo) {
+func newCodesNavigationApp(t testing.TB) (*app, *storage.FileStorage) {
+	t.Helper()
 	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	store, err := storage.NewFileStorage(test.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	vault, err := store.CreateVault("Performance", performanceVaultPassword)
-	require.NoError(t, err)
-	note, err := model.NewNote("Synthetic note", "Synthetic note content")
-	require.NoError(t, err)
-	require.NoError(t, store.StoreItem(vault, note))
-	for index := range 100 {
-		require.NoError(t, store.StoreItem(vault, codeLoginFixture(t, fmt.Sprintf("Login %03d", index), index < 90)))
-	}
 	a := &app{
 		win:           window,
 		main:          container.NewVScroll(nil),
@@ -143,8 +140,15 @@ func newPerformanceVault(t testing.TB) (*app, model.VaultInfo) {
 		window.Show()
 	})
 	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
-	return a, model.VaultInfo{
-		ID:   vault.Accounts[0].ID,
-		Name: "Performance",
+	return a, store
+}
+
+func populateCodesNavigationVault(t testing.TB, store *storage.FileStorage, vault *model.Vault, logins, codes int) {
+	t.Helper()
+	note, err := model.NewNote("Synthetic note", "Synthetic note content")
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, note))
+	for index := range logins {
+		require.NoError(t, store.StoreItem(vault, codeLoginFixture(t, fmt.Sprintf("Login %03d", index), index < codes)))
 	}
 }

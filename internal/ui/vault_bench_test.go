@@ -71,7 +71,15 @@ func BenchmarkCodesViewport(b *testing.B) {
 // BenchmarkVaultInteractions uses the Fyne test driver and Paw's default
 // password work factor. It measures the live heap after garbage collection.
 func BenchmarkVaultInteractions(b *testing.B) {
-	a, info := newPerformanceVault(b)
+	const password = "synthetic vault password"
+	a, store := newCodesNavigationApp(b)
+	vault, err := store.CreateVault("Performance", password)
+	require.NoError(b, err)
+	populateCodesNavigationVault(b, store, vault, 100, 90)
+	info := model.VaultInfo{
+		ID:   vault.Accounts[0].ID,
+		Name: "Performance",
+	}
 	var unlock, unlockUI, toCodes, loadCodes, codesTick, toSettings, toVault time.Duration
 	var lockedHeap, unlockedHeap, codesHeap, relockedHeap uint64
 	b.ReportAllocs()
@@ -82,7 +90,7 @@ func BenchmarkVaultInteractions(b *testing.B) {
 			a.lockAllVaults()
 			a.setVaultViewByInfo(info, nil, nil)
 			unlockView = a.main.Content.(*UnlockVault)
-			unlockView.password.SetText(performanceVaultPassword)
+			unlockView.password.SetText(password)
 			onUnlocked := unlockView.onUnlocked
 			unlockView.onUnlocked = func(vault *model.Vault) {
 				start := time.Now()

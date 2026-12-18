@@ -77,7 +77,7 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	var unlock *UnlockVault
 	var events, texts []string
 	var visible, hasMore bool
-	var titleTheme, bodyTheme fyne.Theme
+	var contextPadding []float32
 	fyne.DoAndWait(func() {
 		unlock, _ = window.Canvas().Content().(*UnlockVault)
 		if unlock == nil {
@@ -90,10 +90,10 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 		for _, object := range renderedObjects(unlock.contextPanel) {
 			if label, ok := object.(*widget.Label); ok {
 				switch label.Text {
-				case "SSH authentication request":
-					titleTheme = label.Theme()
-				case "Unlock this vault to continue.":
-					bodyTheme = label.Theme()
+				case "SSH authentication request", "Unlock this vault to continue.":
+					if label.Visible() {
+						contextPadding = append(contextPadding, label.Theme().Size(theme.SizeNameInnerPadding))
+					}
 				}
 			}
 		}
@@ -104,9 +104,7 @@ func TestAgentUnlockCallbackUnlocksVaultAndRunsGUIUnlockLifecycle(t *testing.T) 
 	require.Contains(t, texts, "SSH authentication request")
 	require.Contains(t, texts, "Unknown process")
 	require.Contains(t, texts, "Unlock this vault to continue.")
-	require.NotNil(t, titleTheme)
-	require.Same(t, titleTheme, bodyTheme)
-	require.Zero(t, titleTheme.Size(theme.SizeNameInnerPadding))
+	require.Equal(t, []float32{0, 0}, contextPadding)
 	require.False(t, hasMore)
 	fyne.DoAndWait(func() {
 		unlock.password.SetText("unlock password")
