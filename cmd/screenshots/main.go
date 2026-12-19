@@ -13,13 +13,25 @@ import (
 
 func main() {
 	outputDir := flag.String("output", "", "directory for generated PNG files")
+	vault := flag.String("vault", "", "optional path for the synthetic .paw backup")
 	flag.Parse()
-	if err := run(*outputDir); err != nil {
+	if err := run(*outputDir, *vault); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(outputDir string) error {
-	return ui.GenerateScreenshotGallery(outputDir)
+func run(outputDir, vault string) error {
+	if err := ui.GenerateScreenshotGallery(outputDir); err != nil {
+		return err
+	}
+	if vault == "" {
+		return nil
+	}
+	const demoPassword = "paw-gallery"
+	if err := ui.ExportGalleryVault(vault, demoPassword); err != nil {
+		return err
+	}
+	fmt.Println("Demo backup password:", demoPassword)
+	return nil
 }

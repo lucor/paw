@@ -59,14 +59,14 @@ description = "Show coverage by package"
 run = "go test -cover ./..."
 
 [tasks.screenshots]
-description = "Capture, optimize, and package the UI screenshot gallery"
+description = "Create the screenshot gallery and a restorable demo vault"
 run = """
 set -eu
 repo_dir="$PWD"
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/paw-screenshots.XXXXXX")"
 archive_tmp="${TMPDIR:-/tmp}/paw-screenshots-archive-$$.zip"
 trap 'rm -rf "$tmp_dir" "$archive_tmp"' EXIT
-go run ./cmd/screenshots --output "$tmp_dir/gallery"
+go run ./cmd/screenshots --output "$tmp_dir/gallery" --vault "$tmp_dir/gallery.paw"
 for variant in light dark; do
     screenshot="$tmp_dir/gallery/restore-review-collision-$variant.png"
     if [ ! -s "$screenshot" ]; then
@@ -79,7 +79,9 @@ cd "$tmp_dir"
 zip -q -X -r "$archive_tmp" gallery
 mv "$archive_tmp" "$repo_dir/screenshots.zip"
 zip -T "$repo_dir/screenshots.zip"
+mv "$tmp_dir/gallery.paw" "$repo_dir/gallery.paw"
 printf 'Created %s/screenshots.zip\n' "$repo_dir"
+printf 'Created %s/gallery.paw\n' "$repo_dir"
 """
 
 [tasks.test-race]
