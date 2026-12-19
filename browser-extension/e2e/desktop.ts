@@ -20,14 +20,26 @@ function pawWindow(): string {
   return window;
 }
 
+/** hidePaw hides the window so Connect must bring it back. */
+export function hidePaw(): void {
+  command("xdotool", [
+    "windowunmap",
+    "--sync",
+    pawWindow(),
+  ]);
+}
+
+/** pawHasFocus reports whether Paw receives keyboard input on the virtual desktop. */
+export function pawHasFocus(): boolean {
+  const focused = command("xdotool", [
+    "getwindowfocus",
+    "-f",
+  ]);
+  return focused.trim() === pawWindow();
+}
+
 /** unlockSyntheticVault enters the synthetic password through Paw's real unlock screen. */
 export function unlockSyntheticVault(password: string): void {
-  const window = pawWindow();
-  command("xdotool", [
-    "windowfocus",
-    "--sync",
-    window,
-  ]);
   // Paw starts with More focused, so one Tab moves to the password entry.
   command("xdotool", [
     "key",
@@ -48,12 +60,6 @@ export function unlockSyntheticVault(password: string): void {
 
 /** activateAuthorizationButton selects the named confirmation control by its focus order. */
 export function activateAuthorizationButton(label: "Allow" | "Deny"): void {
-  const window = pawWindow();
-  command("xdotool", [
-    "windowfocus",
-    "--sync",
-    window,
-  ]);
   // Fyne orders the dialog controls Deny, then Allow; Space activates a focused button.
   const tabs = label === "Allow" ? 2 : 1;
   for (let index = 0; index < tabs; index += 1) {

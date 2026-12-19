@@ -11,6 +11,8 @@ import {
 } from "@playwright/test";
 import {
   activateAuthorizationButton,
+  hidePaw,
+  pawHasFocus,
   unlockSyntheticVault,
 } from "./desktop.ts";
 
@@ -135,6 +137,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     markProgress("extension-background-ready");
 
     popup = await openPopup(context);
+    hidePaw();
     await popup
       .getByRole("button", {
         name: "Connect",
@@ -144,10 +147,13 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Unlock an eligible vault in Paw, then try connecting again.",
     );
     markProgress("locked-vault-rejected");
+    await expect.poll(pawHasFocus).toBe(true);
+    markProgress("locked-paw-window-focused");
     unlockSyntheticVault("synthetic-e2e-master-password");
     markProgress("gui-unlock-input-sent");
     await expect.poll(pawWindowTitle).toBe("E2E - Paw");
     markProgress("vault-unlocked-in-gui");
+    hidePaw();
     await popup
       .getByRole("button", {
         name: "Connect",
@@ -159,12 +165,14 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       }),
     ).toBeVisible();
     await expect.poll(nativeHostProcessIsRunning).toBe(true);
+    await expect.poll(pawHasFocus).toBe(true);
     markProgress("approval-dialog-visible");
     activateAuthorizationButton("Allow");
     markProgress("allow-clicked");
     await expect(
       popup.getByRole("region", {
         name: "Connected to Paw",
+        exact: true,
       }),
     ).toBeVisible();
     markProgress("extension-authorized");
@@ -180,6 +188,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       }),
     ).toBeVisible();
     markProgress("extension-disconnected");
+    hidePaw();
     await popup
       .getByRole("button", {
         name: "Connect",
@@ -190,6 +199,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         name: "Confirm access in Paw",
       }),
     ).toBeVisible();
+    await expect.poll(pawHasFocus).toBe(true);
     markProgress("denial-dialog-visible");
     activateAuthorizationButton("Deny");
     markProgress("deny-clicked");

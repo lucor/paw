@@ -479,12 +479,18 @@ func TestBrowserAuthorizationRejectsDisabledPreferenceAndBusyApplication(t *test
 	require.Zero(t, response.generation)
 	require.Equal(t, browser.CodeNoEligibleVault, response.code)
 
+	var events []string
+	fyne.DoAndWait(func() { events = application.win.(*agentUnlockTestWindow).events })
+	require.Equal(t, []string{"show", "focus"}, events)
+
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(currentVault.Accounts[0].ID, true))
 	fyne.DoAndWait(func() { application.attachmentBusy = true })
 	result = startBrowserAuthorization(t, application)
 	response = <-result
 	require.Zero(t, response.generation)
 	require.Equal(t, browser.CodeApplicationBusy, response.code)
+	fyne.DoAndWait(func() { events = application.win.(*agentUnlockTestWindow).events })
+	require.Equal(t, []string{"show", "focus"}, events)
 }
 
 // TestBrowserAuthorizationRejectsOtherBusyOperations checks other GUI
@@ -553,9 +559,29 @@ func TestBrowserAuthorizationAllowAndLockAllInvalidatesGeneration(t *testing.T) 
 	fyne.DoAndWait(func() { guiGeneration = application.browserGeneration })
 	require.Greater(t, guiGeneration, response.generation)
 
+	var lockedView fyne.CanvasObject
+	fyne.DoAndWait(func() {
+		application.win.(*agentUnlockTestWindow).events = nil
+		lockedView = application.win.Content()
+	})
 	rejected := startBrowserAuthorization(t, application)
 	response = <-rejected
+	require.Zero(t, response.generation)
 	require.Equal(t, browser.CodeNoEligibleVault, response.code)
+	var events []string
+	var view fyne.CanvasObject
+	var unlocked int
+	fyne.DoAndWait(func() {
+		events = application.win.(*agentUnlockTestWindow).events
+		view = application.win.Content()
+		unlocked = len(application.unlockedVault)
+		consent = application.browserConsent
+	})
+	require.Equal(t, []string{"show", "focus"}, events)
+	require.Same(t, lockedView, view)
+	require.Zero(t, unlocked)
+	require.Nil(t, consent)
+
 	fyne.DoAndWait(func() { application.unlockedVault[vaultID] = currentVault })
 	reauthorized := startBrowserAuthorizationGeneration(t, application, authorizedGeneration)
 	fyne.DoAndWait(func() { consent = application.browserConsent })

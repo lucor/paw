@@ -69,15 +69,20 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 	}
 	eligible, code := a.browserVaultEligibility()
 	switch {
-	case code != "":
+	case code != "" && code != browser.CodeNoEligibleVault:
 		request.done <- browserConsentResult{code: code}
 		return
-	case generation != 0 && generation == a.browserGeneration:
+	case code == "" && generation != 0 && generation == a.browserGeneration:
 		// Each login search must read the saved preference and current unlocked
 		// vaults again. Earlier consent does not replace these checks.
 		request.done <- browserConsentResult{generation: generation}
 		return
-	case !eligible:
+	}
+
+	a.win.Show()
+	a.win.RequestFocus()
+	if !eligible {
+		// The user can unlock in Paw and click Connect again to request consent.
 		request.done <- browserConsentResult{code: browser.CodeNoEligibleVault}
 		return
 	}
@@ -95,8 +100,6 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 	a.win.Canvas().AddShortcut(request.escape, func(fyne.Shortcut) {
 		a.finishBrowserConsent(request, browserConsentResult{code: browser.CodeAuthorizationCancelled})
 	})
-	a.win.Show()
-	a.win.RequestFocus()
 	request.dialog.Show()
 }
 
