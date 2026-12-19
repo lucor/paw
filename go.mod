@@ -9,6 +9,10 @@ replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.1
 // See https://github.com/fyne-io/image/pull/10.
 replace github.com/fyne-io/image => github.com/lucor/fyne-image v0.0.0-20261226093254-e038f1e9dd0f
 
+// Avoid repeated subprocess calls during locale detection on macOS.
+// See https://github.com/jeandeaual/go-locale/pull/39.
+replace github.com/jeandeaual/go-locale => github.com/TanbirRamim/go-locale v0.0.0-20261010025029-2b0d748e7fc6
+
 require (
 	charm.land/bubbletea/v2 v2.0.2
 	charm.land/huh/v2 v2.0.3
