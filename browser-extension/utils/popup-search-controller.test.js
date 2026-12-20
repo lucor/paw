@@ -22,6 +22,7 @@ function success(title) {
   return {
     kind: "success",
     result: {
+      vaults: [],
       logins: [],
       has_locked_vaults: false,
       theme: "system",
@@ -37,9 +38,10 @@ function setup() {
   const failures = [];
   const searching = [];
   const controller = new PopupSearchController(
-    (query) => {
+    (query, vaultID) => {
       const request = deferred();
       requests.push({
+        vaultID,
         query,
         request,
       });
@@ -72,6 +74,40 @@ afterEach(() => {
 });
 
 describe("popup search concurrency", () => {
+  test("ignores stale vault responses and retries missing selections across all vaults", async () => {
+    const state = setup();
+    const { controller, requests, outcomes } = state;
+    controller.enter();
+    controller.setQuery("mail");
+    controller.selectVault("a");
+    requests[0].request.resolve(success("old"));
+    await settle();
+    expect(requests[1]).toMatchObject({
+      query: "mail",
+      vaultID: "a",
+    });
+    controller.selectVault("b");
+    requests[1].request.resolve(success("stale"));
+    await settle();
+    expect(requests[2]).toMatchObject({
+      query: "mail",
+      vaultID: "b",
+    });
+    requests[2].request.resolve(success("missing"));
+    await settle();
+    expect(controller.selectedVault).toBe("");
+    expect(requests[3]).toMatchObject({
+      query: "mail",
+      vaultID: "",
+    });
+    expect(outcomes).toHaveLength(0);
+    requests[3].request.resolve(success("all"));
+    await settle();
+    expect(outcomes).toHaveLength(1);
+    controller.selectVault("a");
+    controller.leave();
+    expect(controller.selectedVault).toBe("");
+  });
   test("starts an immediate empty search when entering each authorized view", async () => {
     jest.useFakeTimers();
     const state = setup();

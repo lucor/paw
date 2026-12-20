@@ -28,7 +28,7 @@ export type PopupSessionState =
  * PopupPresentation defines the visible copy and actions for a session state.
  */
 export type PopupPresentation = {
-  heading: string;
+  heading?: string;
   detail: string;
   error?: string;
   showConnect: boolean;
@@ -149,7 +149,6 @@ export function presentSessionState(
       };
     case "authorized":
       return {
-        heading: "Connected to Paw",
         detail: "",
         showConnect: false,
         showCheckStatus: false,

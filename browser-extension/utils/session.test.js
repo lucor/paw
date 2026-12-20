@@ -517,11 +517,18 @@ describe("AuthorizationSession", () => {
       params,
     });
     const result = {
+      vaults: [
+        {
+          id: "vault-1",
+          name: "Personal",
+          icon: "paw",
+          color: "none",
+        },
+      ],
       logins: [
         {
           vault_id: "vault-1",
           item_id: "item-1",
-          vault_name: "Personal",
           title: "Mailbox",
           subtitle: "me@example.test",
           urls: [
@@ -564,6 +571,7 @@ describe("AuthorizationSession", () => {
     const empty = session.search({});
     port.receive({
       result: {
+        vaults: [],
         logins: [],
         has_locked_vaults: true,
         theme: "system",
@@ -573,6 +581,7 @@ describe("AuthorizationSession", () => {
     await expect(empty).resolves.toMatchObject({
       kind: "success",
       result: {
+        vaults: [],
         logins: [],
         has_locked_vaults: true,
       },
@@ -657,6 +666,7 @@ describe("AuthorizationSession", () => {
     expect(port.disconnectCount).toBe(0);
     port.receive({
       result: {
+        vaults: [],
         logins: [],
         has_locked_vaults: false,
         theme: "system",
@@ -792,11 +802,18 @@ describe("AuthorizationSession", () => {
     });
     port.receive({
       result: {
+        vaults: [
+          {
+            id: "vault-1",
+            name: "Personal",
+            icon: "paw",
+            color: "none",
+          },
+        ],
         logins: [
           {
             vault_id: "vault-1",
             item_id: "item-1",
-            vault_name: "Personal",
             title: "Mailbox",
             urls: [
               "https://mail.example.test",
@@ -1028,6 +1045,7 @@ describe("internal session messages", () => {
     ).toBe(true);
     port.receive({
       result: {
+        vaults: [],
         logins: [],
         has_locked_vaults: false,
         theme: "system",
@@ -1038,6 +1056,7 @@ describe("internal session messages", () => {
     expect(respond).toHaveBeenCalledWith({
       kind: "success",
       result: {
+        vaults: [],
         logins: [],
         has_locked_vaults: false,
         theme: "system",
@@ -1104,6 +1123,7 @@ describe("internal session messages", () => {
       ).toBe(true);
       port.receive({
         result: {
+          vaults: [],
           logins: [],
           has_locked_vaults: false,
           theme: "system",

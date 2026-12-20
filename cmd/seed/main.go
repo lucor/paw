@@ -40,8 +40,43 @@ func seed(home string) error {
 	if err != nil {
 		return fmt.Errorf("create synthetic vault: %w", err)
 	}
-	if err := store.SetVaultBrowserIntegration(vault.Accounts[0].ID, true); err != nil {
-		return fmt.Errorf("enable browser integration: %w", err)
+	workAppearance := model.VaultAppearance{
+		Icon:  "briefcase-business",
+		Color: "green",
+	}
+	work, err := store.CreateVault("Work", masterPassword, workAppearance)
+	if err != nil {
+		return fmt.Errorf("create work vault: %w", err)
+	}
+	// The desktop menu follows storage order. Keep Work in the second row
+	// despite randomly generated IDs so the desktop driver can select it.
+	if storage.FormatVaultID(work.Accounts[0].ID) < storage.FormatVaultID(vault.Accounts[0].ID) {
+		work, vault = vault, work
+		if err := store.UpdateVaultIdentity(vault, "E2E", model.DefaultVaultAppearance()); err != nil {
+			return err
+		}
+		if err := store.UpdateVaultIdentity(work, "Work", workAppearance); err != nil {
+			return err
+		}
+	}
+	for _, v := range []*model.Vault{vault, work} {
+		if err := store.SetVaultBrowserIntegration(v.Accounts[0].ID, true); err != nil {
+			return fmt.Errorf("enable browser integration: %w", err)
+		}
+	}
+	for _, title := range []string{"Synthetic team", "Team calendar"} {
+		login, err := model.NewLogin(title, "team@example.invalid", "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
+		if err != nil {
+			return err
+		}
+		if title == "Synthetic team" {
+			if err := login.SetLoginWebsites([]string{"https://example.invalid/team"}); err != nil {
+				return err
+			}
+		}
+		if err := store.StoreItem(work, login); err != nil {
+			return err
+		}
 	}
 	item, err := model.NewLogin("Synthetic login", "synthetic@example.invalid", "synthetic-login-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	if err != nil {
@@ -50,11 +85,15 @@ func seed(home string) error {
 	if err := item.SetLoginWebsites([]string{"https://example.invalid/login"}); err != nil {
 		return fmt.Errorf("set synthetic login website: %w", err)
 	}
+	// Imported logins can retain HTTP URLs. Use one so Chromium can load the
+	// test destination over loopback without a certificate or external network.
+	item.Scope.URLs = append(item.Scope.URLs, "http://127.0.0.1:8787/login")
 	if err := store.StoreItem(vault, item); err != nil {
 		return fmt.Errorf("store synthetic login: %w", err)
 	}
 	if err := store.UpdateSettings(func(settings *model.Settings) error {
 		settings.AutoLock = model.AutoLockNever
+		settings.LastVaultID = vault.Accounts[0].ID
 		settings.FaviconDownloader.Disabled = true
 		return nil
 	}); err != nil {

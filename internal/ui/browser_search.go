@@ -40,11 +40,16 @@ func (a *app) searchBrowserForAgent(ctx context.Context, generation uint64, para
 // be the actual username. A matching origin changes result order; it does not
 // enable autofill.
 func (a *app) searchBrowser(ctx context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
-	result := browser.SearchResult{Logins: []browser.Login{}, Theme: a.settings.Theme}
+	result := browser.SearchResult{
+		Vaults: []browser.Vault{},
+		Logins: []browser.Login{},
+		Theme:  a.settings.Theme,
+	}
 	vaults, code := a.browserRequestState(ctx, generation)
 	if code != "" {
 		return browser.SearchResult{}, code
 	}
+	sortNames := make(map[string]string, len(vaults))
 	for _, info := range vaults {
 		if ctx.Err() != nil {
 			return browser.SearchResult{}, browserRequestContextCode(ctx)
@@ -57,6 +62,17 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 			result.HasLockedVaults = true
 			continue
 		}
+		appearance := model.NormalizeVaultAppearance(info.Appearance)
+		result.Vaults = append(result.Vaults, browser.Vault{
+			ID:    info.ID,
+			Name:  info.Name,
+			Icon:  appearance.Icon,
+			Color: appearance.Color,
+		})
+		if params.VaultID != "" && info.ID != params.VaultID {
+			continue
+		}
+		sortNames[info.ID] = strings.ToLower(info.Name)
 		vault, err := a.storage.ReadVault(info.ID, unlocked.Key())
 		if err != nil {
 			return browser.SearchResult{}, browser.CodeIntegrationUnavailable
@@ -78,11 +94,10 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 				return browser.SearchResult{}, browser.CodeIntegrationUnavailable
 			}
 			login := browser.Login{
-				VaultID:   info.ID,
-				ItemID:    item.ID,
-				VaultName: info.Name,
-				Title:     item.Title,
-				URLs:      []string{},
+				VaultID: info.ID,
+				ItemID:  item.ID,
+				Title:   item.Title,
+				URLs:    []string{},
 			}
 			if item.Subtitle != nil {
 				login.Subtitle = *item.Subtitle
@@ -109,7 +124,7 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 		if x, y := strings.ToLower(left.Title), strings.ToLower(right.Title); x != y {
 			return x < y
 		}
-		if x, y := strings.ToLower(left.VaultName), strings.ToLower(right.VaultName); x != y {
+		if x, y := sortNames[left.VaultID], sortNames[right.VaultID]; x != y {
 			return x < y
 		}
 		if left.VaultID != right.VaultID {

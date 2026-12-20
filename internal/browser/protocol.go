@@ -9,6 +9,8 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"time"
+
+	"go.lucor.dev/paw/internal/model"
 )
 
 const (
@@ -91,23 +93,32 @@ type LoginGetResult struct {
 // SearchParams holds an optional text query and the page URL. Matching origins
 // appear first, but other logins remain in the results.
 type SearchParams struct {
-	Query string `json:"query,omitempty"`
-	URL   string `json:"url,omitempty"`
+	VaultID string `json:"vault_id,omitempty"`
+	Query   string `json:"query,omitempty"`
+	URL     string `json:"url,omitempty"`
 }
 
 // SearchResult contains login summaries and current application state.
 type SearchResult struct {
+	Vaults          []Vault `json:"vaults"`
 	Logins          []Login `json:"logins"`
 	HasLockedVaults bool    `json:"has_locked_vaults"`
 	Theme           string  `json:"theme"`
 	Truncated       bool    `json:"truncated"`
 }
 
+// Vault describes an accessible vault without exposing local preferences.
+type Vault struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Icon  string `json:"icon"`
+	Color string `json:"color"`
+}
+
 // Login contains the fields used to choose a login. It contains no credentials.
 type Login struct {
 	VaultID       string   `json:"vault_id"`
 	ItemID        string   `json:"item_id"`
-	VaultName     string   `json:"vault_name"`
 	Title         string   `json:"title"`
 	Subtitle      string   `json:"subtitle,omitempty"`
 	URLs          []string `json:"urls"`
@@ -227,6 +238,9 @@ func DecodeSearchParams(request Request) (SearchParams, error) {
 			return SearchParams{}, ErrInvalidRequest
 		}
 	}
+	if _, present := fields["vault_id"]; present && params.VaultID == "" {
+		return SearchParams{}, ErrInvalidRequest
+	}
 	return params, nil
 }
 
@@ -311,7 +325,36 @@ func DecodeResponse(data []byte) (Response, error) {
 	if len(data) > MaxResponseSize || json.Unmarshal(data, &response, json.RejectUnknownMembers(true)) != nil || !response.valid() {
 		return Response{}, errors.New("invalid browser response")
 	}
+	if response.Result != nil && response.Result.Search != nil {
+		search := response.Result.Search
+		if search.Vaults == nil || search.Logins == nil {
+			return Response{}, errors.New("invalid browser search arrays")
+		}
+	}
 	return response, nil
+}
+
+func (s SearchResult) valid() bool {
+	if len(s.Logins) > MaxLoginResults {
+		return false
+	}
+	seen := make(map[string]bool, len(s.Vaults))
+	for _, vault := range s.Vaults {
+		appearance := model.VaultAppearance{
+			Icon:  vault.Icon,
+			Color: vault.Color,
+		}
+		if vault.ID == "" || seen[vault.ID] || vault.Name == "" || model.NormalizeVaultAppearance(appearance) != appearance {
+			return false
+		}
+		seen[vault.ID] = true
+	}
+	for _, login := range s.Logins {
+		if !seen[login.VaultID] {
+			return false
+		}
+	}
+	return true
 }
 
 // valid checks for one outcome and a known error code.
@@ -328,6 +371,9 @@ func (r Response) valid() bool {
 			count++
 		}
 		if r.Result.Search != nil {
+			if !r.Result.Search.valid() {
+				return false
+			}
 			count++
 		}
 		if r.Result.Get != nil {

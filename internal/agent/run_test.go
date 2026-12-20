@@ -128,7 +128,20 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 			if generation != guiGeneration.Load() {
 				return browser.SearchResult{}, browser.CodeAuthorizationRequired
 			}
-			return browser.SearchResult{Logins: []browser.Login{{Title: params.Query, URLs: []string{}}}, Theme: model.DefaultTheme}, ""
+			return browser.SearchResult{
+				Vaults: []browser.Vault{{
+					ID:    "v",
+					Name:  "Personal",
+					Icon:  "paw",
+					Color: "none",
+				}},
+				Logins: []browser.Login{{
+					VaultID: "v",
+					Title:   params.Query,
+					URLs:    []string{},
+				}},
+				Theme: model.DefaultTheme,
+			}, ""
 		},
 		GetLogin: func(_ context.Context, generation uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 			if generation != guiGeneration.Load() {

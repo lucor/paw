@@ -55,9 +55,16 @@ func TestCLIProcessHelper(t *testing.T) {
 				},
 				SearchBrowser: func(_ context.Context, _ uint64, params browser.SearchParams) (browser.SearchResult, string) {
 					return browser.SearchResult{
+						Vaults: []browser.Vault{{
+							ID:    "v",
+							Name:  "Personal",
+							Icon:  "paw",
+							Color: "none",
+						}},
 						Logins: []browser.Login{{
-							Title: params.Query,
-							URLs:  []string{},
+							VaultID: "v",
+							Title:   params.Query,
+							URLs:    []string{},
 						}},
 						Theme: model.DefaultTheme,
 					}, ""

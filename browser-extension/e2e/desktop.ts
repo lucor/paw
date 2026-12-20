@@ -38,6 +38,47 @@ export function pawHasFocus(): boolean {
   return focused.trim() === pawWindow();
 }
 
+/**
+ * selectWorkVault opens the second entry in the seeded desktop vault menu.
+ */
+export function selectWorkVault(): void {
+  const window = pawWindow();
+  command("xdotool", [
+    "mousemove",
+    "--window",
+    window,
+    "60",
+    "52",
+    "click",
+    "1",
+    "mousemove",
+    "--window",
+    window,
+    "60",
+    "150",
+    "click",
+    "1",
+  ]);
+}
+
+/**
+ * lockActiveVault chooses the last action in Paw's vault menu.
+ */
+export function lockActiveVault(): void {
+  command("xdotool", [
+    "mousemove",
+    "--window",
+    pawWindow(),
+    "378",
+    "52",
+    "click",
+    "1",
+    "key",
+    "Up",
+    "Return",
+  ]);
+}
+
 /** unlockSyntheticVault enters the synthetic password through Paw's real unlock screen. */
 export function unlockSyntheticVault(password: string): void {
   // Paw starts with More focused, so one Tab moves to the password entry.

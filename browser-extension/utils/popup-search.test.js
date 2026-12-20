@@ -11,12 +11,12 @@ import {
   searchEmptyMessage,
   searchFailureMessage,
   searchTheme,
+  vaultPresentation,
 } from "./popup-search.ts";
 
 const login = (title, matches_origin, extra = {}) => ({
   vault_id: "private-vault-id",
   item_id: "private-item-id",
-  vault_name: "Personal",
   title,
   urls: [],
   matches_origin,
@@ -24,6 +24,14 @@ const login = (title, matches_origin, extra = {}) => ({
 });
 
 const result = (logins = [], extra = {}) => ({
+  vaults: [
+    {
+      id: "private-vault-id",
+      name: "Personal",
+      icon: "paw",
+      color: "none",
+    },
+  ],
   logins,
   has_locked_vaults: false,
   theme: "system",
@@ -32,6 +40,55 @@ const result = (logins = [], extra = {}) => ({
 });
 
 describe("popup search presentation", () => {
+  test("shows a single header or a selector and only annotates rows across vaults", () => {
+    const [first] = result().vaults;
+    const second = {
+      ...first,
+      id: "second",
+      icon: "house",
+    };
+    const single = vaultPresentation(
+      [
+        first,
+      ],
+      "",
+    );
+    expect(single.header).toEqual(first);
+    expect(single.options).toHaveLength(0);
+    expect(single.rows.size).toBe(0);
+    const both = [
+      first,
+      second,
+    ];
+    const all = vaultPresentation(both, "");
+    expect(all.header).toEqual({
+      id: "",
+      name: "All vaults",
+      icon: "vault",
+      color: "none",
+    });
+    expect(all.options).toEqual([
+      all.header,
+      ...both,
+    ]);
+    expect(all.rows.get(first.id)).toEqual(first);
+    expect(all.rows.get(second.id)).toEqual(second);
+    const filtered = vaultPresentation(both, second.id);
+    expect(filtered.header).toEqual(second);
+    expect(filtered.options).toEqual(all.options);
+    expect(filtered.rows.size).toBe(0);
+    expect(vaultPresentation([], "").header).toBeUndefined();
+    expect(vaultPresentation(both, "unavailable")).toEqual(all);
+    expect(
+      vaultPresentation(
+        [
+          first,
+        ],
+        second.id,
+      ),
+    ).toEqual(single);
+  });
+
   test("filters navigable websites and preserves valid destinations in order", () => {
     const destinations = [
       "https://example.com/path?query=value#section",

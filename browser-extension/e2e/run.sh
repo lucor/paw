@@ -15,9 +15,7 @@ cleanup() {
     fi
     docker rm -f "$container_name" >/dev/null 2>&1 || true
   fi
-  if [ "$status" -eq 0 ]; then
-    rm -rf "$artifact_dir"
-  else
+  if [ "$status" -ne 0 ]; then
     printf 'E2E diagnostics are in %s\n' "$artifact_dir" >&2
   fi
   exit "$status"
@@ -42,5 +40,15 @@ set -e
 container_status="$(docker wait "$container_name")"
 if [ "$container_status" -ne 0 ]; then
   exit "$container_status"
+fi
+if [ "$start_status" -eq 0 ]; then
+  docker cp "$container_name:/artifacts/popup-disconnected.png" "$artifact_dir"
+  docker cp "$container_name:/artifacts/popup-authorizing.png" "$artifact_dir"
+  for view in popup popup-multi popup-selected popup-long popup-long-selected; do
+    for theme in light dark; do
+      docker cp "$container_name:/artifacts/$view-$theme.png" "$artifact_dir"
+    done
+  done
+  printf 'Popup screenshots are in %s\n' "$artifact_dir"
 fi
 exit "$start_status"

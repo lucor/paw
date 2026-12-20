@@ -51,10 +51,18 @@ describe("popup session presentation", () => {
         false,
       ),
     ).toMatchObject({
-      heading: "Connected to Paw",
+      detail: "",
       showDisconnect: true,
       showConnect: false,
     });
+    expect(
+      presentSessionState(
+        {
+          status: "authorized",
+        },
+        false,
+      ).heading,
+    ).toBeUndefined();
   });
 
   test("maps backend and transport failures to actionable safe messages", () => {

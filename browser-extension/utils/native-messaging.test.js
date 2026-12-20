@@ -39,6 +39,7 @@ const authorized = {
 };
 const searchResult = {
   result: {
+    vaults: [],
     logins: [],
     has_locked_vaults: false,
     theme: "system",

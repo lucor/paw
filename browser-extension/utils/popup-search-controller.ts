@@ -13,12 +13,16 @@ export class PopupSearchController {
   private lifecycle = 0;
   private revision = 0;
   private query = "";
+  private vaultID = "";
   private ready = false;
   private inFlight = false;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    private readonly search: (query: string) => Promise<SearchOutcome>,
+    private readonly search: (
+      query: string,
+      vaultID: string,
+    ) => Promise<SearchOutcome>,
     private readonly onSearching: (query: string) => void,
     private readonly onOutcome: (
       outcome: SearchOutcome,
@@ -60,6 +64,22 @@ export class PopupSearchController {
   }
 
   /**
+   * selectedVault returns the popup's filter or an empty string for all vaults.
+   */
+  get selectedVault(): string {
+    return this.vaultID;
+  }
+
+  /**
+   * selectVault immediately searches the chosen vault with the latest query.
+   */
+  selectVault(id: string): void {
+    if (!this.active) return;
+    this.vaultID = id;
+    this.retry();
+  }
+
+  /**
    * retry sends the current query immediately without waiting for debounce.
    */
   retry(): void {
@@ -80,6 +100,7 @@ export class PopupSearchController {
     this.lifecycle += 1;
     this.revision += 1;
     this.query = "";
+    this.vaultID = "";
     this.ready = false;
     this.clearDebounce();
   }
@@ -101,7 +122,7 @@ export class PopupSearchController {
     const revision = this.revision;
     const query = this.query;
     this.onSearching(query);
-    void this.search(query).then(
+    void this.search(query, this.vaultID).then(
       (outcome) => {
         this.finishRequest(lifecycle, revision, outcome);
       },
@@ -119,6 +140,15 @@ export class PopupSearchController {
     this.inFlight = false;
     if (this.active && lifecycle === this.lifecycle) {
       const currentQuery = revision === this.revision;
+      if (currentQuery && outcome.kind === "success" && this.vaultID) {
+        const vaults = outcome.result.vaults;
+        if (!vaults.some((vault) => vault.id === this.vaultID)) {
+          this.selectVault("");
+          return;
+        }
+        // A sole remaining vault already accounts for all results.
+        if (vaults.length === 1) this.vaultID = "";
+      }
       // Session loss belongs to the current popup lifecycle even if its query
       // became obsolete while the background request was pending.
       if (

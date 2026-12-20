@@ -51,6 +51,20 @@ const fill = {
 
 function searchResult(logins = []) {
   return {
+    vaults: [
+      {
+        id: "v",
+        name: "Personal",
+        icon: "paw",
+        color: "none",
+      },
+      {
+        id: "vault",
+        name: "Personal",
+        icon: "paw",
+        color: "none",
+      },
+    ],
     logins,
     has_locked_vaults: false,
     theme: "future-theme",
@@ -59,6 +73,120 @@ function searchResult(logins = []) {
 }
 
 describe("outgoing browser protocol", () => {
+  test("accepts only nonempty vault filters and consistent complete catalogs", () => {
+    const selected = {
+      ...search,
+      params: {
+        vault_id: "v",
+      },
+    };
+    expect(validateRequest(selected)).toBe(true);
+    for (const vault_id of [
+      "",
+      null,
+      2,
+    ]) {
+      expect(
+        validateRequest({
+          ...search,
+          params: {
+            vault_id,
+          },
+        }),
+      ).toBe(false);
+    }
+    const result = searchResult();
+    const [vault] = result.vaults;
+    expect(
+      decodeResponse(selected, {
+        result,
+      }),
+    ).toEqual({
+      result,
+    });
+    for (const vaults of [
+      undefined,
+      null,
+      [
+        vault,
+        vault,
+      ],
+      [
+        {
+          ...vault,
+          id: "",
+        },
+      ],
+      [
+        {
+          ...vault,
+          icon: "../paw",
+        },
+      ],
+      [
+        {
+          ...vault,
+          color: "toString",
+        },
+      ],
+      [
+        {
+          ...vault,
+          extra: true,
+        },
+      ],
+      [
+        {
+          ...vault,
+          name: "é".repeat(262144),
+        },
+      ],
+    ]) {
+      expect(() =>
+        decodeResponse(search, {
+          result: {
+            ...result,
+            vaults,
+          },
+        }),
+      ).toThrow();
+    }
+    const login = {
+      vault_id: "v",
+      item_id: "i",
+      title: "Mail",
+      urls: [],
+      matches_origin: false,
+    };
+    for (const invalid of [
+      {
+        ...login,
+        vault_id: "absent",
+      },
+      {
+        ...login,
+        vault_name: "Personal",
+      },
+    ]) {
+      expect(() =>
+        decodeResponse(search, {
+          result: searchResult([
+            invalid,
+          ]),
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      decodeResponse(selected, {
+        result: searchResult([
+          {
+            ...login,
+            vault_id: "vault",
+          },
+        ]),
+      }),
+    ).toThrow();
+  });
   test("accepts authorization, search, copy, and fill requests", () => {
     for (const request of [
       authorize,
@@ -289,7 +417,6 @@ describe("incoming browser protocol", () => {
     const summary = {
       vault_id: "vault",
       item_id: "item",
-      vault_name: "Personal",
       title: "Login",
       subtitle: "Work",
       urls: [],
@@ -322,7 +449,6 @@ describe("incoming browser protocol", () => {
     const summary = {
       vault_id: "v",
       item_id: "i",
-      vault_name: "V",
       title: "T",
       urls: [],
       matches_origin: false,
@@ -390,7 +516,6 @@ describe("incoming browser protocol", () => {
     const summary = {
       vault_id: "v",
       item_id: "i",
-      vault_name: "V",
       title: "T",
       urls: [],
       matches_origin: false,
@@ -574,6 +699,7 @@ describe("incoming browser protocol", () => {
       },
       {
         result: {
+          vaults: [],
           logins: [],
           has_locked_vaults: false,
           theme: "dark",

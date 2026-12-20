@@ -6,6 +6,7 @@ import {
   type LoginSummary,
   PROTOCOL_ERROR_CODES,
   type SearchResult,
+  type SearchVault,
 } from "./browser-protocol.ts";
 import type { NativeMessagingErrorCode } from "./native-messaging.ts";
 import { isPopupSessionState } from "./popup-presentation.ts";
@@ -107,6 +108,38 @@ function isNativeMessagingErrorCode(
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const allVaults: SearchVault = {
+  id: "",
+  name: "All vaults",
+  icon: "vault",
+  color: "none",
+};
+
+/**
+ * vaultPresentation resolves the header and row metadata by ID, since
+ * different vaults can share a display name.
+ */
+export function vaultPresentation(vaults: SearchVault[], selected: string) {
+  const options =
+    vaults.length > 1
+      ? [
+          allVaults,
+          ...vaults,
+        ]
+      : [];
+  const header =
+    options.find((vault) => vault.id === selected) ?? options[0] ?? vaults[0];
+  const rows = new Map<string, SearchVault>();
+  if (header === allVaults) {
+    for (const vault of vaults) rows.set(vault.id, vault);
+  }
+  return {
+    header,
+    options,
+    rows,
+  };
 }
 
 /**

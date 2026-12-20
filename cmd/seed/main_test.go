@@ -24,7 +24,16 @@ func TestSeedCreatesSyntheticData(t *testing.T) {
 
 	vaults, err := store.Vaults()
 	require.NoError(t, err)
-	require.Len(t, vaults, 1)
+	require.Len(t, vaults, 2)
+	require.Equal(t, "Work", vaults[1].Name)
+	require.True(t, vaults[1].BrowserIntegrationEnabled)
+	require.Equal(t, "briefcase-business", vaults[1].Appearance.Icon)
+	require.Equal(t, "green", vaults[1].Appearance.Color)
+	workKey, err := store.LoadVaultKey(vaults[1].ID, masterPassword)
+	require.NoError(t, err)
+	work, err := store.ReadVault(vaults[1].ID, workKey)
+	require.NoError(t, err)
+	require.Len(t, work.Accounts[0].Items, 2)
 	require.Equal(t, "E2E", vaults[0].Name)
 	require.True(t, vaults[0].BrowserIntegrationEnabled)
 
@@ -38,7 +47,10 @@ func TestSeedCreatesSyntheticData(t *testing.T) {
 	item, err := store.LoadItem(vault, vault.Accounts[0].Items[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, "Synthetic login", item.Title)
-	require.Equal(t, []string{"https://example.invalid/login"}, item.Scope.URLs)
+	require.Equal(t, []string{
+		"https://example.invalid/login",
+		"http://127.0.0.1:8787/login",
+	}, item.Scope.URLs)
 	auth, _, err := item.BasicAuth()
 	require.NoError(t, err)
 	require.Equal(t, "synthetic@example.invalid", auth.Username.Value)
@@ -51,6 +63,7 @@ func TestSeedCreatesSyntheticData(t *testing.T) {
 	require.True(t, settings.FaviconDownloader.Disabled)
 	require.Equal(t, defaults.Theme, settings.Theme)
 	require.Equal(t, defaults.StartupVault, settings.StartupVault)
+	require.Equal(t, vaults[0].ID, settings.LastVaultID)
 	require.Equal(t, defaults.Password, settings.Password)
 }
 

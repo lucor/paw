@@ -5,11 +5,36 @@
  * Paw's TypeScript browser wire protocol follows the authoritative Go contract.
  */
 
+import { iconPalette } from "./icon-palette.ts";
+
+const vaultIcons = [
+  "paw",
+  "vault",
+  "briefcase-business",
+  "house",
+  "archive",
+  "shield",
+  "folder",
+  "key-round",
+  "laptop",
+] as const;
+
+/**
+ * SearchVault describes one unlocked vault available to this connection.
+ */
+export type SearchVault = {
+  id: string;
+  name: string;
+  icon: (typeof vaultIcons)[number];
+  color: "none" | keyof typeof iconPalette;
+};
+
 /**
  * MAX_REQUEST_SIZE defines the 4,096-byte limit for serialized outgoing
  * requests, measured as UTF-8.
  */
 export const MAX_REQUEST_SIZE = 4096;
+const MAX_RESPONSE_SIZE = 512 * 1024;
 /**
  * MAX_LOGIN_RESULTS defines the maximum of 100 ordered login summaries in a
  * search response.
@@ -88,6 +113,7 @@ export type SearchRequest = {
   action: typeof ACTION_LOGIN_SEARCH;
   params: {
     query?: string;
+    vault_id?: string;
     url?: string;
   };
 };
@@ -152,7 +178,6 @@ export type Favicon = {
 export type LoginSummary = {
   vault_id: string;
   item_id: string;
-  vault_name: string;
   title: string;
   subtitle?: string;
   urls: string[];
@@ -166,6 +191,7 @@ export type LoginSummary = {
  * values.
  */
 export type SearchResult = {
+  vaults: SearchVault[];
   logins: LoginSummary[];
   has_locked_vaults: boolean;
   theme: string;
@@ -316,7 +342,6 @@ function validLoginSummary(value: unknown): value is LoginSummary {
     !hasOnlyKeys(value, [
       "vault_id",
       "item_id",
-      "vault_name",
       "title",
       "subtitle",
       "urls",
@@ -329,7 +354,6 @@ function validLoginSummary(value: unknown): value is LoginSummary {
   if (
     typeof value.vault_id !== "string" ||
     typeof value.item_id !== "string" ||
-    typeof value.vault_name !== "string" ||
     typeof value.title !== "string" ||
     ("subtitle" in value && typeof value.subtitle !== "string") ||
     !isStringArray(value.urls) ||
@@ -349,6 +373,7 @@ export function isSearchResult(value: unknown): value is SearchResult {
   if (
     !isObject(value) ||
     !hasOnlyKeys(value, [
+      "vaults",
       "logins",
       "has_locked_vaults",
       "theme",
@@ -357,13 +382,41 @@ export function isSearchResult(value: unknown): value is SearchResult {
   ) {
     return false;
   }
+  if (!Array.isArray(value.vaults)) return false;
+  const ids = new Set<string>();
+  for (const vault of value.vaults) {
+    if (
+      !isObject(vault) ||
+      !hasOnlyKeys(vault, [
+        "id",
+        "name",
+        "icon",
+        "color",
+      ]) ||
+      typeof vault.id !== "string" ||
+      !vault.id ||
+      ids.has(vault.id) ||
+      typeof vault.name !== "string" ||
+      !vault.name ||
+      !vaultIcons.some((icon) => icon === vault.icon) ||
+      typeof vault.color !== "string" ||
+      (vault.color !== "none" && !Object.hasOwn(iconPalette, vault.color))
+    )
+      return false;
+    ids.add(vault.id);
+  }
   return (
     Array.isArray(value.logins) &&
     value.logins.length <= MAX_LOGIN_RESULTS &&
-    isDenseLoginSummaryArray(value.logins) &&
+    isDenseLoginSummaryArray(value.logins, ids) &&
     typeof value.has_locked_vaults === "boolean" &&
     typeof value.theme === "string" &&
-    typeof value.truncated === "boolean"
+    typeof value.truncated === "boolean" &&
+    new TextEncoder().encode(
+      JSON.stringify({
+        result: value,
+      }),
+    ).length <= MAX_RESPONSE_SIZE
   );
 }
 
@@ -371,9 +424,17 @@ export function isSearchResult(value: unknown): value is SearchResult {
  * isDenseLoginSummaryArray reports whether each array slot contains a valid
  * summary.
  */
-function isDenseLoginSummaryArray(value: unknown[]): value is LoginSummary[] {
+function isDenseLoginSummaryArray(
+  value: unknown[],
+  ids: Set<string>,
+): value is LoginSummary[] {
   for (let index = 0; index < value.length; index += 1) {
-    if (!(index in value) || !validLoginSummary(value[index])) {
+    const login = value[index];
+    if (
+      !(index in value) ||
+      !validLoginSummary(login) ||
+      !ids.has(login.vault_id)
+    ) {
       return false;
     }
   }
@@ -427,8 +488,12 @@ export function validateRequest(value: unknown): value is BrowserRequest {
     return (
       hasOnlyKeys(value.params, [
         "query",
+        "vault_id",
         "url",
       ]) &&
+      (!("vault_id" in value.params) ||
+        (typeof value.params.vault_id === "string" &&
+          value.params.vault_id.length > 0)) &&
       (!("query" in value.params) || typeof value.params.query === "string") &&
       (!("url" in value.params) || typeof value.params.url === "string")
     );
@@ -531,7 +596,13 @@ export function decodeResponse(
       };
     }
   } else if (request.action === ACTION_LOGIN_SEARCH) {
-    if (isSearchResult(result)) {
+    if (
+      isSearchResult(result) &&
+      (!request.params.vault_id ||
+        result.logins.every(
+          (login) => login.vault_id === request.params.vault_id,
+        ))
+    ) {
       return {
         result,
       };

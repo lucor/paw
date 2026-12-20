@@ -49,11 +49,14 @@ func TestBrowserSearchSurvivesEligibleVaultLock(t *testing.T) {
 	result, code := application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
 	require.Empty(t, code)
 	require.Empty(t, result.Logins)
+	require.Empty(t, result.Vaults)
 	require.True(t, result.HasLockedVaults)
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(secondID, true))
 	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
 	require.Empty(t, code)
 	require.Len(t, result.Logins, 1)
+	require.Len(t, result.Vaults, 1)
+	require.Equal(t, secondID, result.Vaults[0].ID)
 	require.Equal(t, item.ID, result.Logins[0].ItemID)
 	fyne.DoAndWait(func() { application.removeUnlockedVault(secondID) })
 	_, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
@@ -227,12 +230,84 @@ func TestBrowserSearchOrdersEqualTitlesByVault(t *testing.T) {
 	require.Empty(t, code)
 	require.Len(t, result.Logins, 3)
 	slices.Sort(currentIDs)
-	require.Equal(t, "Current", result.Logins[0].VaultName)
-	require.Equal(t, "Current", result.Logins[1].VaultName)
+	require.Equal(t, current.Accounts[0].ID, result.Logins[0].VaultID)
+	require.Equal(t, current.Accounts[0].ID, result.Logins[1].VaultID)
 	require.Equal(t, currentIDs[0], result.Logins[0].ItemID)
 	require.Equal(t, currentIDs[1], result.Logins[1].ItemID)
-	require.Equal(t, "Target", result.Logins[2].VaultName)
+	require.Equal(t, target.Accounts[0].ID, result.Logins[2].VaultID)
 	require.False(t, result.HasLockedVaults)
+}
+
+func TestBrowserSearchVaultCatalog(t *testing.T) {
+	application, first, second, _ := newAgentUnlockTestApp(t)
+	firstID := first.Accounts[0].ID
+	secondID := second.Accounts[0].ID
+	require.NoError(t, application.storage.UpdateVaultIdentity(first, "Shared", model.VaultAppearance{
+		Icon:  "unknown",
+		Color: "blue",
+	}))
+	require.NoError(t, application.storage.UpdateVaultIdentity(second, "Shared", model.VaultAppearance{
+		Icon:  "house",
+		Color: "unknown",
+	}))
+	for _, id := range []string{firstID, secondID} {
+		require.NoError(t, application.storage.SetVaultBrowserIntegration(id, true))
+	}
+	fyne.DoAndWait(func() {
+		application.browserGeneration = 1
+		application.unlockedVault[secondID] = second
+	})
+	ctx := t.Context()
+	empty, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "absent"})
+	require.Empty(t, code)
+	require.Empty(t, empty.Logins)
+	require.ElementsMatch(t, []browser.Vault{
+		{
+			ID:    firstID,
+			Name:  "Shared",
+			Icon:  "paw",
+			Color: "blue",
+		},
+		{
+			ID:    secondID,
+			Name:  "Shared",
+			Icon:  "house",
+			Color: "none",
+		},
+	}, empty.Vaults)
+	for i := 0; i <= browser.MaxLoginResults; i++ {
+		vault := first
+		if i == browser.MaxLoginResults {
+			vault = second
+		}
+		item, err := model.NewLogin(fmt.Sprintf("Login %03d", i), "", "", model.PasswordSettings{Mode: paw.CustomPassword})
+		require.NoError(t, err)
+		require.NoError(t, application.storage.StoreItem(vault, item))
+	}
+	for _, id := range []string{"", secondID, "unavailable"} {
+		result, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{
+			Query:   "login",
+			VaultID: id,
+		})
+		require.Empty(t, code)
+		data, err := browser.EncodeSearch(result)
+		require.NoError(t, err)
+		reply, err := browser.DecodeResponse(data)
+		require.NoError(t, err)
+		search := reply.Result.Search
+		require.Equal(t, empty.Vaults, search.Vaults)
+		require.Equal(t, id == "", search.Truncated)
+		switch id {
+		case "":
+			require.Len(t, search.Logins, browser.MaxLoginResults)
+			require.Equal(t, firstID, search.Logins[browser.MaxLoginResults-1].VaultID)
+		case secondID:
+			require.Len(t, search.Logins, 1)
+			require.Equal(t, secondID, search.Logins[0].VaultID)
+		default:
+			require.Empty(t, search.Logins)
+		}
+	}
 }
 
 // TestBrowserSearchReadsCurrentSummaries checks filters, order, and CLI edits.

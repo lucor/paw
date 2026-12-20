@@ -6,7 +6,10 @@ import type {
   LoginSummary,
   SearchRequest,
   SearchResult,
+  SearchVault,
 } from "../../utils/browser-protocol.ts";
+import { iconPalette } from "../../utils/icon-palette.ts";
+import { loginIconPresentation } from "../../utils/popup-login-icon.ts";
 import {
   isPopupSessionState,
   type PopupSessionState,
@@ -14,13 +17,13 @@ import {
 } from "../../utils/popup-presentation.ts";
 import {
   extractPageOrigin,
-  faviconDataURL,
   groupSearchResults,
   isPopupSearchOutcome,
   navigableWebsites,
   searchEmptyMessage,
   searchFailureMessage,
   searchTheme,
+  vaultPresentation,
 } from "../../utils/popup-search.ts";
 import { PopupSearchController } from "../../utils/popup-search-controller.ts";
 import type { SessionMessage } from "../../utils/session-messages.ts";
@@ -47,12 +50,17 @@ function getElement<T extends HTMLElement>(
 }
 
 const heading = getElement("connection-heading", HTMLElement);
+const connectionView = getElement("connection-view", HTMLElement);
 const detail = getElement("connection-detail", HTMLElement);
 const connectionError = getElement("connection-error", HTMLElement);
 const connectButton = getElement("connect-button", HTMLButtonElement);
 const checkButton = getElement("check-button", HTMLButtonElement);
 const disconnectButton = getElement("disconnect-button", HTMLButtonElement);
 const authorizedView = getElement("authorized-view", HTMLElement);
+const vaultSelect = getElement("vault-select", HTMLSelectElement);
+const brand = getElement("brand", HTMLElement);
+const vaultHeader = getElement("vault-header", HTMLElement);
+const vaultLabel = getElement("vault-label", HTMLElement);
 const searchInput = getElement("search-input", HTMLInputElement);
 const searchStatus = getElement("search-status", HTMLElement);
 const searchError = getElement("search-error", HTMLElement);
@@ -64,6 +72,7 @@ const results = getElement("results", HTMLElement);
 let commandInFlight = false;
 let authorizedViewActive = false;
 let currentQuery = "";
+let currentVaults: SearchVault[] = [];
 let pageOrigin: string | undefined;
 
 const pageOriginPromise = Promise.resolve()
@@ -108,6 +117,7 @@ function setCommandsDisabled(disabled: boolean): void {
 
 function renderCommunicationFailure(): void {
   leaveAuthorizedView();
+  connectionView.hidden = false;
   heading.textContent = "Connection status unavailable";
   detail.textContent =
     "Check your connection to Paw, then check the status again.";
@@ -126,8 +136,6 @@ function enterAuthorizedView(): void {
   }
   authorizedViewActive = true;
   authorizedView.hidden = false;
-  connectionError.hidden = true;
-  connectionError.textContent = "";
   resetTheme();
   clearSearchData();
   searchInput.focus();
@@ -141,6 +149,7 @@ function leaveAuthorizedView(): void {
   }
   authorizedViewActive = false;
   searchController.leave();
+  renderVaults([]);
   searchInput.value = "";
   currentQuery = "";
   searchStatus.textContent = "";
@@ -154,7 +163,8 @@ function renderSessionState(
   localCommandInFlight: boolean,
 ): void {
   const view = presentSessionState(state, localCommandInFlight);
-  heading.textContent = view.heading;
+  connectionView.hidden = view.heading === undefined;
+  heading.textContent = view.heading ?? "";
   detail.textContent = view.detail;
   connectionError.textContent = view.error ?? "";
   connectionError.hidden = view.error === undefined;
@@ -179,9 +189,10 @@ async function sendCommand(
   return response;
 }
 
-async function sendSearch(query: string) {
+async function sendSearch(query: string, vaultID: string) {
   const searchOrigin = await pageOriginPromise;
   const params: SearchRequest["params"] = {};
+  if (vaultID) params.vault_id = vaultID;
   if (query.length > 0) {
     params.query = query;
   }
@@ -198,105 +209,165 @@ async function sendSearch(query: string) {
   return response;
 }
 
-function createLoginRow(login: LoginSummary): HTMLLIElement {
-  const row = document.createElement("li");
-  row.className = "login-row";
+function createLoginIcon(login: LoginSummary): HTMLSpanElement {
   const iconFrame = document.createElement("span");
-  iconFrame.className = "login-icon-frame fallback-visible";
-  const lightIcon = document.createElement("img");
-  lightIcon.className = "login-icon login-icon-fallback login-icon-light";
-  lightIcon.alt = "";
-  lightIcon.src = "/icons/lucide/light/globe.png";
-  const darkIcon = document.createElement("img");
-  darkIcon.className = "login-icon login-icon-fallback login-icon-dark";
-  darkIcon.alt = "";
-  darkIcon.src = "/icons/lucide/dark/globe.png";
-  iconFrame.append(lightIcon, darkIcon);
-  if (login.favicon) {
+  iconFrame.className = "login-icon-frame";
+  iconFrame.setAttribute("aria-hidden", "true");
+  const { favicon: source, initial } = loginIconPresentation(login);
+  const fallback = document.createElement("span");
+  if (initial) {
+    iconFrame.classList.add("login-initial");
+    iconFrame.style.setProperty("--initial-light", initial.colors.light);
+    iconFrame.style.setProperty("--initial-dark", initial.colors.dark);
+    fallback.textContent = initial.letter;
+  } else {
+    fallback.append(createThemedIcon("globe"));
+  }
+  iconFrame.append(fallback);
+  if (source) {
     const favicon = document.createElement("img");
     favicon.className = "login-icon login-favicon";
     favicon.alt = "";
+    favicon.hidden = true;
     favicon.addEventListener(
       "load",
-      () => iconFrame.classList.remove("fallback-visible"),
-      {
-        once: true,
+      () => {
+        fallback.hidden = true;
+        favicon.hidden = false;
+        iconFrame.classList.add("has-favicon");
       },
-    );
-    favicon.addEventListener(
-      "error",
-      () => iconFrame.classList.add("fallback-visible"),
       {
         once: true,
       },
     );
     iconFrame.append(favicon);
-    favicon.src = faviconDataURL(login.favicon) ?? "";
+    favicon.src = source;
   }
+  return iconFrame;
+}
 
+function vaultBadge(vault: SearchVault, compact = false): HTMLSpanElement {
+  const badge = document.createElement("span");
+  badge.className = "vault-badge";
+  const icon = createThemedIcon(vault.icon);
+  icon.classList.add("vault-icon");
+  if (vault.color !== "none") {
+    const colors = iconPalette[vault.color];
+    icon.style.backgroundColor = `light-dark(${colors.light}, ${colors.dark})`;
+  }
+  const name = document.createElement("span");
+  name.className = "vault-name";
+  name.textContent = vault.name;
+  badge.title = vault.name;
+  if (compact) {
+    badge.classList.add("compact");
+    badge.tabIndex = 0;
+    badge.setAttribute("role", "img");
+    badge.setAttribute("aria-label", vault.name);
+  }
+  badge.append(icon, name);
+  return badge;
+}
+
+function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
+  const { header, options, rows } = vaultPresentation(
+    vaults,
+    searchController.selectedVault,
+  );
+  brand.hidden = !!header;
+  vaultHeader.hidden = !header;
+  vaultLabel.replaceChildren();
+  if (header) vaultLabel.append(vaultBadge(header));
+  vaultSelect.hidden = options.length === 0;
+  vaultLabel.setAttribute("aria-hidden", String(!vaultSelect.hidden));
+  vaultSelect.title = header?.name ?? "";
+  if (vaults !== currentVaults) {
+    currentVaults = vaults;
+    vaultSelect.replaceChildren();
+    for (const vault of options) {
+      vaultSelect.append(new Option(vault.name, vault.id));
+    }
+  }
+  vaultSelect.value = header?.id ?? "";
+  return rows;
+}
+
+function createLoginRow(
+  login: LoginSummary,
+  vault?: SearchVault,
+): HTMLLIElement {
+  const row = document.createElement("li");
+  row.className = "login-row";
   const copy = document.createElement("div");
   copy.className = "login-copy";
   const title = document.createElement("div");
   title.className = "login-title";
   title.textContent = login.title;
-  copy.append(title);
+  title.title = login.title;
+  const firstLine = document.createElement("div");
+  firstLine.className = "login-heading";
+  firstLine.append(title);
+  if (vault)
+    firstLine.append(vaultBadge(vault, !pageOrigin || !login.matches_origin));
+  copy.append(firstLine);
   if (login.subtitle) {
     const subtitle = document.createElement("div");
     subtitle.className = "login-subtitle";
     subtitle.textContent = login.subtitle;
+    subtitle.title = login.subtitle;
     copy.append(subtitle);
   }
-  const vault = document.createElement("div");
-  vault.className = "login-vault";
-  vault.textContent = login.vault_name;
-  copy.append(vault);
-  row.append(iconFrame, copy);
+  row.append(createLoginIcon(login), copy);
 
   const websites = navigableWebsites(login.urls);
   if (websites.length > 0) {
-    const actions = document.createElement("div");
-    actions.className = "login-website-actions";
     const status = document.createElement("span");
     status.className = "website-action-error";
     status.setAttribute("role", "status");
     status.hidden = true;
     const [website] = websites;
     if (websites.length === 1 && website !== undefined) {
-      actions.append(createWebsiteButton(website, login.title, false, status));
+      row.append(createWebsiteButton(website, login.title, false, status));
     } else {
-      const choices = document.createElement("details");
-      choices.className = "website-choices";
-      const summary = document.createElement("summary");
-      summary.setAttribute("aria-label", `Open websites for ${login.title}`);
-      summary.append(createExternalLinkIcon());
-      choices.append(summary);
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "website-action";
+      toggle.title = "Choose website";
+      toggle.setAttribute("aria-label", `Open websites for ${login.title}`);
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.append(createThemedIcon("external-link"));
       const destinations = document.createElement("div");
       destinations.className = "website-destinations";
+      destinations.hidden = true;
       for (const website of websites) {
         destinations.append(
           createWebsiteButton(website, login.title, true, status),
         );
       }
-      choices.append(destinations);
-      actions.append(choices);
+      toggle.addEventListener("click", () => {
+        destinations.hidden = !destinations.hidden;
+        toggle.setAttribute("aria-expanded", String(!destinations.hidden));
+      });
+      row.append(toggle, destinations);
     }
-    actions.append(status);
-    row.append(actions);
+    row.append(status);
   }
   return row;
 }
 
-function createExternalLinkIcon(): HTMLSpanElement {
+function createThemedIcon(
+  name: "external-link" | "globe" | SearchVault["icon"],
+): HTMLSpanElement {
   const icon = document.createElement("img");
-  icon.className = "website-action-icon website-icon-light";
+  icon.className = "themed-icon-light";
   icon.alt = "";
-  icon.src = "/icons/lucide/light/external-link.png";
+  icon.src = `/icons/lucide/light/${name}.png`;
   const darkIcon = document.createElement("img");
-  darkIcon.className = "website-action-icon website-icon-dark";
+  darkIcon.className = "themed-icon-dark";
   darkIcon.alt = "";
-  darkIcon.src = "/icons/lucide/dark/external-link.png";
+  darkIcon.src = `/icons/lucide/dark/${name}.png`;
   const wrapper = document.createElement("span");
-  wrapper.className = "website-action-icons";
+  wrapper.className = "themed-icon";
   wrapper.setAttribute("aria-hidden", "true");
   wrapper.append(icon, darkIcon);
   return wrapper;
@@ -312,7 +383,8 @@ function createWebsiteButton(
   button.className = "website-action";
   button.type = "button";
   button.setAttribute("aria-label", `Open website for ${title}: ${website}`);
-  button.append(createExternalLinkIcon());
+  button.title = website;
+  button.append(createThemedIcon("external-link"));
   if (showDestination) {
     const label = document.createElement("span");
     label.textContent = website;
@@ -340,6 +412,7 @@ function renderSearchResult(
 ): void {
   clearSearchData();
   applyTheme(result.theme);
+  const rowVaults = renderVaults(result.vaults);
   lockedNotice.hidden = !result.has_locked_vaults;
   truncatedNotice.hidden = !result.truncated;
   const groups = groupSearchResults(result, pageOrigin);
@@ -354,7 +427,7 @@ function renderSearchResult(
     const list = document.createElement("ul");
     list.className = "login-list";
     for (const login of group.logins) {
-      list.append(createLoginRow(login));
+      list.append(createLoginRow(login, rowVaults.get(login.vault_id)));
     }
     section.append(list);
     results.append(section);
@@ -365,6 +438,8 @@ function renderSearchResult(
 const searchController = new PopupSearchController(
   sendSearch,
   () => {
+    if (vaultSelect.value !== searchController.selectedVault)
+      renderVaults(currentVaults);
     searchStatus.textContent = "Searching logins…";
     searchError.hidden = true;
     retryButton.hidden = true;
@@ -421,6 +496,7 @@ async function runCommand(
     );
   } else if (message.type === "session.disconnect") {
     leaveAuthorizedView();
+    connectionView.hidden = false;
     heading.textContent = "Disconnecting from Paw…";
     detail.textContent = "";
     connectionError.hidden = true;
@@ -428,6 +504,7 @@ async function runCommand(
     checkButton.hidden = true;
     disconnectButton.hidden = true;
   } else if (!initialStatusRead) {
+    connectionView.hidden = false;
     heading.textContent = "Checking connection status…";
     detail.textContent = "";
     connectionError.hidden = true;
@@ -459,6 +536,11 @@ disconnectButton.addEventListener("click", () => {
   void runCommand({
     type: "session.disconnect",
   });
+});
+vaultSelect.addEventListener("change", () => {
+  clearSearchData();
+  searchController.selectVault(vaultSelect.value);
+  renderVaults(currentVaults);
 });
 searchInput.addEventListener("input", () => {
   currentQuery = searchInput.value;

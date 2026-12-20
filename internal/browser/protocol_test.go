@@ -34,10 +34,44 @@ func TestSearchProtocol(t *testing.T) {
 	_, err = Decode([]byte(`{"action":"login.search","params":{"query":"` + strings.Repeat("x", MaxRequestSize) + `"}}`))
 	require.ErrorIs(t, err, ErrInvalidRequest)
 
-	result := SearchResult{Logins: []Login{{Title: "Example", URLs: []string{}}}, Theme: model.DefaultTheme}
+	request, err = Decode([]byte(`{"action":"login.search","params":{"vault_id":"v"}}`))
+	require.NoError(t, err)
+	params, err = DecodeSearchParams(request)
+	require.NoError(t, err)
+	require.Equal(t, "v", params.VaultID)
+	for _, invalid := range []string{`""`, "null", "42"} {
+		_, err = Decode([]byte(`{"action":"login.search","params":{"vault_id":` + invalid + `}}`))
+		require.ErrorIs(t, err, ErrInvalidRequest)
+	}
+
+	result := SearchResult{
+		Vaults: []Vault{{
+			ID:    "v",
+			Name:  "Personal",
+			Icon:  "paw",
+			Color: "none",
+		}},
+		Logins: []Login{{
+			VaultID: "v",
+			Title:   "Example",
+			URLs:    []string{},
+		}},
+		Theme: model.DefaultTheme,
+	}
 	data, err := EncodeSearch(result)
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"logins"`)
+	require.NotContains(t, string(data), "vault_name")
+	for _, invalid := range []string{
+		strings.Replace(string(data), `"vault_id":"v"`, `"vault_id":"other"`, 1),
+		strings.Replace(string(data), `"paw"`, `"unknown"`, 1),
+		strings.Replace(string(data), `"none"`, `"unknown"`, 1),
+		strings.Replace(string(data), `"vaults":[`, `"vaults":[{"id":"v","name":"Other","icon":"paw","color":"none"},`, 1),
+		`{"result":{"logins":[],"theme":"system","truncated":false,"has_locked_vaults":false}}`,
+	} {
+		_, err = DecodeResponse([]byte(invalid))
+		require.Error(t, err)
+	}
 	require.NotContains(t, string(data), `"authorized"`)
 	response, err := DecodeResponse(data)
 	require.NoError(t, err)
@@ -48,17 +82,36 @@ func TestSearchProtocol(t *testing.T) {
 	require.Contains(t, string(data), `"data":"aWNvbg=="`)
 
 	result.Logins = make([]Login, MaxLoginResults+1)
+	for i := range result.Logins {
+		result.Logins[i].VaultID = "v"
+	}
 	data, err = EncodeSearch(result)
 	require.NoError(t, err)
 	response, err = DecodeResponse(data)
 	require.NoError(t, err)
 	require.Len(t, response.Result.Search.Logins, MaxLoginResults)
+	require.Equal(t, result.Vaults, response.Result.Search.Vaults)
 	require.True(t, response.Result.Search.Truncated)
 
-	result.Logins = []Login{
-		{Title: strings.Repeat("a", 300000), Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize)}},
-		{Title: strings.Repeat("b", 220000), Favicon: &Favicon{Format: "svg", Data: make([]byte, MaxFaviconSize)}},
+	large := []Login{
+		{
+			VaultID: "v",
+			Title:   strings.Repeat("a", 300000),
+			Favicon: &Favicon{
+				Format: "png",
+				Data:   make([]byte, MaxFaviconSize),
+			},
+		},
+		{
+			VaultID: "v",
+			Title:   strings.Repeat("b", 220000),
+			Favicon: &Favicon{
+				Format: "svg",
+				Data:   make([]byte, MaxFaviconSize),
+			},
+		},
 	}
+	result.Logins = large
 	data, err = EncodeSearch(result)
 	require.NoError(t, err)
 	response, err = DecodeResponse(data)
@@ -66,17 +119,21 @@ func TestSearchProtocol(t *testing.T) {
 	require.Len(t, response.Result.Search.Logins, 2)
 	require.Nil(t, response.Result.Search.Logins[0].Favicon)
 	require.False(t, response.Result.Search.Truncated)
-	result.Logins = []Login{{Title: "icon", Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize+1)}}}
+	result.Logins = []Login{{
+		VaultID: "v",
+		Title:   "icon",
+		Favicon: &Favicon{
+			Format: "png",
+			Data:   make([]byte, MaxFaviconSize+1),
+		},
+	}}
 	data, err = EncodeSearch(result)
 	require.NoError(t, err)
 	response, err = DecodeResponse(data)
 	require.NoError(t, err)
 	require.Nil(t, response.Result.Search.Logins[0].Favicon)
 	require.False(t, response.Result.Search.Truncated)
-	result.Logins = []Login{
-		{Title: strings.Repeat("a", 300000), Favicon: &Favicon{Format: "png", Data: make([]byte, MaxFaviconSize)}},
-		{Title: strings.Repeat("b", 220000), Favicon: &Favicon{Format: "svg", Data: make([]byte, MaxFaviconSize)}},
-	}
+	result.Logins = large
 	result.Logins[0].Title = strings.Repeat("a", 400000)
 	data, err = EncodeSearch(result)
 	require.NoError(t, err)
@@ -85,14 +142,23 @@ func TestSearchProtocol(t *testing.T) {
 	require.Len(t, response.Result.Search.Logins, 1)
 	require.True(t, response.Result.Search.Truncated)
 
-	result.Logins = []Login{{Title: strings.Repeat("x", MaxResponseSize)}}
+	result.Logins = result.Logins[:1]
+	result.Logins[0].Title = strings.Repeat("x", MaxResponseSize)
 	data, err = EncodeSearch(result)
 	require.NoError(t, err)
 	response, err = DecodeResponse(data)
 	require.NoError(t, err)
 	require.Equal(t, CodeResponseTooLarge, response.Error.Code)
-	_, err = EncodeSearch(SearchResult{Logins: []Login{{Title: string([]byte{0xff})}}})
+	result.Logins[0].Title = string([]byte{0xff})
+	_, err = EncodeSearch(result)
 	require.Error(t, err)
+	result.Logins = nil
+	result.Vaults[0].Name = strings.Repeat("x", MaxResponseSize)
+	data, err = EncodeSearch(result)
+	require.NoError(t, err)
+	response, err = DecodeResponse(data)
+	require.NoError(t, err)
+	require.Equal(t, CodeResponseTooLarge, response.Error.Code)
 }
 
 // TestDecodeRequest checks valid and invalid browser requests.
