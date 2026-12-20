@@ -1,0 +1,521 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { expect, test } from "bun:test";
+import { runInNewContext } from "node:vm";
+import { fillDocument } from "./fill-document.ts";
+
+/**
+ * fill runs the serialized script against a fake form and reports its status,
+ * credential requests and final values. Browser tests cover layout and events.
+ */
+async function fill(fields, credentials) {
+  const location = new URL("https://accounts.example/login");
+  const window = new EventTarget();
+  window.top = window;
+  window.origin = location.origin;
+  window.innerWidth = 800;
+  window.innerHeight = 600;
+  const form = {
+    isConnected: true,
+  };
+  const document = {
+    defaultView: window,
+    visibilityState: "visible",
+    // getElementsByTagName preserves the input order supplied by the test.
+    getElementsByTagName: () => inputs,
+    // querySelectorAll models a form without submitters or action overrides.
+    querySelectorAll: () => [],
+  };
+  // inputs models field ownership and visibility without a browser layout engine.
+  const inputs = fields.map(
+    ({
+      type = "text",
+      autocomplete = "",
+      maxLength = -1,
+      hidden,
+      otherForm,
+    }) => ({
+      type,
+      autocomplete,
+      maxLength,
+      form: otherForm ? {} : form,
+      value: "",
+      ownerDocument: document,
+      isConnected: true,
+      // getAttribute supplies the raw autocomplete text for token parsing.
+      getAttribute: () => autocomplete,
+      // matches treats every test input as enabled.
+      matches: () => false,
+      // closest simulates a hidden ancestor for both detection and validation.
+      closest: () => (hidden ? form : null),
+      // checkVisibility leaves visibility restrictions to the hidden fixture flag.
+      checkVisibility: () => true,
+      // getBoundingClientRect places each input inside the simulated viewport.
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 10,
+        width: 100,
+        height: 20,
+        right: 110,
+        bottom: 30,
+      }),
+      // dispatchEvent models a page without handlers that change the form.
+      dispatchEvent: () => true,
+    }),
+  );
+  const requests = [];
+  const runtime = {
+    // sendMessage records each request before returning synthetic credentials.
+    async sendMessage(message) {
+      requests.push(message.fields);
+      return credentials;
+    },
+  };
+  // inject isolates the serialized function from imports and module variables.
+  const inject = runInNewContext(`(${fillDocument.toString()})`, {
+    window,
+    document,
+    location,
+    chrome: {
+      runtime,
+    },
+    // Element provides the prototype lookup used to avoid shadowed form properties.
+    Element: class {
+      // getAttribute models a form that submits to the current document.
+      getAttribute() {
+        return null;
+      }
+    },
+    AbortController,
+    Event,
+    URL,
+    setTimeout,
+    clearTimeout,
+  });
+  const result = await inject(
+    "operation",
+    location.href,
+    location.origin,
+    Date.now() + 10000,
+  );
+  return {
+    result,
+    requests,
+    values: inputs.map((input) => input.value),
+  };
+}
+
+// username permits WebAuthn after the username token in the login section.
+const username = {
+  autocomplete: "section-login username webauthn",
+};
+// password belongs to the same autocomplete section as username.
+const password = {
+  type: "password",
+  autocomplete: "section-login current-password",
+};
+// credentials supplies synthetic values for all three supported roles.
+const credentials = {
+  username: "example",
+  password: "synthetic",
+  totp: "123456",
+};
+
+// current identifies a current password without an autocomplete section.
+const current = {
+  type: "password",
+  autocomplete: "current-password",
+};
+// otp requires an explicit code hint even when a test changes the input type.
+const otp = {
+  autocomplete: "one-time-code",
+};
+
+// expectRequest requires a successful fill and one request in the given field order.
+async function expectRequest(controls, ...fields) {
+  const outcome = await fill(controls, credentials);
+  expect(outcome.requests).toEqual([
+    fields,
+  ]);
+  expect(outcome.result).toBe(true);
+}
+
+test("single-field steps request only the matching credential", async () => {
+  await expectRequest(
+    [
+      username,
+    ],
+    "username",
+  );
+  await expectRequest(
+    [
+      current,
+    ],
+    "password",
+  );
+  await expectRequest(
+    [
+      otp,
+    ],
+    "totp",
+  );
+  await expectRequest(
+    [
+      {
+        ...otp,
+        type: "password",
+      },
+    ],
+    "totp",
+  );
+});
+
+test("generic hidden text is ignored on either side of the password", async () => {
+  // hidden represents unrelated text without any credential hint.
+  const hidden = {
+    hidden: true,
+  };
+  await expectRequest(
+    [
+      hidden,
+      current,
+    ],
+    "password",
+  );
+  await expectRequest(
+    [
+      hidden,
+      {},
+      current,
+    ],
+    "username",
+    "password",
+  );
+  await expectRequest(
+    [
+      current,
+      {
+        hidden: true,
+      },
+    ],
+    "password",
+  );
+  await expectRequest(
+    [
+      {},
+      current,
+      {
+        hidden: true,
+      },
+    ],
+    "username",
+    "password",
+  );
+});
+
+test("text and email fallbacks precede the password", async () => {
+  await expectRequest(
+    [
+      {
+        type: "email",
+      },
+      current,
+    ],
+    "username",
+    "password",
+  );
+  await expectRequest(
+    [
+      {},
+      {
+        type: "password",
+      },
+    ],
+    "username",
+    "password",
+  );
+});
+
+test("a masked code can accompany a password without competing with it", async () => {
+  await expectRequest(
+    [
+      current,
+      {
+        ...otp,
+        type: "password",
+      },
+    ],
+    "password",
+    "totp",
+  );
+  await expectRequest(
+    [
+      {
+        autocomplete: "username",
+      },
+      current,
+      otp,
+    ],
+    "username",
+    "password",
+    "totp",
+  );
+});
+
+test("explicit username wins over generic controls and hidden metadata", async () => {
+  const outcome = await fill(
+    [
+      {
+        type: "hidden",
+      },
+      {},
+      {
+        autocomplete: "username",
+      },
+      current,
+      {
+        hidden: true,
+      },
+      {
+        type: "search",
+      },
+    ],
+    credentials,
+  );
+  expect(outcome.requests).toEqual([
+    [
+      "username",
+      "password",
+    ],
+  ]);
+  expect(outcome.values).toEqual([
+    "",
+    "",
+    credentials.username,
+    credentials.password,
+    "",
+    "",
+  ]);
+});
+
+test("only fields associated with the login form can supply a fallback username", async () => {
+  const outcome = await fill(
+    [
+      {
+        otherForm: true,
+      },
+      current,
+    ],
+    credentials,
+  );
+  expect(outcome.requests).toEqual([
+    [
+      "password",
+    ],
+  ]);
+  expect(outcome.values).toEqual([
+    "",
+    credentials.password,
+  ]);
+});
+
+test("ambiguous, incompatible and password creation fields block retrieval", async () => {
+  for (const controls of [
+    [
+      username,
+      username,
+    ],
+    [
+      username,
+      {
+        ...username,
+        hidden: true,
+      },
+    ],
+    [
+      {},
+      {},
+      current,
+    ],
+    [
+      current,
+      {},
+    ],
+    [
+      current,
+      {
+        type: "password",
+      },
+    ],
+    [
+      current,
+      {
+        ...current,
+        autocomplete: "new-password",
+      },
+    ],
+    [
+      otp,
+      otp,
+    ],
+    [
+      {
+        ...otp,
+        type: "email",
+      },
+      current,
+    ],
+    [
+      current,
+      {
+        ...otp,
+        otherForm: true,
+      },
+    ],
+    [
+      {
+        type: "number",
+        maxLength: 6,
+      },
+    ],
+  ]) {
+    const outcome = await fill(controls, credentials);
+    expect(outcome.requests).toEqual([]);
+    expect(outcome.result).toBe(false);
+  }
+});
+
+test("a section with explicit purposes requests only the original fields in order", async () => {
+  const { result, requests, values } = await fill(
+    [
+      username,
+      password,
+    ],
+    credentials,
+  );
+  expect(result).toBe(true);
+  expect(requests).toEqual([
+    [
+      "username",
+      "password",
+    ],
+  ]);
+  expect(values).toEqual([
+    credentials.username,
+    credentials.password,
+  ]);
+});
+
+test("section matching ignores ASCII whitespace and token case", async () => {
+  // account uses mixed case and ASCII whitespace within the login section.
+  const account = {
+    autocomplete: " \tSECTION-Login  USERNAME\n WebAuthn  ",
+  };
+  await expectRequest(
+    [
+      account,
+      password,
+    ],
+    "username",
+    "password",
+  );
+  // other must remain distinct from the login section despite leading whitespace.
+  const other = {
+    ...password,
+    autocomplete: "\n section-OTHER\r\f  current-password \t",
+  };
+  const outcome = await fill(
+    [
+      account,
+      other,
+    ],
+    credentials,
+  );
+  expect(outcome.result).toBe(false);
+  expect(outcome.requests).toHaveLength(0);
+});
+
+test("invalid autocomplete tokens and mixed sections prevent credential retrieval", async () => {
+  for (const autocomplete of [
+    "section-login webauthn",
+    "section-login username email",
+    "section-login on",
+    "section-other username",
+    "section- username",
+    "username webauthn webauthn",
+  ]) {
+    const { result, requests } = await fill(
+      [
+        {
+          autocomplete,
+        },
+        password,
+      ],
+      credentials,
+    );
+    expect(result).toBe(false);
+    expect(requests).toHaveLength(0);
+  }
+});
+
+test("username hints match whole tokens regardless of case and HTML whitespace", async () => {
+  const { result, requests } = await fill(
+    [
+      {
+        autocomplete: "\tUSERNAME\nwebauthn ",
+      },
+    ],
+    credentials,
+  );
+  expect(result).toBe(true);
+  expect(requests).toEqual([
+    [
+      "username",
+    ],
+  ]);
+
+  for (const autocomplete of [
+    "usernames",
+    "my-username",
+    "username\u00a0webauthn",
+  ]) {
+    const rejected = await fill(
+      [
+        {
+          autocomplete,
+        },
+      ],
+      credentials,
+    );
+    expect(rejected.result).toBe(false);
+    expect(rejected.requests).toHaveLength(0);
+  }
+});
+
+test("a value that would be truncated or sanitized prevents all writes", async () => {
+  for (const value of [
+    "too long",
+    "a\nb",
+  ]) {
+    const { result, requests, values } = await fill(
+      [
+        username,
+        {
+          ...password,
+          maxLength: 4,
+        },
+      ],
+      {
+        ...credentials,
+        password: value,
+      },
+    );
+    expect(requests).toHaveLength(1);
+    expect(result).toBe(false);
+    expect(values).toEqual([
+      "",
+      "",
+    ]);
+  }
+});

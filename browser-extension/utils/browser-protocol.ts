@@ -247,7 +247,7 @@ export type BrowserResponse =
  * isObject reports whether a value is an ordinary data object, including one
  * without a prototype.
  */
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }

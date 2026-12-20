@@ -10,7 +10,7 @@ import {
   validateOutgoingRequest,
 } from "./browser-protocol.ts";
 
-const REQUEST_TIMEOUT_MS = 10_000;
+export const REQUEST_TIMEOUT_MS = 10_000;
 // Go allows five seconds for ordinary requests and two minutes for consent;
 // these longer transport deadlines leave room for host startup and browser overhead.
 const AUTHORIZATION_TIMEOUT_MS = 130_000;
@@ -50,6 +50,11 @@ type PendingRequest = {
 export class NativeMessagingClient {
   private pending: PendingRequest | undefined;
   private isClosed = false;
+  private readonly lifetime = new AbortController();
+
+  get signal(): AbortSignal {
+    return this.lifetime.signal;
+  }
 
   private readonly onMessage = (message: unknown): void => {
     const pending = this.pending;
@@ -152,6 +157,7 @@ export class NativeMessagingClient {
       return;
     }
     this.isClosed = true;
+    this.lifetime.abort();
     const pending = this.pending;
     this.pending = undefined;
     if (pending) {

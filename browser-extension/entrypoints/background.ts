@@ -3,6 +3,7 @@
 
 import { browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
+import { Autofill } from "../utils/autofill.ts";
 import { NativeMessagingClient } from "../utils/native-messaging.ts";
 import { AuthorizationSession } from "../utils/session.ts";
 import { createSessionMessageHandler } from "../utils/session-messages.ts";
@@ -17,4 +18,7 @@ export default defineBackground(() => {
     browser.runtime.getURL("/popup.html"),
   );
   browser.runtime.onMessage.addListener(handleMessage);
+  browser.runtime.onMessage.addListener(
+    new Autofill(browser, session).onMessage,
+  );
 });

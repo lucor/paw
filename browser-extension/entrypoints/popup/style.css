@@ -247,6 +247,14 @@ button:disabled {
   padding: 0.5rem;
 }
 
+.login-row:has(.login-fill) {
+  grid-template-columns: 2rem minmax(0, 1fr) auto auto 2rem;
+}
+
+.login-fill {
+  padding: 0.375rem;
+}
+
 .login-row + .login-row {
   border-top: 1px solid var(--separator);
 }

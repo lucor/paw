@@ -7,6 +7,7 @@ import {
   ACTION_LOGIN_SEARCH,
   type CopyRequest,
   type CredentialResult,
+  type FillRequest,
   type ProtocolErrorCode,
   type SearchRequest,
   type SearchResult,
@@ -71,6 +72,12 @@ export type SearchOutcome = RequestOutcome<SearchResult>;
  * CopyOutcome carries a single transient field to the requesting popup.
  */
 export type CopyOutcome = RequestOutcome<CredentialResult>;
+
+export interface FillGuard {
+  readonly connection: AbortSignal;
+  valid(): boolean;
+  verifyTarget(): Promise<boolean>;
+}
 
 /**
  * AuthorizationSession owns one Native Messaging client and its authorization
@@ -153,10 +160,36 @@ export class AuthorizationSession {
     });
   }
 
+  /** connection gives a fill the signal for the exact connection it started with. */
+  get connection(): AbortSignal | undefined {
+    return this.getState().status === "authorized"
+      ? this.client?.signal
+      : undefined;
+  }
+
+  /** fill requests credentials through the shared queue and checks that the fill is still valid. */
+  fill(
+    params: FillRequest["params"],
+    guard: FillGuard,
+  ): Promise<RequestOutcome<CredentialResult>> {
+    return this.request(
+      {
+        action: ACTION_LOGIN_GET,
+        params,
+      },
+      guard,
+    );
+  }
+
   private request(request: SearchRequest): Promise<SearchOutcome>;
   private request(request: CopyRequest): Promise<CopyOutcome>;
+  private request(
+    request: FillRequest,
+    guard: FillGuard,
+  ): Promise<RequestOutcome<CredentialResult>>;
   private async request(
-    request: SearchRequest | CopyRequest,
+    request: SearchRequest | CopyRequest | FillRequest,
+    guard?: FillGuard,
   ): Promise<SearchOutcome | CopyOutcome> {
     this.reconcileClosedClient();
     const client = this.client;
@@ -195,6 +228,17 @@ export class AuthorizationSession {
           };
         }
       }
+      if (
+        guard &&
+        (guard.connection !== client.signal ||
+          !guard.valid() ||
+          !(await guard.verifyTarget()) ||
+          !guard.valid())
+      ) {
+        return {
+          kind: "superseded",
+        };
+      }
       const response = await client.request(request);
       if (!this.isCurrent(attempt, client)) {
         return {
@@ -223,6 +267,10 @@ export class AuthorizationSession {
           state: this.state,
         };
       }
+      if (guard && !guard.valid())
+        return {
+          kind: "superseded",
+        };
       if (
         request.action === ACTION_LOGIN_SEARCH &&
         "logins" in response.result

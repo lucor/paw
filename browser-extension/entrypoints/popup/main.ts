@@ -85,6 +85,13 @@ let authorizedViewActive = false;
 let currentQuery = "";
 let currentVaults: SearchVault[] = [];
 let pageOrigin: string | undefined;
+let pageTarget:
+  | {
+      tabId: number;
+      windowId: number;
+      url: string;
+    }
+  | undefined;
 
 const pageOriginPromise = Promise.resolve()
   .then(() =>
@@ -95,9 +102,28 @@ const pageOriginPromise = Promise.resolve()
   )
   .then((tabs) => {
     pageOrigin = extractPageOrigin(tabs[0]?.url);
+    const tab = tabs[0];
+    if (pageOrigin && tab?.id !== undefined && tab.url) {
+      pageTarget = {
+        tabId: tab.id,
+        windowId: tab.windowId,
+        url: tab.url,
+      };
+    }
     return pageOrigin;
   })
   .catch(() => undefined);
+
+// On macOS Chrome moves focus from the browser window to its toolbar popup.
+browser.runtime.onMessage.addListener((message, sender, respond) => {
+  if (
+    sender.id === browser.runtime.id &&
+    message === "fill.focus" &&
+    !sender.tab
+  ) {
+    respond(document.hasFocus() ? pageTarget?.windowId : null);
+  }
+});
 
 function clearSearchData(): void {
   closeMenu(false);
@@ -307,7 +333,7 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   return rows;
 }
 
-function notifyCopy(message: string): void {
+function notify(message: string): void {
   window.clearTimeout(feedbackTimer);
   feedback.textContent = message;
   feedbackTimer = window.setTimeout(() => {
@@ -327,7 +353,7 @@ async function copyField(
 ): Promise<void> {
   closeMenu();
   if (copying) {
-    notifyCopy("Copy in progress");
+    notify("Copy in progress");
     return;
   }
   copying = true;
@@ -354,13 +380,13 @@ async function copyField(
     if (generation !== lifecycle) return;
     if (status === "disconnected") {
       leaveAuthorizedView();
-      notifyCopy("Connection to Paw lost");
+      notify("Connection to Paw lost");
       await runCommand({
         type: "session.status",
       });
       return;
     }
-    notifyCopy(status === "copied" ? `${fieldLabels[field]} copied` : status);
+    notify(status === "copied" ? `${fieldLabels[field]} copied` : status);
   } catch {
     if (generation === lifecycle) renderCommunicationFailure();
   } finally {
@@ -506,6 +532,31 @@ function createLoginRow(
   }
   row.append(icon, copy);
 
+  const target = pageTarget;
+  if (target && login.matches_origin) {
+    const fill = document.createElement("button");
+    fill.type = "button";
+    fill.className = "login-fill";
+    fill.textContent = "Fill";
+    fill.setAttribute("aria-label", `Fill ${login.title}`);
+    fill.addEventListener("click", async () => {
+      fill.disabled = true;
+      const generation = lifecycle;
+      const success = await browser.runtime
+        .sendMessage({
+          type: "login.fill",
+          ...target,
+          vault_id: login.vault_id,
+          item_id: login.item_id,
+        })
+        .catch(() => false);
+      fill.disabled = false;
+      if (generation !== lifecycle) return;
+      if (success === true) window.close();
+      else notify("Could not fill this page.");
+    });
+    row.append(fill);
+  }
   const websites = navigableWebsites(login.urls);
   if (websites.length > 0) {
     const status = document.createElement("span");

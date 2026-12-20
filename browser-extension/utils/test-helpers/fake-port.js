@@ -15,9 +15,9 @@ export class EventPort {
     this.listeners.delete(listener);
   }
 
-  emit(value) {
+  emit(...args) {
     for (const listener of this.listeners) {
-      listener(value);
+      listener(...args);
     }
   }
 }

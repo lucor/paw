@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import type { Browser, browser } from "wxt/browser";
+import {
+  buildFillParams,
+  type FillCommand,
+  isCredentialRequest,
+  isFillCommand,
+  isTargetDocument,
+} from "./autofill-messages.ts";
+import { type CredentialResult, isObject } from "./browser-protocol.ts";
+import { fillDocument } from "./fill-document.ts";
+import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
+import { extractPageOrigin } from "./popup-search.ts";
+import type { AuthorizationSession, FillGuard } from "./session.ts";
+
+/**
+ * FillOperation handles one request to fill a login in a specific browser tab.
+ * It keeps track of the page and the connection to Paw. Once cancelled,
+ * the request stays cancelled even if the user returns to the same page.
+ */
+class FillOperation implements FillGuard {
+  readonly id = crypto.randomUUID();
+  readonly expires = Date.now() + REQUEST_TIMEOUT_MS;
+  private readonly stopped = Promise.withResolvers<false>();
+  private consumed = false;
+  private cancelled = false;
+
+  /** constructor records the target and the connection that must stay open for this fill. */
+  constructor(
+    readonly api: typeof browser,
+    readonly target: FillCommand,
+    readonly origin: string,
+    readonly connection: AbortSignal,
+  ) {}
+
+  /** valid checks whether the operation can still use the same connection to Paw. */
+  valid() {
+    return (
+      !this.cancelled && !this.connection.aborted && Date.now() < this.expires
+    );
+  }
+
+  /**
+   * hasWindowFocus checks whether the target window or its popup has focus.
+   * Chrome on macOS can say the window lost focus when its own popup has focus.
+   */
+  private async hasWindowFocus(win: Browser.windows.Window) {
+    if (win.focused) return true;
+    const popupWindow = await this.api.runtime
+      .sendMessage("fill.focus")
+      .catch(() => null);
+    if (popupWindow === this.target.windowId) {
+      return (
+        (await this.api.windows.getLastFocused()).id === this.target.windowId
+      );
+    }
+    // The popup may have closed. Check the window again.
+    return (await this.api.windows.get(this.target.windowId)).focused;
+  }
+
+  /** verifyTarget checks the tab and window again because they can change while a request waits. */
+  async verifyTarget() {
+    try {
+      const [tab, win] = await Promise.all([
+        this.api.tabs.get(this.target.tabId),
+        this.api.windows.get(this.target.windowId),
+      ]);
+      return (
+        this.valid() &&
+        (await this.hasWindowFocus(win)) &&
+        win.id === this.target.windowId &&
+        tab.active &&
+        tab.windowId === win.id &&
+        tab.id === this.target.tabId &&
+        tab.url === this.target.url &&
+        tab.status === "complete" &&
+        !tab.pendingUrl
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** cancel ends the fill and releases anyone waiting for its result. */
+  private cancel = () => {
+    this.cancelled = true;
+    this.stopped.resolve(false);
+  };
+
+  /** onTabActivated cancels when the user selects another tab in the target window. */
+  private onTabActivated = ({
+    tabId,
+    windowId,
+  }: Browser.tabs.OnActivatedInfo) => {
+    if (windowId === this.target.windowId && tabId !== this.target.tabId)
+      this.cancel();
+  };
+
+  /** onWindowFocusChanged cancels when focus leaves the target window. */
+  private onWindowFocusChanged = (id: number) => {
+    if (id !== this.target.windowId) this.cancel();
+  };
+
+  /** onTabUpdated cancels on reload because the document can change at the same URL. */
+  private onTabUpdated = (id: number, change: Browser.tabs.OnUpdatedInfo) => {
+    if (
+      id === this.target.tabId &&
+      (change.status === "loading" || change.url !== undefined)
+    )
+      this.cancel();
+  };
+
+  /** onTabRemoved cancels when the target tab closes or leaves its window. */
+  private onTabRemoved = (id: number) => {
+    if (id === this.target.tabId) this.cancel();
+  };
+
+  /** redeem marks the request as used before waiting so the same ID cannot be used twice. */
+  async redeem(
+    message: Record<string, unknown>,
+    sender: Browser.runtime.MessageSender,
+    session: AuthorizationSession,
+  ): Promise<CredentialResult | false> {
+    if (!this.valid() || this.consumed || message.id !== this.id) return false;
+    if (!isTargetDocument(sender, this.target, this.origin)) return false;
+
+    const params = buildFillParams(this.target, this.origin, message.fields);
+    if (!params) return false;
+    this.consumed = true;
+
+    // Stop the document from waiting as soon as the fill is cancelled.
+    // Paw's connection still waits for the reply or timeout before sending the next request.
+    const outcome = await Promise.race([
+      session.fill(params, this),
+      this.stopped.promise,
+    ]);
+    if (outcome === false || outcome.kind !== "success") return false;
+    // The operation may expire or lose authorization during the browser query.
+    if (!this.valid()) return false;
+    if (!(await this.verifyTarget()) || !this.valid()) return false;
+    return outcome.result;
+  }
+
+  /** run starts listening before the first check to catch quick tab or window switches. */
+  async run() {
+    const { tabs, windows, scripting } = this.api;
+    const timer = setTimeout(this.cancel, REQUEST_TIMEOUT_MS);
+    try {
+      this.connection.addEventListener("abort", this.cancel);
+      tabs.onActivated.addListener(this.onTabActivated);
+      windows.onFocusChanged.addListener(this.onWindowFocusChanged);
+      tabs.onUpdated.addListener(this.onTabUpdated);
+      tabs.onRemoved.addListener(this.onTabRemoved);
+      tabs.onDetached.addListener(this.onTabRemoved);
+      return await Promise.race([
+        this.stopped.promise,
+        this.inject(scripting),
+      ]);
+    } finally {
+      this.cancel();
+      clearTimeout(timer);
+      this.connection.removeEventListener("abort", this.cancel);
+      tabs.onActivated.removeListener(this.onTabActivated);
+      windows.onFocusChanged.removeListener(this.onWindowFocusChanged);
+      tabs.onUpdated.removeListener(this.onTabUpdated);
+      tabs.onRemoved.removeListener(this.onTabRemoved);
+      tabs.onDetached.removeListener(this.onTabRemoved);
+    }
+  }
+
+  /**
+   * inject runs the fill script in the top frame. It passes an ID so the script
+   * can ask for the credentials it needs.
+   */
+  private async inject(scripting: typeof browser.scripting) {
+    if (!(await this.verifyTarget()) || !this.valid()) return false;
+    const results = await scripting.executeScript({
+      target: {
+        tabId: this.target.tabId,
+        frameIds: [
+          0,
+        ],
+      },
+      world: "ISOLATED",
+      func: fillDocument,
+      args: [
+        this.id,
+        this.target.url,
+        this.origin,
+        this.expires,
+      ],
+    });
+    return (
+      this.valid() &&
+      this.consumed &&
+      results.length === 1 &&
+      results[0]?.frameId === 0 &&
+      results[0].result === true
+    );
+  }
+}
+
+/** Autofill starts fills from the popup and lets each page request credentials once per fill. */
+export class Autofill {
+  private current?: FillOperation;
+
+  /** constructor uses the extension's shared session so each fill uses the existing authorization. */
+  constructor(
+    private api: typeof browser,
+    private session: AuthorizationSession,
+  ) {}
+
+  /** onMessage lets the popup start a fill and the target page ask for credentials. */
+  readonly onMessage = (
+    message: unknown,
+    sender: Browser.runtime.MessageSender,
+    respond: (value: boolean | CredentialResult) => void,
+  ) => {
+    if (sender.id !== this.api.runtime.id || !isObject(message)) return;
+    if (isFillCommand(message)) {
+      if (sender.url !== this.api.runtime.getURL("/popup.html")) return;
+      // The popup receives only completion status and may close at any point.
+      void this.start(message)
+        .catch(() => false)
+        .then(respond)
+        .catch(() => {
+          // The popup may have closed while the operation was running.
+        });
+      return true;
+    }
+
+    if (!isCredentialRequest(message)) return;
+    const operation = this.current;
+    const reply =
+      operation?.redeem(message, sender, this.session) ??
+      Promise.resolve(false);
+    void reply
+      .catch(() => false)
+      .then((credentials) => {
+        // The operation may have been cancelled since the last check.
+        // After sending the reply, only the document can decide whether to write.
+        respond(operation?.valid() ? credentials : false);
+      })
+      .catch(() => {
+        // The tab may have left the page that asked for credentials.
+      });
+    return true;
+  };
+
+  /** start saves the current connection to Paw and marks the fill as active before waiting. */
+  private async start(target: FillCommand) {
+    const origin = extractPageOrigin(target.url);
+    const connection = this.session.connection;
+    if (this.current || !origin || !connection) return false;
+    const operation = new FillOperation(this.api, target, origin, connection);
+    this.current = operation;
+    try {
+      return await operation.run();
+    } finally {
+      this.current = undefined;
+    }
+  }
+}

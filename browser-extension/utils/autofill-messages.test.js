@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { expect, test } from "bun:test";
+import {
+  buildFillParams,
+  isCredentialRequest,
+  isFillCommand,
+  isTargetDocument,
+} from "./autofill-messages.ts";
+
+const origin = "https://accounts.example:8443";
+const command = {
+  type: "login.fill",
+  tabId: 17,
+  windowId: 3,
+  url: `${origin}/login?step=2`,
+  vault_id: "vault",
+  item_id: "login",
+};
+const request = {
+  type: "fill.credentials",
+  id: "operation",
+  fields: [
+    "username",
+    "totp",
+  ],
+};
+
+test("the popup chooses the login and only the document chooses fields", () => {
+  expect(isFillCommand(command)).toBe(true);
+  expect(
+    isFillCommand({
+      ...command,
+      fields: request.fields,
+    }),
+  ).toBe(false);
+  expect(
+    isFillCommand({
+      ...command,
+      tabId: 1.5,
+    }),
+  ).toBe(false);
+  expect(isCredentialRequest(request)).toBe(true);
+  expect(
+    isCredentialRequest({
+      ...request,
+      item_id: "other",
+    }),
+  ).toBe(false);
+  expect(
+    isCredentialRequest({
+      ...request,
+      url: command.url,
+    }),
+  ).toBe(false);
+  expect(
+    isCredentialRequest({
+      type: request.type,
+      fields: request.fields,
+      other: "id",
+    }),
+  ).toBe(false);
+});
+
+test("only the top document at the exact URL and origin can request credentials", () => {
+  const sender = {
+    frameId: 0,
+    tab: {
+      id: command.tabId,
+      windowId: command.windowId,
+      url: command.url,
+      active: true,
+    },
+    origin,
+    url: command.url,
+  };
+  expect(isTargetDocument(sender, command, origin)).toBe(true);
+  expect(
+    isTargetDocument(
+      {
+        ...sender,
+        documentLifecycle: "active",
+      },
+      command,
+      origin,
+    ),
+  ).toBe(true);
+  expect(
+    isTargetDocument(
+      {
+        ...sender,
+        tab: {
+          ...sender.tab,
+          url: origin,
+        },
+      },
+      command,
+      origin,
+    ),
+  ).toBe(false);
+  expect(
+    isTargetDocument(
+      {
+        ...sender,
+        origin: "https://accounts.example",
+      },
+      command,
+      origin,
+    ),
+  ).toBe(false);
+});
+
+test("native fill uses the bound login, canonical origin and only validated fields", () => {
+  expect(buildFillParams(command, origin, request.fields)).toEqual({
+    mode: "fill",
+    vault_id: command.vault_id,
+    item_id: command.item_id,
+    url: origin,
+    fields: request.fields,
+  });
+  expect(
+    buildFillParams(command, origin, [
+      "password",
+      "password",
+    ]),
+  ).toBeUndefined();
+  expect(
+    buildFillParams(command, origin, [
+      "totp_seed",
+    ]),
+  ).toBeUndefined();
+});
