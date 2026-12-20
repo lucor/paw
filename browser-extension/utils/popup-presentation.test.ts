@@ -66,7 +66,10 @@ describe("popup session presentation", () => {
   });
 
   test("maps backend and transport failures to actionable safe messages", () => {
-    const cases = [
+    const cases: [
+      string,
+      string,
+    ][] = [
       [
         "browser_integration_unavailable",
         "integration is unavailable",

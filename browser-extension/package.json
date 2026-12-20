@@ -21,6 +21,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@playwright/test": "1.66.0",
+    "@types/bun": "1.4.5",
     "@types/node": "22.19.3",
     "typescript": "5.9.3",
     "vite": "8.1.5",

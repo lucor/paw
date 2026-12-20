@@ -3,19 +3,32 @@
 
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
+import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
 import { fillDocument } from "./fill-document.ts";
+
+// Field describes a simulated form control.
+type Field = {
+  type?: string;
+  autocomplete?: string;
+  maxLength?: number;
+  hidden?: boolean;
+  otherForm?: boolean;
+};
 
 /**
  * fill runs the serialized script against a fake form and reports its status,
  * credential requests and final values. Browser tests cover layout and events.
  */
-async function fill(fields, credentials) {
+async function fill(fields: Field[], credentials: CredentialResult) {
   const location = new URL("https://accounts.example/login");
-  const window = new EventTarget();
-  window.top = window;
-  window.origin = location.origin;
-  window.innerWidth = 800;
-  window.innerHeight = 600;
+  // TestWindow supplies the viewport and top-level identity used by the script.
+  class TestWindow extends EventTarget {
+    top = this;
+    origin = location.origin;
+    innerWidth = 800;
+    innerHeight = 600;
+  }
+  const window = new TestWindow();
   const form = {
     isConnected: true,
   };
@@ -23,7 +36,9 @@ async function fill(fields, credentials) {
     defaultView: window,
     visibilityState: "visible",
     // getElementsByTagName preserves the input order supplied by the test.
-    getElementsByTagName: () => inputs,
+    getElementsByTagName: (): {
+      value: string;
+    }[] => inputs,
     // querySelectorAll models a form without submitters or action overrides.
     querySelectorAll: () => [],
   };
@@ -64,35 +79,38 @@ async function fill(fields, credentials) {
       dispatchEvent: () => true,
     }),
   );
-  const requests = [];
+  const requests: CredentialField[][] = [];
   const runtime = {
     // sendMessage records each request before returning synthetic credentials.
-    async sendMessage(message) {
+    async sendMessage(message: { fields: CredentialField[] }) {
       requests.push(message.fields);
       return credentials;
     },
   };
   // inject isolates the serialized function from imports and module variables.
-  const inject = runInNewContext(`(${fillDocument.toString()})`, {
-    window,
-    document,
-    location,
-    chrome: {
-      runtime,
+  const inject: typeof fillDocument = runInNewContext(
+    `(${fillDocument.toString()})`,
+    {
+      window,
+      document,
+      location,
+      chrome: {
+        runtime,
+      },
+      // Element provides the prototype lookup used to avoid shadowed form properties.
+      Element: class {
+        // getAttribute models a form that submits to the current document.
+        getAttribute() {
+          return null;
+        }
+      },
+      AbortController,
+      Event,
+      URL,
+      setTimeout,
+      clearTimeout,
     },
-    // Element provides the prototype lookup used to avoid shadowed form properties.
-    Element: class {
-      // getAttribute models a form that submits to the current document.
-      getAttribute() {
-        return null;
-      }
-    },
-    AbortController,
-    Event,
-    URL,
-    setTimeout,
-    clearTimeout,
-  });
+  );
   const result = await inject(
     "operation",
     location.href,
@@ -133,7 +151,7 @@ const otp = {
 };
 
 // expectRequest requires a successful fill and one request in the given field order.
-async function expectRequest(controls, ...fields) {
+async function expectRequest(controls: Field[], ...fields: CredentialField[]) {
   const outcome = await fill(controls, credentials);
   expect(outcome.requests).toEqual([
     fields,

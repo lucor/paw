@@ -2,20 +2,45 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, expect, jest, test } from "bun:test";
+import type { Browser, browser } from "wxt/browser";
 import { Autofill } from "./autofill.ts";
+import type { BrowserRequest, CredentialResult } from "./browser-protocol.ts";
+import type { fillDocument } from "./fill-document.ts";
 import {
   NativeMessagingClient,
   REQUEST_TIMEOUT_MS,
 } from "./native-messaging.ts";
 import { AuthorizationSession } from "./session.ts";
-import { EventPort, FakePort } from "./test-helpers/fake-port.js";
+import { EventPort, FakePort } from "./test-helpers/fake-port.ts";
+import { tabDefaults } from "./test-helpers/tab.ts";
 
+// Injection describes the script arguments captured by the browser mock.
+type Injection = {
+  args: Parameters<typeof fillDocument>;
+  target: Browser.scripting.InjectionTarget;
+  world: "ISOLATED" | "MAIN";
+  func: typeof fillDocument;
+};
+
+// ScriptResult records whether the injected function filled a frame.
+type ScriptResult = {
+  frameId: number;
+  result?: boolean;
+};
+
+// TargetWindow exposes the focus information checked before filling.
+type TargetWindow = Pick<Browser.windows.Window, "id" | "focused">;
+
+// origin identifies the target site.
 const origin = "https://login.example:8443";
+// url includes a private query that must stay in the extension.
 const url = `${origin}/login?private`;
+// popup identifies the trusted sender.
 const popup = {
   id: "paw",
   url: "chrome-extension://paw/popup.html",
 };
+// start asks the extension to fill the selected login.
 const start = {
   type: "login.fill",
   tabId: 1,
@@ -24,9 +49,11 @@ const start = {
   item_id: "i",
   vault_id: "v",
 };
+// credentials contains the synthetic password returned by Paw.
 const credentials = {
   password: "synthetic",
 };
+// empty represents a search with no matching logins.
 const empty = {
   result: {
     vaults: [],
@@ -39,16 +66,21 @@ const empty = {
 
 afterEach(() => jest.useRealTimers());
 
-/** setup creates an authorized session and lets tests control browser and Paw replies. */
+// setup creates an authorized session and lets tests control browser and Paw replies.
 async function setup() {
   const tab = {
+    ...tabDefaults,
     id: 1,
     windowId: 2,
     url,
-    status: "complete",
+    status: "complete" as const,
     active: true,
   };
-  const win = {
+  const win: {
+    id: number;
+    focused: boolean;
+    popupWindow?: number;
+  } = {
     id: 2,
     focused: true,
   };
@@ -59,19 +91,21 @@ async function setup() {
     url,
     origin,
   };
-  const injection = Promise.withResolvers();
-  const finished = Promise.withResolvers();
-  const posted = Promise.withResolvers();
-  const searched = Promise.withResolvers();
+  const injection = Promise.withResolvers<Injection>();
+  const finished = Promise.withResolvers<ScriptResult[]>();
+  const posted = Promise.withResolvers<BrowserRequest>();
+  const searched = Promise.withResolvers<void>();
   const port = new FakePort();
   const next = new FakePort();
   const ports = [
     port,
     next,
   ];
-  const session = new AuthorizationSession(
-    () => new NativeMessagingClient(ports.shift()),
-  );
+  const session = new AuthorizationSession(() => {
+    const available = ports.shift();
+    if (!available) throw new Error("test port unavailable");
+    return new NativeMessagingClient(available.asPort());
+  });
   const auth = session.authorize();
   port.receive({
     result: {
@@ -79,49 +113,107 @@ async function setup() {
     },
   });
   await auth;
+  // postMessage records requests and signals when each operation starts.
   port.postMessage = (request) => {
     port.sent.push(request);
     if (request.action === "login.get") posted.resolve(request);
     if (request.action === "login.search") searched.resolve();
   };
   const tabs = {
+    // get returns the current target tab.
     get: async () => tab,
-    onActivated: new EventPort(),
-    onUpdated: new EventPort(),
-    onRemoved: new EventPort(),
-    onDetached: new EventPort(),
+    onActivated: new EventPort<
+      [
+        Browser.tabs.OnActivatedInfo,
+      ]
+    >(),
+    onUpdated: new EventPort<
+      [
+        number,
+        Browser.tabs.OnUpdatedInfo,
+        Browser.tabs.Tab,
+      ]
+    >(),
+    onRemoved: new EventPort<
+      [
+        number,
+        Browser.tabs.OnRemovedInfo,
+      ]
+    >(),
+    onDetached: new EventPort<
+      [
+        number,
+        Browser.tabs.OnDetachedInfo,
+      ]
+    >(),
   };
   const windows = {
+    // get returns the target window.
     get: async () => win,
+    // getLastFocused identifies the last focused window.
     getLastFocused: async () => win,
-    onFocusChanged: new EventPort(),
+    onFocusChanged: new EventPort<
+      [
+        number,
+      ]
+    >(),
   };
-  const executeScript = jest.fn((options) => {
+  // executeScript captures the injection until the test finishes it.
+  const executeScript = jest.fn((options: Injection) => {
     injection.resolve(options);
     return finished.promise;
   });
-  const handler = new Autofill(
-    {
-      runtime: {
-        id: popup.id,
-        getURL: () => popup.url,
-        sendMessage: async () => win.popupWindow,
-      },
-      tabs,
-      windows,
-      scripting: {
-        executeScript,
-      },
+  /**
+   * FillBrowser covers the methods used during a fill. Browser events only
+   * need listener registration and removal in this test.
+   */
+  type FillBrowser = {
+    runtime: Pick<typeof browser.runtime, "id" | "getURL"> & {
+      sendMessage: (message: string) => Promise<number | undefined>;
+    };
+    tabs: {
+      get: (id: number) => Promise<Browser.tabs.Tab>;
+    } & {
+      [K in "onActivated" | "onUpdated" | "onRemoved" | "onDetached"]: Pick<
+        (typeof browser.tabs)[K],
+        "addListener" | "removeListener"
+      >;
+    };
+    windows: {
+      get: (id: number) => Promise<TargetWindow>;
+      getLastFocused: () => Promise<TargetWindow>;
+      onFocusChanged: Pick<
+        typeof browser.windows.onFocusChanged,
+        "addListener" | "removeListener"
+      >;
+    };
+    scripting: {
+      executeScript: (options: Injection) => Promise<ScriptResult[]>;
+    };
+  };
+  const api: FillBrowser = {
+    runtime: {
+      id: popup.id,
+      // getURL identifies the trusted popup.
+      getURL: () => popup.url,
+      // sendMessage reports which window owns the popup.
+      sendMessage: async () => win.popupWindow,
     },
-    session,
-  );
-  /** send passes a message to the production handler and waits for its reply if it handles it. */
-  function send(message, from = popup) {
-    return new Promise((resolve) => {
+    tabs,
+    windows,
+    scripting: {
+      executeScript,
+    },
+  };
+
+  const handler = new Autofill(api as typeof browser, session);
+  // send waits for a reply when the handler accepts a message.
+  function send(message: unknown, from: Browser.runtime.MessageSender = popup) {
+    return new Promise<boolean | CredentialResult | undefined>((resolve) => {
       if (!handler.onMessage(message, from, resolve)) resolve(undefined);
     });
   }
-  /** begin starts a fill and waits for injection so tests can act while it is in progress. */
+  // begin starts a fill and waits for injection so tests can act while it is in progress.
   async function begin() {
     const status = send(start);
     const options = await injection.promise;
@@ -136,6 +228,7 @@ async function setup() {
       status,
       message,
       options,
+      // redeem requests credentials from the target document.
       redeem: () => send(message, sender),
     };
   }
@@ -233,7 +326,7 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
       origin: "https://sub.login.example:8443",
     },
     {
-      documentLifecycle: "cached",
+      documentLifecycle: "cached" as const,
     },
   ]) {
     expect(
@@ -386,16 +479,30 @@ test("a cancelled queued fill never reaches Paw", async () => {
   expect(port.sent).toHaveLength(2);
 });
 
-for (const [name, cancel] of Object.entries({
-  reload: ({ tabs }) =>
-    tabs.onUpdated.emit(1, {
-      status: "loading",
-    }),
-  navigation: ({ tabs }) =>
-    tabs.onUpdated.emit(1, {
-      url: `${origin}/next`,
-    }),
+for (const [name, cancel] of Object.entries<
+  (fixture: Awaited<ReturnType<typeof setup>>) => void
+>({
+  // reload starts loading the target tab again.
+  reload: ({ tabs, tab }) =>
+    tabs.onUpdated.emit(
+      1,
+      {
+        status: "loading",
+      },
+      tab,
+    ),
+  // navigation changes the target URL.
+  navigation: ({ tabs, tab }) =>
+    tabs.onUpdated.emit(
+      1,
+      {
+        url: `${origin}/next`,
+      },
+      tab,
+    ),
+  // focus simulates a loss of window focus.
   focus: ({ windows }) => windows.onFocusChanged.emit(-1),
+  // switch activates another tab and then returns to the target.
   switch: ({ tabs }) => {
     tabs.onActivated.emit({
       tabId: 3,
@@ -422,7 +529,7 @@ for (const [name, cancel] of Object.entries({
       result: credentials,
     });
     await fixture.searched.promise;
-    expect(port.sent.at(-1).action).toBe("login.search");
+    expect(port.sent.at(-1)?.action).toBe("login.search");
     port.receive(empty);
     expect((await search).kind).toBe("success");
   });
@@ -490,8 +597,8 @@ test("disconnect between the last tab check and sending the reply withholds cred
   const { status, redeem } = await begin();
   const reply = redeem();
   await posted.promise;
-  // Let verifyTarget resolve and the awaiting redemption resume before disconnecting.
   Object.defineProperty(tab, "pendingUrl", {
+    // get delays disconnection until redemption resumes after verification.
     get() {
       queueMicrotask(() => queueMicrotask(() => session.disconnect()));
       return undefined;

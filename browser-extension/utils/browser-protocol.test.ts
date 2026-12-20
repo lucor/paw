@@ -6,24 +6,32 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  type AuthorizeRequest,
+  type CopyRequest,
   decodeResponse,
+  type FillRequest,
+  type LoginSummary,
   MAX_FAVICON_SIZE,
   MAX_LOGIN_RESULTS,
   MAX_REQUEST_SIZE,
   PROTOCOL_ERROR_CODES,
+  type SearchRequest,
   validateOutgoingRequest,
   validateRequest,
 } from "./browser-protocol.ts";
 
-const authorize = {
+// authorize requests access to Paw.
+const authorize: AuthorizeRequest = {
   action: ACTION_AUTHORIZE,
   params: {},
 };
-const search = {
+// search requests all available logins.
+const search: SearchRequest = {
   action: ACTION_LOGIN_SEARCH,
   params: {},
 };
-const copy = {
+// copy requests a single password.
+const copy: CopyRequest = {
   action: ACTION_LOGIN_GET,
   params: {
     vault_id: "opaque:vault",
@@ -34,7 +42,8 @@ const copy = {
     ],
   },
 };
-const fill = {
+// fill requests all three supported fields for one URL.
+const fill: FillRequest = {
   action: ACTION_LOGIN_GET,
   params: {
     vault_id: "vault",
@@ -49,20 +58,21 @@ const fill = {
   },
 };
 
-function searchResult(logins = []) {
+// searchResult builds a response fixture with valid or malformed login entries.
+function searchResult<T = LoginSummary>(logins: T[] = []) {
   return {
     vaults: [
       {
         id: "v",
         name: "Personal",
-        icon: "paw",
-        color: "none",
+        icon: "paw" as const,
+        color: "none" as const,
       },
       {
         id: "vault",
         name: "Personal",
-        icon: "paw",
-        color: "none",
+        icon: "paw" as const,
+        color: "none" as const,
       },
     ],
     logins,
@@ -456,21 +466,22 @@ describe("incoming browser protocol", () => {
       matches_origin: false,
       has_totp: false,
     };
-    expect(
-      decodeResponse(search, {
-        result: searchResult(
-          Array.from(
-            {
-              length: MAX_LOGIN_RESULTS,
-            },
-            (_, index) => ({
-              ...summary,
-              item_id: String(index),
-            }),
-          ),
+    const decoded = decodeResponse(search, {
+      result: searchResult(
+        Array.from(
+          {
+            length: MAX_LOGIN_RESULTS,
+          },
+          (_, index) => ({
+            ...summary,
+            item_id: String(index),
+          }),
         ),
-      }).result.logins,
-    ).toHaveLength(MAX_LOGIN_RESULTS);
+      ),
+    });
+    if (!("result" in decoded && "logins" in decoded.result))
+      throw new Error("missing search result");
+    expect(decoded.result.logins).toHaveLength(MAX_LOGIN_RESULTS);
     for (const result of [
       searchResult([
         {

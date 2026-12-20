@@ -6,22 +6,31 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  type AuthorizationResponse,
+  type AuthorizeRequest,
+  type CopyRequest,
+  type ProtocolErrorResponse,
+  type SearchRequest,
 } from "./browser-protocol.ts";
 import {
   NativeMessagingClient,
   NativeMessagingError,
+  type NativeMessagingErrorCode,
 } from "./native-messaging.ts";
-import { FakePort } from "./test-helpers/fake-port.js";
+import { FakePort } from "./test-helpers/fake-port.ts";
 
-const authorize = {
+// authorize requests access to Paw.
+const authorize: AuthorizeRequest = {
   action: ACTION_AUTHORIZE,
   params: {},
 };
-const search = {
+// search requests all available logins.
+const search: SearchRequest = {
   action: ACTION_LOGIN_SEARCH,
   params: {},
 };
-const copy = {
+// copy requests a single password.
+const copy: CopyRequest = {
   action: ACTION_LOGIN_GET,
   params: {
     vault_id: "vault",
@@ -32,11 +41,13 @@ const copy = {
     ],
   },
 };
-const authorized = {
+// authorized represents a successful authorization.
+const authorized: AuthorizationResponse = {
   result: {
     authorized: true,
   },
 };
+// searchResult represents an empty search response.
 const searchResult = {
   result: {
     vaults: [],
@@ -47,14 +58,16 @@ const searchResult = {
   },
 };
 
+// clientFor pairs a client with its controllable transport.
 function clientFor(port = new FakePort()) {
   return {
     port,
-    client: new NativeMessagingClient(port),
+    client: new NativeMessagingClient(port.asPort()),
   };
 }
 
-function expectCode(promise, code) {
+// expectCode checks the transport error and its stable code.
+function expectCode(promise: Promise<unknown>, code: NativeMessagingErrorCode) {
   return expect(promise).rejects.toMatchObject({
     name: "NativeMessagingError",
     code,
@@ -100,7 +113,7 @@ describe("NativeMessagingClient", () => {
 
   test("rejects invalid and oversized requests without sending or closing", async () => {
     const { client, port } = clientFor();
-    const invalidSearch = {
+    const invalidSearch: SearchRequest = {
       action: ACTION_LOGIN_SEARCH,
       params: {},
     };
@@ -111,9 +124,10 @@ describe("NativeMessagingClient", () => {
     await expectCode(
       client.request({
         ...authorize,
-        params: {
+        // Add an unexpected property to exercise the runtime validator.
+        params: Object.assign({}, authorize.params, {
           extra: true,
-        },
+        }),
       }),
       "invalid_request",
     );
@@ -153,7 +167,7 @@ describe("NativeMessagingClient", () => {
     jest.useFakeTimers();
     const { client, port } = clientFor();
     const pending = client.request(authorize);
-    const response = {
+    const response: ProtocolErrorResponse = {
       error: {
         code: "browser_integration_unavailable",
       },

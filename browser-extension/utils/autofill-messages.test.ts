@@ -4,13 +4,18 @@
 import { expect, test } from "bun:test";
 import {
   buildFillParams,
+  type FillCommand,
   isCredentialRequest,
   isFillCommand,
   isTargetDocument,
 } from "./autofill-messages.ts";
+import type { FillRequest } from "./browser-protocol.ts";
+import { tabDefaults } from "./test-helpers/tab.ts";
 
+// origin identifies the page allowed to receive credentials.
 const origin = "https://accounts.example:8443";
-const command = {
+// command binds the popup selection to a tab and login.
+const command: FillCommand = {
   type: "login.fill",
   tabId: 17,
   windowId: 3,
@@ -18,7 +23,12 @@ const command = {
   vault_id: "vault",
   item_id: "login",
 };
-const request = {
+// request selects the fields needed by the document.
+const request: {
+  type: string;
+  id: string;
+  fields: FillRequest["params"]["fields"];
+} = {
   type: "fill.credentials",
   id: "operation",
   fields: [
@@ -71,6 +81,7 @@ test("only the top document at the exact URL and origin can request credentials"
       windowId: command.windowId,
       url: command.url,
       active: true,
+      ...tabDefaults,
     },
     origin,
     url: command.url,

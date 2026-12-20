@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, jest, test } from "bun:test";
+import type {
+  CopyRequest,
+  SearchRequest,
+  SearchResult,
+} from "./browser-protocol.ts";
 import { NativeMessagingClient } from "./native-messaging.ts";
 import { finishCopy } from "./popup-copy.ts";
 import { AuthorizationSession } from "./session.ts";
@@ -9,15 +14,17 @@ import {
   createSessionMessageHandler,
   isSessionMessage,
 } from "./session-messages.ts";
-import { FakePort } from "./test-helpers/fake-port.js";
+import { FakePort } from "./test-helpers/fake-port.ts";
 
+// authorizedResponse confirms access to Paw.
 const authorizedResponse = {
   result: {
     authorized: true,
   },
 };
 
-function sessionWithPorts(ports = []) {
+// sessionWithPorts supplies one fake port per connection attempt.
+function sessionWithPorts(ports: FakePort[] = []) {
   let created = 0;
   const session = new AuthorizationSession(() => {
     const port = ports[created];
@@ -25,10 +32,11 @@ function sessionWithPorts(ports = []) {
     if (!port) {
       throw new Error("test port unavailable");
     }
-    return new NativeMessagingClient(port);
+    return new NativeMessagingClient(port.asPort());
   });
   return {
     session,
+    // created reports how many connections the session attempted.
     created: () => created,
   };
 }
@@ -38,7 +46,7 @@ afterEach(() => {
 });
 
 describe("credential copy", () => {
-  const params = {
+  const params: CopyRequest["params"] = {
     vault_id: "vault-2",
     item_id: "item",
     mode: "copy",
@@ -46,7 +54,7 @@ describe("credential copy", () => {
       "password",
     ],
   };
-  const request = {
+  const request: CopyRequest = {
     action: "login.get",
     params,
   };
@@ -287,8 +295,8 @@ describe("credential copy", () => {
       "username",
       "password",
       "totp",
-    ]) {
-      const selected = {
+    ] as const) {
+      const selected: CopyRequest = {
         ...request,
         params: {
           ...params,
@@ -303,7 +311,8 @@ describe("credential copy", () => {
           [field]: "  $Ω\n ",
         },
       };
-      const write = Promise.withResolvers();
+      const write = Promise.withResolvers<void>();
+      // writeText waits for the simulated clipboard operation.
       const writeText = jest.fn(() => write.promise);
       const status = finishCopy(selected, result, {
         writeText,
@@ -392,9 +401,11 @@ describe("AuthorizationSession", () => {
     const { session } = sessionWithPorts([
       port,
     ]);
-    const unhandled = [];
-    const onUnhandled = (reason) => unhandled.push(reason);
+    const unhandled: unknown[] = [];
+    // onUnhandled records unexpected promise rejections.
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
+    // respond simulates a recipient that closed before delivery.
     const respond = jest.fn(() => {
       throw new Error("response recipient is unavailable");
     });
@@ -484,7 +495,7 @@ describe("AuthorizationSession", () => {
       "authorization_timeout",
       "application_busy",
       "browser_integration_unavailable",
-    ]) {
+    ] as const) {
       const failedPort = new FakePort();
       const retryPort = new FakePort();
       const { session, created } = sessionWithPorts([
@@ -808,7 +819,7 @@ describe("AuthorizationSession", () => {
       action: "login.search",
       params,
     });
-    const result = {
+    const result: SearchResult = {
       vaults: [
         {
           id: "vault-1",
@@ -890,9 +901,12 @@ describe("AuthorizationSession", () => {
       kind: "failure",
       code: "request_timeout",
     });
-    const invalidRequest = session.search({
+    // Simulate an untyped caller passing a numeric query.
+    const invalidParams: SearchRequest["params"] = {};
+    Object.assign(invalidParams, {
       query: 42,
     });
+    const invalidRequest = session.search(invalidParams);
     await expect(invalidRequest).resolves.toEqual({
       kind: "failure",
       code: "invalid_request",
@@ -907,7 +921,7 @@ describe("AuthorizationSession", () => {
     for (const code of [
       "authorization_required",
       "browser_integration_unavailable",
-    ]) {
+    ] as const) {
       const port = new FakePort();
       const { session } = sessionWithPorts([
         port,
@@ -1263,7 +1277,7 @@ describe("internal session messages", () => {
           url: "chrome-extension://extension-id/options.html",
         },
       ],
-    ]) {
+    ] as const) {
       expect(handler(message, sender, respond)).toBeUndefined();
     }
     expect(respond).not.toHaveBeenCalled();
@@ -1395,9 +1409,11 @@ describe("internal session messages", () => {
     const authorization = session.authorize();
     port.receive(authorizedResponse);
     await authorization;
-    const unhandled = [];
-    const onUnhandled = (reason) => unhandled.push(reason);
+    const unhandled: unknown[] = [];
+    // onUnhandled records unexpected promise rejections.
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
+    // unavailableRecipient simulates a closed popup.
     const unavailableRecipient = jest.fn(() => {
       throw new Error("response recipient is unavailable");
     });

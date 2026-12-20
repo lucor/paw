@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, test } from "bun:test";
+import type {
+  LoginSummary,
+  SearchResult,
+  SearchVault,
+} from "./browser-protocol.ts";
 import {
   extractPageOrigin,
   faviconDataURL,
@@ -14,7 +19,12 @@ import {
   vaultPresentation,
 } from "./popup-search.ts";
 
-const login = (title, matches_origin, extra = {}) => ({
+// login builds a summary with optional field overrides.
+const login = (
+  title: string,
+  matches_origin: boolean,
+  extra: Partial<LoginSummary> = {},
+): LoginSummary => ({
   vault_id: "private-vault-id",
   item_id: "private-item-id",
   title,
@@ -24,7 +34,11 @@ const login = (title, matches_origin, extra = {}) => ({
   ...extra,
 });
 
-const result = (logins = [], extra = {}) => ({
+// result builds a search result for the supplied logins.
+const result = (
+  logins: LoginSummary[] = [],
+  extra: Partial<SearchResult> = {},
+): SearchResult => ({
   vaults: [
     {
       id: "private-vault-id",
@@ -43,7 +57,8 @@ const result = (logins = [], extra = {}) => ({
 describe("popup search presentation", () => {
   test("shows a single header or a selector and only annotates rows across vaults", () => {
     const [first] = result().vaults;
-    const second = {
+    if (!first) throw new Error("missing fixture vault");
+    const second: SearchVault = {
       ...first,
       id: "second",
       name: "Work and shared infrastructure accounts for engineering",
@@ -69,6 +84,7 @@ describe("popup search presentation", () => {
       icon: "vault",
       color: "none",
     });
+    if (!all.header) throw new Error("missing vault header");
     expect(all.options).toEqual([
       all.header,
       ...both,
@@ -90,7 +106,11 @@ describe("popup search presentation", () => {
       "https://site.test",
     );
     expect(
-      groups.map((group) => all.rows.get(group.logins[0].vault_id)),
+      groups.map((group) => {
+        const [item] = group.logins;
+        if (!item) throw new Error("empty login group");
+        return all.rows.get(item.vault_id);
+      }),
     ).toEqual(both);
     const filtered = vaultPresentation(both, second.id);
     expect(filtered.header).toEqual(second);

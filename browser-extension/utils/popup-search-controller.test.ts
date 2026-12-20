@@ -2,25 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, jest, test } from "bun:test";
+import type { SearchResult } from "./browser-protocol.ts";
 import { PopupSearchController } from "./popup-search-controller.ts";
+import type { SearchOutcome } from "./session.ts";
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return {
-    promise,
-    resolve,
-    reject,
-  };
+// PendingSearch records a query until the test supplies its outcome.
+type PendingSearch = {
+  query: string;
+  vaultID?: string;
+  request: PromiseWithResolvers<SearchOutcome>;
+};
+
+// requestAt fails immediately if the controller skipped an expected search.
+function requestAt(requests: PendingSearch[], index: number) {
+  const pending = requests[index];
+  if (!pending) throw new Error(`missing search at index ${index}`);
+  return pending.request;
 }
 
-function success(title) {
+// success labels a response so tests can distinguish successive searches.
+function success(title: string) {
   return {
-    kind: "success",
+    kind: "success" as const,
     result: {
       vaults: [],
       logins: [],
@@ -28,18 +31,24 @@ function success(title) {
       theme: "system",
       truncated: false,
       title,
+    } satisfies SearchResult & {
+      title: string;
     },
   };
 }
 
+// setup records controller activity and lets tests complete searches in order.
 function setup() {
-  const requests = [];
-  const outcomes = [];
-  const failures = [];
-  const searching = [];
+  const requests: PendingSearch[] = [];
+  const outcomes: {
+    outcome: SearchOutcome;
+    current: boolean;
+  }[] = [];
+  const failures: boolean[] = [];
+  const searching: string[] = [];
   const controller = new PopupSearchController(
     (query, vaultID) => {
-      const request = deferred();
+      const request = Promise.withResolvers<SearchOutcome>();
       requests.push({
         vaultID,
         query,
@@ -64,6 +73,7 @@ function setup() {
   };
 }
 
+// settle lets the controller process a completed search.
 async function settle() {
   await Promise.resolve();
   await Promise.resolve();
@@ -80,20 +90,20 @@ describe("popup search concurrency", () => {
     controller.enter();
     controller.setQuery("mail");
     controller.selectVault("a");
-    requests[0].request.resolve(success("old"));
+    requestAt(requests, 0).resolve(success("old"));
     await settle();
     expect(requests[1]).toMatchObject({
       query: "mail",
       vaultID: "a",
     });
     controller.selectVault("b");
-    requests[1].request.resolve(success("stale"));
+    requestAt(requests, 1).resolve(success("stale"));
     await settle();
     expect(requests[2]).toMatchObject({
       query: "mail",
       vaultID: "b",
     });
-    requests[2].request.resolve(success("missing"));
+    requestAt(requests, 2).resolve(success("missing"));
     await settle();
     expect(controller.selectedVault).toBe("");
     expect(requests[3]).toMatchObject({
@@ -101,7 +111,7 @@ describe("popup search concurrency", () => {
       vaultID: "",
     });
     expect(outcomes).toHaveLength(0);
-    requests[3].request.resolve(success("all"));
+    requestAt(requests, 3).resolve(success("all"));
     await settle();
     expect(outcomes).toHaveLength(1);
     controller.selectVault("a");
@@ -115,7 +125,7 @@ describe("popup search concurrency", () => {
     expect(state.requests.map(({ query }) => query)).toEqual([
       "",
     ]);
-    state.requests[0].request.resolve(success("initial"));
+    requestAt(state.requests, 0).resolve(success("initial"));
     await settle();
     state.controller.leave();
     state.controller.enter();
@@ -129,7 +139,7 @@ describe("popup search concurrency", () => {
     jest.useFakeTimers();
     const state = setup();
     state.controller.enter();
-    state.requests[0].request.resolve(success("initial"));
+    requestAt(state.requests, 0).resolve(success("initial"));
     await settle();
     state.controller.setQuery("paw");
     jest.advanceTimersByTime(249);
@@ -139,7 +149,7 @@ describe("popup search concurrency", () => {
       "",
       "paw",
     ]);
-    state.requests[1].request.resolve(success("text"));
+    requestAt(state.requests, 1).resolve(success("text"));
     await settle();
     state.controller.setQuery("");
     jest.advanceTimersByTime(250);
@@ -161,7 +171,7 @@ describe("popup search concurrency", () => {
     expect(state.requests.map(({ query }) => query)).toEqual([
       "",
     ]);
-    state.requests[0].request.resolve(success("stale"));
+    requestAt(state.requests, 0).resolve(success("stale"));
     await settle();
     expect(state.requests.map(({ query }) => query)).toEqual([
       "",
@@ -175,11 +185,11 @@ describe("popup search concurrency", () => {
     state.controller.enter();
     state.controller.setQuery("new");
     jest.advanceTimersByTime(250);
-    state.requests[0].request.resolve(success("obsolete"));
+    requestAt(state.requests, 0).resolve(success("obsolete"));
     await settle();
     state.controller.setQuery("newest");
     jest.advanceTimersByTime(250);
-    state.requests[1].request.resolve({
+    requestAt(state.requests, 1).resolve({
       kind: "failure",
       code: "timeout",
     });
@@ -193,7 +203,7 @@ describe("popup search concurrency", () => {
     state.controller.enter();
     state.controller.setQuery("new");
     jest.advanceTimersByTime(250);
-    state.requests[0].request.resolve({
+    requestAt(state.requests, 0).resolve({
       kind: "unavailable",
       state: {
         status: "disconnected",
@@ -201,8 +211,8 @@ describe("popup search concurrency", () => {
     });
     await settle();
     expect(state.outcomes).toHaveLength(1);
-    expect(state.outcomes[0].outcome.kind).toBe("unavailable");
-    expect(state.outcomes[0].current).toBe(false);
+    expect(state.outcomes[0]?.outcome.kind).toBe("unavailable");
+    expect(state.outcomes[0]?.current).toBe(false);
   });
 
   test("processes a superseded outcome from an obsolete query", async () => {
@@ -211,7 +221,7 @@ describe("popup search concurrency", () => {
     state.controller.enter();
     state.controller.setQuery("latest");
     jest.advanceTimersByTime(250);
-    state.requests[0].request.resolve({
+    requestAt(state.requests, 0).resolve({
       kind: "superseded",
     });
     await settle();
@@ -231,11 +241,10 @@ describe("popup search concurrency", () => {
 
   test("reenters the authorized view with a fresh initial search after reconciliation", async () => {
     jest.useFakeTimers();
-    const requests = [];
-    let controller;
-    controller = new PopupSearchController(
+    const requests: PendingSearch[] = [];
+    const controller = new PopupSearchController(
       (query) => {
-        const request = deferred();
+        const request = Promise.withResolvers<SearchOutcome>();
         requests.push({
           query,
           request,
@@ -261,7 +270,7 @@ describe("popup search concurrency", () => {
     controller.enter();
     controller.setQuery("obsolete");
     jest.advanceTimersByTime(250);
-    requests[0].request.resolve({
+    requestAt(requests, 0).resolve({
       kind: "superseded",
     });
     await settle();
@@ -279,7 +288,7 @@ describe("popup search concurrency", () => {
     state.controller.setQuery("pending");
     state.controller.leave();
     jest.advanceTimersByTime(500);
-    state.requests[0].request.resolve(success("late"));
+    requestAt(state.requests, 0).resolve(success("late"));
     await settle();
     expect(state.requests).toHaveLength(1);
     expect(state.outcomes).toEqual([]);
@@ -289,11 +298,11 @@ describe("popup search concurrency", () => {
     jest.useFakeTimers();
     const state = setup();
     state.controller.enter();
-    state.requests[0].request.resolve(success("initial"));
+    requestAt(state.requests, 0).resolve(success("initial"));
     await settle();
     state.controller.setQuery("retry me");
     jest.advanceTimersByTime(250);
-    state.requests[1].request.resolve({
+    requestAt(state.requests, 1).resolve({
       kind: "failure",
       code: "timeout",
     });
@@ -313,10 +322,10 @@ describe("popup search concurrency", () => {
     state.controller.leave();
     state.controller.enter();
     expect(state.requests).toHaveLength(1);
-    state.requests[0].request.resolve(success("old lifecycle"));
+    requestAt(state.requests, 0).resolve(success("old lifecycle"));
     await settle();
     expect(state.outcomes).toEqual([]);
     expect(state.requests).toHaveLength(2);
-    expect(state.requests[1].query).toBe("");
+    expect(state.requests[1]?.query).toBe("");
   });
 });

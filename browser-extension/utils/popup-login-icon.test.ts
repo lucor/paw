@@ -74,9 +74,18 @@ test("hashes the complete normalized title as UTF-8 against Paw's palette", () =
       "#fbcfe8",
       "#5b2144",
     ],
-  ];
+  ] as const;
   for (const [title, letter, light, dark] of cases) {
-    expect(
+    expect<
+      | {
+          letter: string;
+          colors: {
+            light: string;
+            dark: string;
+          };
+        }
+      | undefined
+    >(
       loginIconPresentation({
         title,
       }).initial,

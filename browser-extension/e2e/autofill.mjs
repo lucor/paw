@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { compileFunction } from "node:vm";
 import { chromium } from "@playwright/test";
-import { EventPort, FakePort } from "../utils/test-helpers/fake-port.js";
+import { EventPort, FakePort } from "../utils/test-helpers/fake-port.ts";
 
 // origin defines the only trusted destination for the local login fixtures.
 const origin = "https://accounts.example";
