@@ -183,6 +183,6 @@ description = "Build the isolated Linux Paw browser E2E image"
 run = "docker build -f browser-extension/e2e/Dockerfile -t paw-e2e:local ."
 
 [tasks.e2e]
-description = "Run the Paw browser authorization E2E scenario in a disposable container"
+description = "Run the Paw browser integration and authorization E2E tests in a disposable container"
 depends = ["e2e-build"]
 run = "bash browser-extension/e2e/run.sh"

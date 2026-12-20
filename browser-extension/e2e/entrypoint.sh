@@ -63,6 +63,6 @@ while :; do
 done
 
 export PAW_WINDOW_ID="$paw_window"
-printf 'Paw GUI and agent ready; running serial Playwright authorization proof.\n'
-cd /workspace/browser-extension/e2e
-DEBUG=pw:browser node ../node_modules/@playwright/test/cli.js test
+printf 'Paw GUI and agent ready; running Playwright browser tests.\n'
+cd /workspace/browser-extension
+DEBUG=pw:browser node node_modules/@playwright/test/cli.js test

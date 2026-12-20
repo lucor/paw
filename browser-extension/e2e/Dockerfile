@@ -34,7 +34,8 @@ WORKDIR /workspace/browser-extension
 
 COPY browser-extension/ ./
 RUN bun install --frozen-lockfile \
-    && bun run build
+    && bun run build \
+    && bun run build:firefox
 
 RUN bun run typecheck
 
@@ -55,14 +56,21 @@ RUN apt-get update \
 COPY --from=paw-build --chown=paw:paw /out/paw /usr/local/bin/paw
 COPY --from=paw-build --chown=paw:paw /out/paw-seed /usr/local/bin/paw-seed
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/.output/chrome-mv3/ /workspace/browser-extension/.output/chrome-mv3/
+# Autofill runs the Firefox-generated injection without loading the Firefox extension.
+COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/.output/firefox-mv3/background.js /workspace/browser-extension/.output/firefox-mv3/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/@playwright/ /workspace/browser-extension/node_modules/@playwright/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/playwright/ /workspace/browser-extension/node_modules/playwright/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/playwright-core/ /workspace/browser-extension/node_modules/playwright-core/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/package.json /workspace/browser-extension/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/playwright.config.ts /workspace/browser-extension/
-COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/e2e/authorization.spec.ts /workspace/browser-extension/e2e/
-COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/e2e/desktop.ts /workspace/browser-extension/e2e/
-COPY --chown=paw:paw browser-extension/e2e/entrypoint.sh /workspace/browser-extension/e2e/entrypoint.sh
+COPY --from=extension-build --chown=paw:paw \
+    /workspace/browser-extension/e2e/authorization.spec.ts \
+    /workspace/browser-extension/e2e/autofill.spec.ts \
+    /workspace/browser-extension/e2e/desktop.ts \
+    /workspace/browser-extension/e2e/login.html \
+    /workspace/browser-extension/e2e/entrypoint.sh \
+    /workspace/browser-extension/e2e/
+COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/utils/test-helpers/fake-port.ts /workspace/browser-extension/utils/test-helpers/
 
 USER paw
 WORKDIR /workspace/browser-extension

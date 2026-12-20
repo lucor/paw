@@ -1,13 +1,53 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Run with node --test e2e/autofill.mjs after building both production bundles.
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
-import { chromium } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type {
+  CredentialField,
+  CredentialResult,
+} from "../utils/browser-protocol.ts";
+import type { fillDocument } from "../utils/fill-document.ts";
 import { EventPort, FakePort } from "../utils/test-helpers/fake-port.ts";
+
+// FillOptions controls changes to the document and simulated credential replies.
+type FillOptions = {
+  fullPage?: boolean;
+  unrelated?: boolean;
+  replaceSubmit?: boolean;
+  outside?: "password" | "hint";
+  offscreen?: boolean;
+  react?: boolean;
+  onInput?: boolean;
+  mutation?:
+    | "duplicate"
+    | "replace"
+    | "expire"
+    | "remove"
+    | "purpose"
+    | "action"
+    | "owner"
+    | "populated"
+    | "spa"
+    | "restore";
+  partial?: false | CredentialResult;
+};
+
+declare global {
+  // Window exposes the simulated popup state and the captured injection to Playwright.
+  interface Window {
+    popupState: {
+      commands: {
+        type: string;
+      }[];
+      didClose?: boolean;
+      success?: boolean;
+    };
+    fill: typeof fillDocument;
+  }
+}
 
 // origin defines the only trusted destination for the local login fixtures.
 const origin = "https://accounts.example";
@@ -21,34 +61,29 @@ const values = {
   password: "synthetic",
   totp: "012345",
 };
-let browser;
-before(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH,
-  });
-});
-after(() => browser?.close());
-
 /**
  * serializedFunction captures the injected function from a production build.
  * Only browser APIs and the Native Messaging transport are simulated.
  */
-async function serializedFunction(build) {
+async function serializedFunction(build: "chrome" | "firefox") {
   const port = new FakePort();
   const onMessage = new EventPort();
   const popup = {
     id: "paw",
     url: "chrome-extension://paw/popup.html",
   };
-  const injected = Promise.withResolvers();
+  const injected = Promise.withResolvers<string>();
   const api = {
     runtime: {
       id: popup.id,
+      // getURL supplies the extension popup URL for sender checks.
       getURL: () => popup.url,
       onMessage,
+      // connectNative returns the simulated Native Messaging transport.
       connectNative: () => port,
     },
     tabs: {
+      // get returns the active tab targeted by the fill command.
       get: async () => ({
         active: true,
         id: 1,
@@ -62,6 +97,7 @@ async function serializedFunction(build) {
       onUpdated: new EventPort(),
     },
     windows: {
+      // get returns the focused window containing the active tab.
       get: async () => ({
         id: 2,
         focused: true,
@@ -70,20 +106,23 @@ async function serializedFunction(build) {
     },
     scripting: {
       // executeScript captures the actual function without running it in Node.
-      executeScript: async ({ func }) => {
+      executeScript: async ({ func }: { func: typeof fillDocument }) => {
         injected.resolve(func.toString());
         return [];
       },
     },
   };
-  const background = readFileSync(`.output/${build}-mv3/background.js`, "utf8");
+  const background = readFileSync(
+    new URL(`../.output/${build}-mv3/background.js`, import.meta.url),
+    "utf8",
+  );
   compileFunction(background, [
     "globalThis",
   ])({
     browser: api,
     chrome: api,
   });
-  const auth = new Promise((resolve) =>
+  const auth = new Promise<unknown>((resolve) =>
     onMessage.emit(
       {
         type: "session.authorize",
@@ -97,7 +136,7 @@ async function serializedFunction(build) {
       authorized: true,
     },
   });
-  assert.equal((await auth).status, "authorized");
+  expect(await auth).toHaveProperty("status", "authorized");
   const status = new Promise((resolve) =>
     onMessage.emit(
       {
@@ -116,12 +155,17 @@ async function serializedFunction(build) {
   return injected.promise;
 }
 
-test("production popup waits for a successful explicit fill of a matching entry", async (t) => {
-  const page = await browser.newPage();
-  t.after(() => page.close());
+test("production popup waits for a successful explicit fill of a matching entry", async ({
+  page,
+}) => {
   await page.route("https://popup.example/**", (route) =>
     route.fulfill({
-      path: `.output/chrome-mv3${new URL(route.request().url()).pathname}`,
+      path: fileURLToPath(
+        new URL(
+          `../.output/chrome-mv3${new URL(route.request().url()).pathname}`,
+          import.meta.url,
+        ),
+      ),
     }),
   );
   await page.addInitScript((url) => {
@@ -135,87 +179,100 @@ test("production popup waits for a successful explicit fill of a matching entry"
         url,
       ],
     };
-    window.commands = [];
+    window.popupState = {
+      commands: [],
+    };
+    // close records the popup's attempt to close after a successful fill.
     window.close = () => {
-      window.didClose = true;
+      window.popupState.didClose = true;
     };
-    window.browser = {
-      tabs: {
-        query: async () => [
-          {
-            id: 1,
-            windowId: 2,
-            url,
+    Object.assign(window, {
+      browser: {
+        tabs: {
+          // query returns the active tab used by the popup to match logins.
+          query: async () => [
+            {
+              id: 1,
+              windowId: 2,
+              url,
+            },
+          ],
+        },
+        runtime: {
+          id: "paw",
+          // getURL resolves extension assets against the routed popup page.
+          getURL: (path: string) => path,
+          onMessage: {
+            // addListener accepts subscriptions because the test sends no UI events.
+            addListener() {},
           },
-        ],
-      },
-      runtime: {
-        id: "paw",
-        getURL: (path) => path,
-        onMessage: {
-          addListener() {},
-        },
-        sendMessage: async (message) => {
-          window.commands.push(message);
-          if (message.type === "session.status")
-            return {
-              status: "authorized",
-            };
-          if (message.type === "login.search")
-            return {
-              kind: "success",
-              result: {
-                vaults: [
-                  {
-                    id: "v",
-                    icon: "paw",
-                    color: "none",
-                    name: "Vault",
-                  },
-                ],
-                logins: [
-                  login,
-                  {
-                    ...login,
-                    item_id: "j",
-                    title: "Other",
-                    matches_origin: false,
-                  },
-                ],
-                has_locked_vaults: false,
-                truncated: false,
-                theme: "system",
-              },
-            };
-          if (message.type === "login.fill") return window.success === true;
-          throw Error();
+          // sendMessage records commands and provides the simulated background replies.
+          sendMessage: async (message: { type: string }) => {
+            window.popupState.commands.push(message);
+            if (message.type === "session.status")
+              return {
+                status: "authorized",
+              };
+            if (message.type === "login.search")
+              return {
+                kind: "success",
+                result: {
+                  vaults: [
+                    {
+                      id: "v",
+                      icon: "paw",
+                      color: "none",
+                      name: "Vault",
+                    },
+                  ],
+                  logins: [
+                    login,
+                    {
+                      ...login,
+                      item_id: "j",
+                      title: "Other",
+                      matches_origin: false,
+                    },
+                  ],
+                  has_locked_vaults: false,
+                  truncated: false,
+                  theme: "system",
+                },
+              };
+            if (message.type === "login.fill")
+              return window.popupState.success === true;
+            throw Error();
+          },
         },
       },
-    };
+    });
   }, url);
   await page.goto("https://popup.example/popup.html");
   const fill = page.getByRole("button", {
     name: "Fill Match",
   });
-  await fill.waitFor({
+  await expect(fill).toBeVisible({
     timeout: 3000,
   });
-  assert.equal(await page.locator(".login-fill").count(), 1);
-  assert.equal(await page.locator(".login-actions").count(), 2);
-  assert.equal(await page.locator(".website-action").count(), 2);
-  assert.deepEqual(
-    await page.evaluate(() => window.commands.map((command) => command.type)),
-    [
-      "session.status",
-      "login.search",
-    ],
-  );
+  await expect(page.locator(".login-fill")).toHaveCount(1);
+  await expect(page.locator(".login-actions")).toHaveCount(2);
+  await expect(page.locator(".website-action")).toHaveCount(2);
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.map((command) => command.type),
+    ),
+  ).toStrictEqual([
+    "session.status",
+    "login.search",
+  ]);
   await fill.click();
-  await page.getByText("Could not fill this page.").waitFor({
+  await expect(page.getByText("Could not fill this page.")).toBeVisible({
     timeout: 3000,
   });
-  assert.equal(await page.evaluate(() => window.didClose), undefined);
-  assert.deepEqual(await page.evaluate(() => window.commands.at(-1)), {
+  expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
+  expect(
+    await page.evaluate(() => window.popupState.commands.at(-1)),
+  ).toStrictEqual({
     type: "login.fill",
     tabId: 1,
     windowId: 2,
@@ -224,22 +281,24 @@ test("production popup waits for a successful explicit fill of a matching entry"
     item_id: "i",
   });
   await page.evaluate(() => {
-    window.success = true;
+    window.popupState.success = true;
   });
   await fill.click();
-  await page.waitForFunction(() => window.didClose, undefined, {
-    timeout: 3000,
-  });
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose), {
+      timeout: 3000,
+    })
+    .toBe(true);
 });
 
 for (const build of [
   "chrome",
   "firefox",
-]) {
-  test(`${build} production function fills only its original plan`, async (t) => {
+] as const) {
+  test(`${build} production function fills only its original plan`, async ({
+    page,
+  }) => {
     const source = await serializedFunction(build);
-    const page = await browser.newPage();
-    t.after(() => page.close());
     await page.route(url, (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -254,7 +313,7 @@ for (const build of [
      * run records requests, events and values for one fill. Complete fixtures
      * keep their own form so the browser resolves real control associations.
      */
-    async function run(html, opts = {}) {
+    async function run(html: string, opts: FillOptions = {}) {
       return page.evaluate(
         async ({ html, opts, values }) => {
           document.body.innerHTML = opts.fullPage
@@ -266,11 +325,16 @@ for (const build of [
             ...document.querySelectorAll("input"),
           ];
           const last = inputs.at(-1);
+          if (!form || !last) {
+            throw new Error(
+              "The fill fixture must contain a form and an input",
+            );
+          }
           /**
            * mutateTarget simulates page changes while credentials are pending
            * or during a synchronous input event. Unrelated changes must be safe.
            */
-          function mutateTarget() {
+          const mutateTarget = () => {
             if (opts.unrelated)
               document.body.append(document.createElement("input"));
             if (opts.replaceSubmit) {
@@ -278,13 +342,15 @@ for (const build of [
               const submit = document.querySelector(
                 "button,input[type=submit],input[type=image]",
               );
+              if (!submit) throw new Error("The fixture has no submit control");
               submit.replaceWith(submit.cloneNode());
             }
             if (opts.outside === "password") last.type = "password";
             if (opts.outside === "hint") last.autocomplete = "one-time-code";
             if (opts.offscreen) last.style.transform = "translateX(110vw)";
-          }
-          const events = [];
+          };
+          const events: string[] = [];
+          let fields: unknown = [];
           let requests = 0;
           // onsubmit records unexpected submissions without navigating away.
           document.onsubmit = (e) => {
@@ -299,71 +365,73 @@ for (const build of [
           };
           // onchange records whether the fill reached the second event for a field.
           document.onchange = () => events.push("change");
-          window.browser = {
-            runtime: {
-              /**
-               * sendMessage rejects requests with an unexpected operation or shape.
-               * It can change the page before returning synthetic credentials.
-               */
-              sendMessage: async (message) => {
-                requests++;
-                if (
-                  message.type !== "fill.credentials" ||
-                  message.id !== "id" ||
-                  Object.keys(message).length !== 3
-                )
-                  throw Error();
-                window.fields = message.fields;
-                if (!opts.onInput) mutateTarget();
-                switch (opts.mutation) {
-                  case "duplicate":
-                    form.append(last.cloneNode());
-                    break;
-                  case "replace":
-                    last.replaceWith(last.cloneNode());
-                    break;
-                  case "expire":
-                    // checkVisibility simulates expiration during the last layout check.
-                    last.checkVisibility = () => {
-                      Date.now = () => expires;
-                      return true;
-                    };
-                    break;
-                  case "remove":
-                    last.remove();
-                    break;
-                  case "purpose":
-                    last.autocomplete = "new-password";
-                    break;
-                  case "action":
-                    form.action = "/other";
-                    break;
-                  case "owner":
-                    last.setAttribute("form", "other");
-                    break;
-                  case "populated":
-                    last.value = "user";
-                    break;
-                  case "spa":
-                    history.pushState(null, "", "/elsewhere");
-                    history.replaceState(null, "", "/login");
-                    break;
-                  case "restore":
-                    for (const event of [
-                      "pagehide",
-                      "pageshow",
-                    ])
-                      window.dispatchEvent(
-                        new PageTransitionEvent(event, {
-                          persisted: true,
-                        }),
-                      );
-                    break;
-                }
-                return opts.partial ?? values;
+          Object.assign(window, {
+            browser: {
+              runtime: {
+                /**
+                 * sendMessage rejects requests with an unexpected operation or shape.
+                 * It can change the page before returning synthetic credentials.
+                 */
+                sendMessage: async (message: Record<string, unknown>) => {
+                  requests++;
+                  if (
+                    message.type !== "fill.credentials" ||
+                    message.id !== "id" ||
+                    Object.keys(message).length !== 3
+                  )
+                    throw Error();
+                  fields = message.fields;
+                  if (!opts.onInput) mutateTarget();
+                  switch (opts.mutation) {
+                    case "duplicate":
+                      form.append(last.cloneNode());
+                      break;
+                    case "replace":
+                      last.replaceWith(last.cloneNode());
+                      break;
+                    case "expire":
+                      // checkVisibility simulates expiration during the last layout check.
+                      last.checkVisibility = () => {
+                        Date.now = () => expires;
+                        return true;
+                      };
+                      break;
+                    case "remove":
+                      last.remove();
+                      break;
+                    case "purpose":
+                      last.autocomplete = "new-password";
+                      break;
+                    case "action":
+                      form.action = "/other";
+                      break;
+                    case "owner":
+                      last.setAttribute("form", "other");
+                      break;
+                    case "populated":
+                      last.value = "user";
+                      break;
+                    case "spa":
+                      history.pushState(null, "", "/elsewhere");
+                      history.replaceState(null, "", "/login");
+                      break;
+                    case "restore":
+                      for (const event of [
+                        "pagehide",
+                        "pageshow",
+                      ])
+                        window.dispatchEvent(
+                          new PageTransitionEvent(event, {
+                            persisted: true,
+                          }),
+                        );
+                      break;
+                  }
+                  return opts.partial ?? values;
+                },
               },
             },
-          };
+          });
           const now = Date.now;
           const expires = now() + 10000;
           const status = await window.fill(
@@ -376,7 +444,7 @@ for (const build of [
           return {
             status,
             requests,
-            fields: requests ? window.fields : [],
+            fields,
             events,
             original: inputs.map((i) => i.value),
             current: [
@@ -400,12 +468,12 @@ for (const build of [
       fullPage: true,
       unrelated: true,
     });
-    assert.equal(result.status, true);
-    assert.deepEqual(result.fields, [
+    expect(result.status).toBe(true);
+    expect(result.fields).toStrictEqual([
       "username",
       "password",
     ]);
-    assert.deepEqual(result.original, [
+    expect(result.original).toStrictEqual([
       "token",
       "/",
       values.username,
@@ -413,7 +481,7 @@ for (const build of [
       "",
       "Sign in",
     ]);
-    assert.deepEqual(result.events, [
+    expect(result.events).toStrictEqual([
       "input",
       "change",
       "input",
@@ -424,35 +492,30 @@ for (const build of [
       fullPage: true,
       replaceSubmit: true,
     });
-    assert.equal(replaced.requests, 1);
-    assert.equal(replaced.status, false);
-    assert.deepEqual(replaced.events, []);
+    expect(replaced.requests).toBe(1);
+    expect(replaced.status).toBe(false);
+    expect(replaced.events).toStrictEqual([]);
     for (const submit of [
       '<button form="login">Continue</button>',
       '<input type="image" form="login">',
     ]) {
       const html = `${login}</form>${submit}`;
-      assert.equal((await run(html)).status, true);
-      assert.equal(
-        (
-          await run(html, {
-            replaceSubmit: true,
-          })
-        ).status,
-        false,
-      );
+      expect((await run(html)).status).toBe(true);
+      const result = await run(html, {
+        replaceSubmit: true,
+      });
+      expect(result.status).toBe(false);
     }
     for (const html of [
       "<input hidden><input type=password>",
       "<input type=password><input hidden>",
     ]) {
       const result = await run(html);
-      assert.equal(result.status, true, html);
-      assert.deepEqual(result.fields, [
+      expect(result.status, html).toBe(true);
+      expect(result.fields).toStrictEqual([
         "password",
       ]);
-      assert.deepEqual(
-        result.original,
+      expect(result.original).toStrictEqual(
         html.startsWith("<input hidden>")
           ? [
               "",
@@ -471,12 +534,12 @@ for (const build of [
       const result = await run(html, {
         replaceSubmit: true,
       });
-      assert.equal(result.status, true, html);
-      assert.deepEqual(result.fields, [
+      expect(result.status, html).toBe(true);
+      expect(result.fields).toStrictEqual([
         "username",
         "password",
       ]);
-      assert.deepEqual(result.events, [
+      expect(result.events).toStrictEqual([
         "input",
         "change",
         "input",
@@ -536,17 +599,18 @@ for (const build of [
           "password",
         ],
       ],
-    ]) {
+    ] satisfies [
+      string,
+      CredentialField[],
+    ][]) {
       const result = await run(html);
-      assert.equal(result.status, true, html);
-      assert.equal(result.requests, 1);
-      assert.deepEqual(result.fields, fields);
-      assert.deepEqual(
-        result.original,
+      expect(result.status, html).toBe(true);
+      expect(result.requests).toBe(1);
+      expect(result.fields).toStrictEqual(fields);
+      expect(result.original).toStrictEqual(
         fields.map((field) => values[field]),
       );
-      assert.deepEqual(
-        result.events,
+      expect(result.events).toStrictEqual(
         fields.flatMap(() => [
           "input",
           "change",
@@ -587,9 +651,9 @@ for (const build of [
       ].map((attr) => `<input ${attr}><input type=password>`),
     ]) {
       const result = await run(html);
-      assert.equal(result.status, false, html);
-      assert.equal(result.requests, 0, html);
-      assert.deepEqual(result.events, []);
+      expect(result.status, html).toBe(false);
+      expect(result.requests, html).toBe(0);
+      expect(result.events).toStrictEqual([]);
     }
     for (const mutation of [
       "expire",
@@ -602,18 +666,20 @@ for (const build of [
       "spa",
       "restore",
       "populated",
-    ]) {
+    ] as const) {
       const result = await run(login, {
         mutation,
       });
-      assert.equal(result.requests, 1);
-      assert.equal(result.status, false, mutation);
-      assert.deepEqual(result.events, []);
-      assert.deepEqual(result.original, [
+      expect(result.requests).toBe(1);
+      expect(result.status, mutation).toBe(false);
+      expect(result.events).toStrictEqual([]);
+      expect(result.original).toStrictEqual([
         "",
         mutation === "populated" ? "user" : "",
       ]);
-      assert.ok(result.current.every((value) => !value || value === "user"));
+      expect(result.current.every((value) => !value || value === "user")).toBe(
+        true,
+      );
     }
     for (const partial of [
       false,
@@ -628,16 +694,16 @@ for (const build of [
         username: "test",
         password: "",
       },
-    ]) {
+    ] satisfies FillOptions["partial"][]) {
       const result = await run(login, {
         partial,
       });
-      assert.equal(result.status, false);
-      assert.deepEqual(result.original, [
+      expect(result.status).toBe(false);
+      expect(result.original).toStrictEqual([
         "",
         "",
       ]);
-      assert.deepEqual(result.events, []);
+      expect(result.events).toStrictEqual([]);
     }
     for (const onInput of [
       false,
@@ -647,21 +713,19 @@ for (const build of [
         "password",
         "hint",
         undefined,
-      ]) {
+      ] as const) {
         const html = outside ? `${login}</form><form><input>` : login;
         const result = await run(html, {
           outside,
           offscreen: !outside,
           onInput,
         });
-        assert.equal(result.requests, 1);
-        assert.equal(
+        expect(result.requests).toBe(1);
+        expect(
           result.status,
-          false,
           `${outside ?? "offscreen"} onInput=${onInput}`,
-        );
-        assert.deepEqual(
-          result.events,
+        ).toBe(false);
+        expect(result.events).toStrictEqual(
           onInput
             ? [
                 "input",
@@ -679,21 +743,21 @@ for (const build of [
               "",
             ];
         if (onInput) expected[0] = values.username;
-        assert.deepEqual(result.original, expected);
-        assert.deepEqual(result.current, expected);
+        expect(result.original).toStrictEqual(expected);
+        expect(result.current).toStrictEqual(expected);
       }
     }
     const reacted = await run(login, {
       react: true,
     });
-    assert.equal(reacted.status, false);
-    assert.deepEqual(reacted.events, [
+    expect(reacted.status).toBe(false);
+    expect(reacted.events).toStrictEqual([
       "input",
     ]);
-    assert.deepEqual(reacted.current, [
+    expect(reacted.current).toStrictEqual([
       values.username,
       "",
     ]);
-    assert.deepEqual(reacted.original, reacted.current);
+    expect(reacted.original).toStrictEqual(reacted.current);
   });
 }

@@ -1,7 +1,7 @@
-# Browser extension E2E tests
+# Browser extension browser tests
 
-End-to-end tests for the Paw browser extension using the real Paw GUI,
-Chromium, and Native Messaging in an isolated Linux container.
+Playwright Test runs the TypeScript browser integration and end-to-end
+specifications in Chromium in an isolated Linux container.
 
 ## Requirements
 
@@ -14,16 +14,34 @@ From the repository root:
 
     mise run e2e
 
-The task builds the image and runs the tests in a disposable container with
-synthetic vault data, no network access, and no host mounts.
+The task builds the Chrome and Firefox production bundles and runs both
+specifications in a disposable container with synthetic vault data, no
+network access, and no host mounts. It prints the location of the popup
+screenshots on success and the collected diagnostics on failure.
 
-On failure, the path to the collected logs and Playwright diagnostics is
-printed.
+## Browser integration coverage
 
-## Coverage
+`autofill.spec.ts` serves the production Chrome popup with simulated
+extension APIs to test the explicit fill action and when the popup closes.
+It captures the injection function from each production background bundle
+using simulated extension APIs and Native Messaging. The Chrome-generated
+and Firefox-generated functions both run against local HTML in Chromium.
+Those cases check field detection, credential requests, input and change
+events, and rejection of unsafe forms or changes to the fill target.
+
+## Installed-extension end-to-end coverage
+
+`authorization.spec.ts` loads the production Chrome extension in Chromium
+and uses the real Paw GUI and Native Messaging host. It checks:
 
 - Native Messaging registration
 - Locked vault rejection
 - Vault unlock through the GUI
 - Browser authorization approval and denial
+- Popup interactions, credential copying, and vault selection
 - Browser disconnection
+
+The suite verifies autofill at the browser integration level. The
+installed-extension scenario covers authorization and popup interactions.
+Native Firefox and autofill through the installed extension with real Paw
+remain outside this suite's coverage.
