@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import { NativeMessagingClient } from "./native-messaging.ts";
+import { finishCopy } from "./popup-copy.ts";
 import { AuthorizationSession } from "./session.ts";
 import {
   createSessionMessageHandler,
@@ -34,6 +35,297 @@ function sessionWithPorts(ports = []) {
 
 afterEach(() => {
   jest.useRealTimers();
+});
+
+describe("credential copy", () => {
+  const params = {
+    vault_id: "vault-2",
+    item_id: "item",
+    mode: "copy",
+    fields: [
+      "password",
+    ],
+  };
+  const request = {
+    action: "login.get",
+    params,
+  };
+  const empty = {
+    result: {
+      vaults: [],
+      logins: [],
+      has_locked_vaults: false,
+      theme: "system",
+      truncated: false,
+    },
+  };
+
+  test("accepts only validated copy commands from the popup", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const auth = session.authorize();
+    port.receive(authorizedResponse);
+    await auth;
+    const sender = {
+      id: "id",
+      url: "chrome-extension://id/popup.html",
+    };
+    const handler = createSessionMessageHandler(session, sender.id, sender.url);
+    const command = {
+      type: "login.copy",
+      params,
+    };
+    const respond = jest.fn();
+    for (const invalid of [
+      {
+        ...command,
+        extra: true,
+      },
+      {
+        ...command,
+        params: {
+          ...params,
+          fields: [
+            "username",
+            "password",
+          ],
+        },
+      },
+      {
+        ...command,
+        params: {
+          ...params,
+          mode: "fill",
+          url: "https://example.test",
+        },
+      },
+      {
+        ...command,
+        params: {
+          ...params,
+          vault_id: "",
+        },
+      },
+      {
+        ...command,
+        params: {
+          ...params,
+          url: "",
+        },
+      },
+    ])
+      expect(handler(invalid, sender, respond)).toBeUndefined();
+    expect(
+      handler(
+        command,
+        {
+          ...sender,
+          id: "other",
+        },
+        respond,
+      ),
+    ).toBeUndefined();
+    expect(
+      handler(
+        command,
+        {
+          ...sender,
+          url: "https://example.test",
+        },
+        respond,
+      ),
+    ).toBeUndefined();
+    expect(port.sent).toHaveLength(1);
+    expect(respond).not.toHaveBeenCalled();
+    const reply = Promise.withResolvers();
+    expect(handler(command, sender, reply.resolve)).toBe(true);
+    expect(port.sent[1]).toEqual(request);
+    port.receive({
+      error: {
+        code: "credential_unavailable",
+      },
+    });
+    const writeText = jest.fn();
+    expect(
+      await finishCopy(request, await reply.promise, {
+        writeText,
+      }),
+    ).toBe("Credential unavailable");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(session.getState().status).toBe("authorized");
+  });
+
+  test("serializes searches and copies in either order and rejects duplicates", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const auth = session.authorize();
+    port.receive(authorizedResponse);
+    await auth;
+    const first = session.search({});
+    const copy = session.copy(params);
+    expect(await session.copy(params)).toEqual({
+      kind: "failure",
+      code: "request_in_progress",
+    });
+    expect(port.sent).toHaveLength(2);
+    port.receive(empty);
+    expect((await first).kind).toBe("success");
+    expect(port.sent[2]).toEqual(request);
+    const last = session.search({
+      query: "next",
+    });
+    expect(port.sent).toHaveLength(3);
+    port.receive({
+      result: {
+        password: "  synthetic\n!",
+      },
+    });
+    const writeText = jest.fn();
+    expect(
+      await finishCopy(request, await copy, {
+        writeText,
+      }),
+    ).toBe("copied");
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith("  synthetic\n!");
+    expect(port.sent[3]).toEqual({
+      action: "login.search",
+      params: {
+        query: "next",
+      },
+    });
+    port.receive(empty);
+    expect((await last).kind).toBe("success");
+  });
+
+  test("never replays queued or already received credentials on a new session", async () => {
+    for (const queued of [
+      true,
+      false,
+    ]) {
+      const port = new FakePort();
+      const next = new FakePort();
+      const { session, created } = sessionWithPorts([
+        port,
+        next,
+      ]);
+      expect((await session.copy(params)).kind).toBe("unavailable");
+      expect(created()).toBe(0);
+      const auth = session.authorize();
+      port.receive(authorizedResponse);
+      await auth;
+      const search = queued ? session.search({}) : undefined;
+      const pending = session.copy(params);
+      port.receive(
+        queued
+          ? empty
+          : {
+              result: {
+                password: "stale",
+              },
+            },
+      );
+      session.disconnect();
+      const reconnect = session.authorize();
+      next.receive(authorizedResponse);
+      await reconnect;
+      await search;
+      const writeText = jest.fn();
+      expect(
+        await finishCopy(request, await pending, {
+          writeText,
+        }),
+      ).toBe("disconnected");
+      expect(writeText).not.toHaveBeenCalled();
+      expect(port.sent).toHaveLength(2);
+      expect(next.sent).toHaveLength(1);
+    }
+  });
+
+  test("invalidates lost authorization and rejects extra response fields", async () => {
+    for (const response of [
+      {
+        error: {
+          code: "authorization_required",
+        },
+      },
+      {
+        error: {
+          code: "browser_integration_unavailable",
+        },
+      },
+      {
+        result: {
+          password: "synthetic",
+          username: "unsolicited",
+        },
+      },
+      undefined,
+    ]) {
+      const port = new FakePort();
+      const { session, created } = sessionWithPorts([
+        port,
+      ]);
+      const auth = session.authorize();
+      port.receive(authorizedResponse);
+      await auth;
+      const pending = session.copy(params);
+      if (response) port.receive(response);
+      else port.remoteDisconnect();
+      expect((await pending).kind).toBe("unavailable");
+      expect(session.getState().status).toBe("disconnected");
+      expect(created()).toBe(1);
+    }
+  });
+
+  test("validates the requested field and waits for clipboard success", async () => {
+    for (const field of [
+      "username",
+      "password",
+      "totp",
+    ]) {
+      const selected = {
+        ...request,
+        params: {
+          ...params,
+          fields: [
+            field,
+          ],
+        },
+      };
+      const result = {
+        kind: "success",
+        result: {
+          [field]: "  $Ω\n ",
+        },
+      };
+      const write = Promise.withResolvers();
+      const writeText = jest.fn(() => write.promise);
+      const status = finishCopy(selected, result, {
+        writeText,
+      });
+      expect(writeText).toHaveBeenCalledWith("  $Ω\n ");
+      write.reject(new Error("private diagnostic"));
+      expect(await status).toBe("Clipboard write failed");
+      await expect(
+        finishCopy(
+          selected,
+          {
+            kind: "success",
+            result: {},
+          },
+          {
+            writeText,
+          },
+        ),
+      ).rejects.toThrow("invalid browser response");
+      expect(writeText).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 describe("AuthorizationSession", () => {
@@ -535,6 +827,7 @@ describe("AuthorizationSession", () => {
             "https://mail.example.test",
           ],
           matches_origin: true,
+          has_totp: true,
           favicon: {
             format: "png",
             data: "AQ==",
@@ -819,6 +1112,7 @@ describe("AuthorizationSession", () => {
               "https://mail.example.test",
             ],
             matches_origin: true,
+            has_totp: false,
           },
         ],
         has_locked_vaults: false,

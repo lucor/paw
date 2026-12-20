@@ -3,12 +3,15 @@
 
 import type { Browser } from "wxt/browser";
 import {
+  ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  type CopyRequest,
   type SearchRequest,
   validateRequest,
 } from "./browser-protocol.ts";
 import type {
   AuthorizationSession,
+  CopyOutcome,
   SearchOutcome,
   SessionState,
 } from "./session.ts";
@@ -25,6 +28,10 @@ export type SessionMessage =
     }
   | {
       type: "session.disconnect";
+    }
+  | {
+      type: "login.copy";
+      params: CopyRequest["params"];
     }
   | {
       type: "login.search";
@@ -46,6 +53,18 @@ export function isSessionMessage(value: unknown): value is SessionMessage {
     return false;
   }
   const type = value.type;
+  if (type === "login.copy") {
+    return (
+      Object.keys(value).length === 2 &&
+      Object.hasOwn(value, "params") &&
+      isObject(value.params) &&
+      value.params.mode === "copy" &&
+      validateRequest({
+        action: ACTION_LOGIN_GET,
+        params: value.params,
+      })
+    );
+  }
   if (type === "login.search") {
     return (
       Object.keys(value).length === 2 &&
@@ -79,7 +98,7 @@ export function createSessionMessageHandler(
 ): (
   message: unknown,
   sender: Browser.runtime.MessageSender,
-  sendResponse: (response: SessionState | SearchOutcome) => void,
+  sendResponse: (response: SessionState | SearchOutcome | CopyOutcome) => void,
 ) => boolean | undefined {
   return (message, sender, sendResponse) => {
     if (
@@ -102,7 +121,9 @@ export function createSessionMessageHandler(
     const operation =
       message.type === "session.authorize"
         ? session.authorize()
-        : session.search(message.params);
+        : message.type === "login.copy"
+          ? session.copy(message.params)
+          : session.search(message.params);
     void operation.then(
       (state) => {
         try {

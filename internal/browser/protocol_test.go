@@ -61,8 +61,13 @@ func TestSearchProtocol(t *testing.T) {
 	data, err := EncodeSearch(result)
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"logins"`)
+	require.Contains(t, string(data), `"has_totp":false`)
 	require.NotContains(t, string(data), "vault_name")
 	for _, invalid := range []string{
+		strings.Replace(string(data), `"has_totp":false`, `"has_totp":null`, 1),
+		strings.Replace(string(data), `"has_totp":false`, `"has_totp":30`, 1),
+		strings.Replace(string(data), `,"has_totp":false`, "", 1),
+		strings.Replace(string(data), `"has_totp":false`, `"has_totp":true,"totp":"123456"`, 1),
 		strings.Replace(string(data), `"vault_id":"v"`, `"vault_id":"other"`, 1),
 		strings.Replace(string(data), `"paw"`, `"unknown"`, 1),
 		strings.Replace(string(data), `"none"`, `"unknown"`, 1),

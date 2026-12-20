@@ -130,7 +130,7 @@ run = "bun install --frozen-lockfile"
 description = "Copy Paw's themed vault, login and website icons and Lucide license into the extension"
 run = [
   "mkdir -p browser-extension/public/icons/lucide/light browser-extension/public/icons/lucide/dark",
-  'for theme in light dark; do for icon in globe external-link paw vault briefcase-business house archive shield folder key-round laptop; do cp "internal/ui/assets/icons/$theme/$icon.png" "browser-extension/public/icons/lucide/$theme/"; done; done',
+  'for theme in light dark; do for icon in globe external-link paw vault briefcase-business house archive shield folder key-round laptop ellipsis-vertical copy timer; do cp "internal/ui/assets/icons/$theme/$icon.png" "browser-extension/public/icons/lucide/$theme/"; done; done',
   "cp internal/ui/assets/icons/LICENSE browser-extension/public/THIRD_PARTY_LICENSES",
 ]
 

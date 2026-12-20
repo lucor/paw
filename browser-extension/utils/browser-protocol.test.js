@@ -157,6 +157,7 @@ describe("outgoing browser protocol", () => {
       title: "Mail",
       urls: [],
       matches_origin: false,
+      has_totp: false,
     };
     for (const invalid of [
       {
@@ -421,6 +422,7 @@ describe("incoming browser protocol", () => {
       subtitle: "Work",
       urls: [],
       matches_origin: true,
+      has_totp: true,
     };
     const { subtitle, ...summaryWithoutSubtitle } = summary;
     const result = searchResult([
@@ -452,6 +454,7 @@ describe("incoming browser protocol", () => {
       title: "T",
       urls: [],
       matches_origin: false,
+      has_totp: false,
     };
     expect(
       decodeResponse(search, {
@@ -469,6 +472,24 @@ describe("incoming browser protocol", () => {
       }).result.logins,
     ).toHaveLength(MAX_LOGIN_RESULTS);
     for (const result of [
+      searchResult([
+        {
+          ...summary,
+          has_totp: undefined,
+        },
+      ]),
+      searchResult([
+        {
+          ...summary,
+          has_totp: 30,
+        },
+      ]),
+      searchResult([
+        {
+          ...summary,
+          totp: "123456",
+        },
+      ]),
       {
         ...searchResult([
           summary,
@@ -519,6 +540,7 @@ describe("incoming browser protocol", () => {
       title: "T",
       urls: [],
       matches_origin: false,
+      has_totp: false,
     };
     for (const format of [
       "png",

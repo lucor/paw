@@ -3,7 +3,10 @@
 
 import {
   ACTION_AUTHORIZE,
+  ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  type CopyRequest,
+  type CredentialResult,
   type ProtocolErrorCode,
   type SearchRequest,
   type SearchResult,
@@ -42,13 +45,10 @@ export type SessionState =
       status: "authorized";
     };
 
-/**
- * SearchOutcome represents a safe result of a session-owned login search.
- */
-export type SearchOutcome =
+type RequestOutcome<T> =
   | {
       kind: "success";
-      result: SearchResult;
+      result: T;
     }
   | {
       kind: "unavailable";
@@ -63,6 +63,16 @@ export type SearchOutcome =
     };
 
 /**
+ * SearchOutcome represents the result of a session-owned login search.
+ */
+export type SearchOutcome = RequestOutcome<SearchResult>;
+
+/**
+ * CopyOutcome carries a single transient field to the requesting popup.
+ */
+export type CopyOutcome = RequestOutcome<CredentialResult>;
+
+/**
  * AuthorizationSession owns one Native Messaging client and its authorization
  * attempt independently of any popup message response.
  */
@@ -72,6 +82,7 @@ export class AuthorizationSession {
     status: "disconnected",
   };
   private attempt = 0;
+  private pending = new Map<string, Promise<void>>();
 
   constructor(private readonly createClient: () => NativeMessagingClient) {}
 
@@ -101,6 +112,7 @@ export class AuthorizationSession {
     };
     const attempt = this.attempt + 1;
     this.attempt = attempt;
+    this.pending.clear();
     return this.runAuthorization(attempt);
   }
 
@@ -124,7 +136,28 @@ export class AuthorizationSession {
   /**
    * search sends one login search over the current authorized connection.
    */
-  async search(params: SearchRequest["params"]): Promise<SearchOutcome> {
+  search(params: SearchRequest["params"]): Promise<SearchOutcome> {
+    return this.request({
+      action: ACTION_LOGIN_SEARCH,
+      params,
+    });
+  }
+
+  /**
+   * copy requests one field on the current connection without retrying.
+   */
+  copy(params: CopyRequest["params"]): Promise<CopyOutcome> {
+    return this.request({
+      action: ACTION_LOGIN_GET,
+      params,
+    });
+  }
+
+  private request(request: SearchRequest): Promise<SearchOutcome>;
+  private request(request: CopyRequest): Promise<CopyOutcome>;
+  private async request(
+    request: SearchRequest | CopyRequest,
+  ): Promise<SearchOutcome | CopyOutcome> {
     this.reconcileClosedClient();
     const client = this.client;
     const state = this.state;
@@ -138,11 +171,31 @@ export class AuthorizationSession {
     // The protocol has no request IDs, so bind completion to both session
     // generation and client identity before applying results or failures.
     const attempt = this.attempt;
+    // Reserve one slot per action before waiting. Only completion signals
+    // survive here, so the session never caches a credential response.
+    if (this.pending.has(request.action)) {
+      return {
+        kind: "failure",
+        code: "request_in_progress",
+      };
+    }
+    const previous = this.pending.get(
+      request.action === ACTION_LOGIN_GET
+        ? ACTION_LOGIN_SEARCH
+        : ACTION_LOGIN_GET,
+    );
+    const done = Promise.withResolvers<void>();
+    this.pending.set(request.action, done.promise);
     try {
-      const response = await client.request({
-        action: ACTION_LOGIN_SEARCH,
-        params,
-      });
+      if (previous) {
+        await previous;
+        if (!this.isCurrent(attempt, client) || client.closed) {
+          return {
+            kind: "superseded",
+          };
+        }
+      }
+      const response = await client.request(request);
       if (!this.isCurrent(attempt, client)) {
         return {
           kind: "superseded",
@@ -153,7 +206,7 @@ export class AuthorizationSession {
           response.error.code === "authorization_required" ||
           response.error.code === "browser_integration_unavailable"
         ) {
-          return this.invalidateSearchClient(attempt, client, {
+          return this.invalidateClient(attempt, client, {
             kind: "backend",
             code: response.error.code,
           });
@@ -170,13 +223,26 @@ export class AuthorizationSession {
           state: this.state,
         };
       }
-      if ("result" in response && "logins" in response.result) {
+      if (
+        request.action === ACTION_LOGIN_SEARCH &&
+        "logins" in response.result
+      ) {
         return {
           kind: "success",
           result: response.result,
         };
       }
-      return this.invalidateSearchClient(attempt, client, {
+      if (
+        request.action === ACTION_LOGIN_GET &&
+        !("logins" in response.result) &&
+        !("authorized" in response.result)
+      ) {
+        return {
+          kind: "success",
+          result: response.result,
+        };
+      }
+      return this.invalidateClient(attempt, client, {
         kind: "transport",
         code: "invalid_response",
       });
@@ -194,10 +260,14 @@ export class AuthorizationSession {
           code,
         };
       }
-      return this.invalidateSearchClient(attempt, client, {
+      return this.invalidateClient(attempt, client, {
         kind: "transport",
         code,
       });
+    } finally {
+      if (this.pending.get(request.action) === done.promise)
+        this.pending.delete(request.action);
+      done.resolve();
     }
   }
 
@@ -209,11 +279,11 @@ export class AuthorizationSession {
     );
   }
 
-  private invalidateSearchClient(
+  private invalidateClient(
     attempt: number,
     client: NativeMessagingClient,
     failure: AuthorizationFailure,
-  ): SearchOutcome {
+  ): RequestOutcome<never> {
     if (!this.isCurrent(attempt, client)) {
       return {
         kind: "superseded",

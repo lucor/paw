@@ -25,6 +25,57 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+func TestBrowserSearchTOTPAvailability(t *testing.T) {
+	application, vault, _, _ := newAgentUnlockTestApp(t)
+	id := vault.Accounts[0].ID
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(id, true))
+	fyne.DoAndWait(func() { application.browserGeneration = 1 })
+	with := codeLoginFixture(t, "A", true)
+	without := codeLoginFixture(t, "B", false)
+	invalid := codeLoginFixture(t, "C", false)
+	credential := testTOTPCredential()
+	credential.Algorithm = "md5"
+	require.NoError(t, invalid.SetTOTP(-1, credential))
+	require.NoError(t, application.storage.StoreItem(vault, with))
+	require.NoError(t, application.storage.StoreItem(vault, without))
+	require.NoError(t, application.storage.StoreItem(vault, invalid))
+	writeUnindexedCodesFixture(t, application.storage, vault, with.ID, without.ID, invalid.ID)
+	for _, indexed := range []bool{false, true} {
+		if indexed {
+			loaded, err := application.storage.LoadVault(id, vault.Key())
+			require.NoError(t, err)
+			fyne.DoAndWait(func() { application.unlockedVault[id] = loaded })
+		}
+		result, code := application.searchBrowserForAgent(t.Context(), 1, browser.SearchParams{})
+		require.Empty(t, code)
+		require.Len(t, result.Logins, 3)
+		require.Equal(t, indexed, result.Logins[0].HasTOTP, "search must use only persisted summaries")
+		require.False(t, result.Logins[1].HasTOTP)
+		require.False(t, result.Logins[2].HasTOTP)
+		payload, err := browser.EncodeSearch(result)
+		require.NoError(t, err)
+		for _, forbidden := range []string{testTOTPCredential().Secret, "synthetic-password", "totpPeriod", "totp_period", `"totp"`, `"username"`, `"password"`} {
+			require.False(t, strings.Contains(string(payload), forbidden))
+		}
+		current, err := application.storage.ReadVault(id, vault.Key())
+		require.NoError(t, err)
+		for i := range current.Accounts[0].Items {
+			_, got, err := model.LoginTOTPPeriod(&current.Accounts[0].Items[i])
+			require.NoError(t, err)
+			require.Equal(t, indexed, got)
+		}
+	}
+	fyne.DoAndWait(func() { application.invalidateBrowserAuthorization() })
+	reply, code := application.getLoginForAgent(t.Context(), 1, browser.LoginGetParams{
+		VaultID: id,
+		ItemID:  with.ID,
+		Mode:    browser.LoginModeCopy,
+		Fields:  []string{browser.LoginFieldTOTP},
+	})
+	require.Equal(t, browser.CodeAuthorizationRequired, code)
+	require.Empty(t, reply)
+}
+
 // TestBrowserSearchSurvivesEligibleVaultLock checks consent after a vault
 // locks and reads the latest preference.
 func TestBrowserSearchSurvivesEligibleVaultLock(t *testing.T) {

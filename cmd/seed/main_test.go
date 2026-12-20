@@ -55,6 +55,10 @@ func TestSeedCreatesSyntheticData(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "synthetic@example.invalid", auth.Username.Value)
 	require.Equal(t, "synthetic-login-password", auth.Password.Value)
+	credential, err := item.TOTPCredential()
+	require.NoError(t, err)
+	require.NotNil(t, credential)
+	require.Positive(t, model.UsableTOTPPeriod(*credential))
 
 	settings, err := store.ReadSettings()
 	require.NoError(t, err)

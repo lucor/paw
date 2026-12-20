@@ -123,7 +123,26 @@ type Login struct {
 	Subtitle      string   `json:"subtitle,omitempty"`
 	URLs          []string `json:"urls"`
 	MatchesOrigin bool     `json:"matches_origin"`
+	HasTOTP       bool     `json:"has_totp"`
 	Favicon       *Favicon `json:"favicon,omitempty"`
+}
+
+// UnmarshalJSON distinguishes explicit false from missing or null availability.
+func (l *Login) UnmarshalJSON(data []byte) error {
+	type summary Login
+	var wire struct {
+		summary
+		HasTOTP *bool `json:"has_totp"`
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	if wire.HasTOTP == nil {
+		return errors.New("missing TOTP availability")
+	}
+	*l = Login(wire.summary)
+	l.HasTOTP = *wire.HasTOTP
+	return nil
 }
 
 // Favicon holds image data, including SVG, that JSON encodes as base64. Display

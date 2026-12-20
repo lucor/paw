@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
@@ -81,6 +82,15 @@ func seed(home string) error {
 	item, err := model.NewLogin("Synthetic login", "synthetic@example.invalid", "synthetic-login-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	if err != nil {
 		return fmt.Errorf("create synthetic login: %w", err)
+	}
+	if err := item.SetTOTP(-1, cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Secret:    "JBSWY3DPEHPK3PXP",
+		Algorithm: "sha1",
+		Period:    30,
+		Digits:    6,
+	}); err != nil {
+		return fmt.Errorf("set synthetic TOTP: %w", err)
 	}
 	if err := item.SetLoginWebsites([]string{"https://example.invalid/login"}); err != nil {
 		return fmt.Errorf("set synthetic login website: %w", err)

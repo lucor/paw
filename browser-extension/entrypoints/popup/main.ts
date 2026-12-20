@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { browser } from "wxt/browser";
-import type {
-  LoginSummary,
-  SearchRequest,
-  SearchResult,
-  SearchVault,
+import {
+  ACTION_LOGIN_GET,
+  type CopyRequest,
+  CREDENTIAL_FIELDS,
+  type CredentialField,
+  type LoginSummary,
+  type SearchRequest,
+  type SearchResult,
+  type SearchVault,
 } from "../../utils/browser-protocol.ts";
 import { iconPalette } from "../../utils/icon-palette.ts";
+import { finishCopy } from "../../utils/popup-copy.ts";
 import { loginIconPresentation } from "../../utils/popup-login-icon.ts";
 import {
   isPopupSessionState,
@@ -32,7 +37,7 @@ import "./style.css";
 type SessionCommand = Exclude<
   SessionMessage,
   {
-    type: "login.search";
+    type: "login.search" | "login.copy";
   }
 >;
 
@@ -68,6 +73,12 @@ const retryButton = getElement("retry-button", HTMLButtonElement);
 const lockedNotice = getElement("locked-notice", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
+const menu = getElement("copy-menu", HTMLElement);
+const feedback = getElement("copy-feedback", HTMLElement);
+let menuTrigger: HTMLButtonElement | undefined;
+let feedbackTimer: number | undefined;
+let lifecycle = 0;
+let copying = false;
 
 let commandInFlight = false;
 let authorizedViewActive = false;
@@ -89,6 +100,7 @@ const pageOriginPromise = Promise.resolve()
   .catch(() => undefined);
 
 function clearSearchData(): void {
+  closeMenu(false);
   results.replaceChildren();
   lockedNotice.hidden = true;
   truncatedNotice.hidden = true;
@@ -148,6 +160,9 @@ function leaveAuthorizedView(): void {
     return;
   }
   authorizedViewActive = false;
+  lifecycle++;
+  copying = false;
+  feedback.textContent = "";
   searchController.leave();
   renderVaults([]);
   searchInput.value = "";
@@ -292,6 +307,162 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   return rows;
 }
 
+function notifyCopy(message: string): void {
+  window.clearTimeout(feedbackTimer);
+  feedback.textContent = message;
+  feedbackTimer = window.setTimeout(() => {
+    feedback.textContent = "";
+  }, 1800);
+}
+
+const fieldLabels = {
+  username: "Username",
+  password: "Password",
+  totp: "TOTP",
+};
+
+async function copyField(
+  login: LoginSummary,
+  field: CredentialField,
+): Promise<void> {
+  closeMenu();
+  if (copying) {
+    notifyCopy("Copy in progress");
+    return;
+  }
+  copying = true;
+  feedback.textContent = "";
+  const generation = lifecycle;
+  const request: CopyRequest = {
+    action: ACTION_LOGIN_GET,
+    params: {
+      vault_id: login.vault_id,
+      item_id: login.item_id,
+      mode: "copy",
+      fields: [
+        field,
+      ],
+    },
+  };
+  try {
+    const response: unknown = await browser.runtime.sendMessage({
+      type: "login.copy",
+      params: request.params,
+    } satisfies SessionMessage);
+    if (generation !== lifecycle) return;
+    const status = await finishCopy(request, response, navigator.clipboard);
+    if (generation !== lifecycle) return;
+    if (status === "disconnected") {
+      leaveAuthorizedView();
+      notifyCopy("Connection to Paw lost");
+      await runCommand({
+        type: "session.status",
+      });
+      return;
+    }
+    notifyCopy(status === "copied" ? `${fieldLabels[field]} copied` : status);
+  } catch {
+    if (generation === lifecycle) renderCommunicationFailure();
+  } finally {
+    if (generation === lifecycle) copying = false;
+  }
+}
+
+function closeMenu(restore = true): void {
+  if (!menuTrigger) return;
+  menuTrigger.setAttribute("aria-expanded", "false");
+  if (restore)
+    menuTrigger.focus({
+      preventScroll: true,
+    });
+  menuTrigger = undefined;
+  menu.hidden = true;
+  menu.replaceChildren();
+}
+
+function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
+  if (menuTrigger === trigger) {
+    closeMenu();
+    return;
+  }
+  closeMenu(false);
+  feedback.textContent = "";
+  menuTrigger = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+  for (const field of CREDENTIAL_FIELDS) {
+    if (field === "totp" && !login.has_totp) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.setAttribute("role", "menuitem");
+    button.append(
+      createThemedIcon(
+        field === "username"
+          ? "copy"
+          : field === "password"
+            ? "key-round"
+            : "timer",
+      ),
+      `Copy ${field === "totp" ? "TOTP" : field}`,
+    );
+    button.addEventListener("click", () => void copyField(login, field));
+    menu.append(button);
+  }
+  menu.hidden = false;
+  const anchor = trigger.getBoundingClientRect();
+  const bottom = Math.min(window.innerHeight, document.body.clientHeight);
+  const top =
+    anchor.bottom + menu.offsetHeight + 4 <= bottom
+      ? anchor.bottom
+      : anchor.top - menu.offsetHeight;
+  menu.style.top = `${Math.max(4, Math.min(top, bottom - menu.offsetHeight - 4))}px`;
+  menu.querySelector("button")?.focus({
+    preventScroll: true,
+  });
+}
+
+menu.addEventListener("keydown", (event) => {
+  const buttons = Array.from(menu.querySelectorAll("button"));
+  if (!(event.target instanceof HTMLButtonElement)) return;
+  const index = buttons.indexOf(event.target);
+  let next: number;
+  switch (event.key) {
+    case "ArrowDown":
+      next = (index + 1) % buttons.length;
+      break;
+    case "ArrowUp":
+      next = (index + buttons.length - 1) % buttons.length;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = buttons.length - 1;
+      break;
+    case "Tab":
+      closeMenu();
+      return;
+    case "Escape":
+      event.preventDefault();
+      closeMenu();
+      return;
+    default:
+      return;
+  }
+  event.preventDefault();
+  buttons[next]?.focus();
+});
+
+document.addEventListener("pointerdown", (event) => {
+  if (
+    event.target instanceof Node &&
+    !menu.contains(event.target) &&
+    !menuTrigger?.contains(event.target)
+  )
+    closeMenu(false);
+});
+results.addEventListener("scroll", () => closeMenu(false));
+
 function createLoginRow(
   login: LoginSummary,
   vault?: SearchVault,
@@ -317,7 +488,23 @@ function createLoginRow(
     subtitle.title = login.subtitle;
     copy.append(subtitle);
   }
-  row.append(createLoginIcon(login), copy);
+  const icon = createLoginIcon(login);
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "login-actions";
+  trigger.setAttribute("aria-label", `Actions for ${login.title}`);
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", "copy-menu");
+  trigger.append(createThemedIcon("ellipsis-vertical"));
+  for (const target of [
+    icon,
+    copy,
+    trigger,
+  ]) {
+    target.addEventListener("click", () => openMenu(login, trigger));
+  }
+  row.append(icon, copy);
 
   const websites = navigableWebsites(login.urls);
   if (websites.length > 0) {
@@ -352,11 +539,18 @@ function createLoginRow(
     }
     row.append(status);
   }
+  row.append(trigger);
   return row;
 }
 
 function createThemedIcon(
-  name: "external-link" | "globe" | SearchVault["icon"],
+  name:
+    | "external-link"
+    | "globe"
+    | "ellipsis-vertical"
+    | "copy"
+    | "timer"
+    | SearchVault["icon"],
 ): HTMLSpanElement {
   const icon = document.createElement("img");
   icon.className = "themed-icon-light";

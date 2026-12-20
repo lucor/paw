@@ -38,6 +38,7 @@ export default defineConfig({
     permissions: [
       "nativeMessaging",
       "activeTab",
+      "clipboardWrite",
     ],
     ...(browser === "firefox"
       ? {

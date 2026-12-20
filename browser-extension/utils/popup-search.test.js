@@ -20,6 +20,7 @@ const login = (title, matches_origin, extra = {}) => ({
   title,
   urls: [],
   matches_origin,
+  has_totp: false,
   ...extra,
 });
 
@@ -45,6 +46,7 @@ describe("popup search presentation", () => {
     const second = {
       ...first,
       id: "second",
+      name: "Work and shared infrastructure accounts for engineering",
       icon: "house",
     };
     const single = vaultPresentation(
@@ -73,6 +75,23 @@ describe("popup search presentation", () => {
     ]);
     expect(all.rows.get(first.id)).toEqual(first);
     expect(all.rows.get(second.id)).toEqual(second);
+    const groups = groupSearchResults(
+      result(
+        [
+          login("Shared", true),
+          login("Shared", false, {
+            vault_id: second.id,
+          }),
+        ],
+        {
+          vaults: both,
+        },
+      ),
+      "https://site.test",
+    );
+    expect(
+      groups.map((group) => all.rows.get(group.logins[0].vault_id)),
+    ).toEqual(both);
     const filtered = vaultPresentation(both, second.id);
     expect(filtered.header).toEqual(second);
     expect(filtered.options).toEqual(all.options);

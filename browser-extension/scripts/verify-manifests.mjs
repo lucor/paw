@@ -41,6 +41,7 @@ function verifyCommonManifest(browser, manifest) {
   assert.deepEqual(manifest.permissions, [
     "nativeMessaging",
     "activeTab",
+    "clipboardWrite",
   ]);
 
   const popupPath = join(

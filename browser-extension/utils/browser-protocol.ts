@@ -182,6 +182,7 @@ export type LoginSummary = {
   subtitle?: string;
   urls: string[];
   matches_origin: boolean;
+  has_totp: boolean;
   favicon?: Favicon;
 };
 
@@ -346,6 +347,7 @@ function validLoginSummary(value: unknown): value is LoginSummary {
       "subtitle",
       "urls",
       "matches_origin",
+      "has_totp",
       "favicon",
     ])
   ) {
@@ -358,6 +360,7 @@ function validLoginSummary(value: unknown): value is LoginSummary {
     ("subtitle" in value && typeof value.subtitle !== "string") ||
     !isStringArray(value.urls) ||
     typeof value.matches_origin !== "boolean" ||
+    typeof value.has_totp !== "boolean" ||
     ("favicon" in value && !validFavicon(value.favicon))
   ) {
     return false;

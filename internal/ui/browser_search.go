@@ -99,6 +99,11 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 				Title:   item.Title,
 				URLs:    []string{},
 			}
+			period, _, err := model.LoginTOTPPeriod(item)
+			if err != nil {
+				return browser.SearchResult{}, browser.CodeIntegrationUnavailable
+			}
+			login.HasTOTP = period > 0
 			if item.Subtitle != nil {
 				login.Subtitle = *item.Subtitle
 			}
