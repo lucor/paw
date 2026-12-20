@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { expect, test } from "bun:test";
-import { runInNewContext } from "node:vm";
 import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
-import { fillDocument } from "./fill-document.ts";
+import { fillFields } from "./field-filling.ts";
+import { detectLoginForm } from "./form-detection.ts";
+import { prepareFill, validateLoginForm } from "./form-validation.ts";
 
 // Field describes a simulated form control.
 type Field = {
@@ -16,7 +17,7 @@ type Field = {
 };
 
 /**
- * fill runs the serialized script against a fake form and reports its status,
+ * fill runs detection, validation and filling against a fake form and reports its status,
  * credential requests and final values. Browser tests cover layout and events.
  */
 async function fill(fields: Field[], credentials: CredentialResult) {
@@ -80,43 +81,52 @@ async function fill(fields: Field[], credentials: CredentialResult) {
     }),
   );
   const requests: CredentialField[][] = [];
-  const runtime = {
-    // sendMessage records each request before returning synthetic credentials.
-    async sendMessage(message: { fields: CredentialField[] }) {
-      requests.push(message.fields);
-      return credentials;
-    },
-  };
-  // inject isolates the serialized function from imports and module variables.
-  const inject: typeof fillDocument = runInNewContext(
-    `(${fillDocument.toString()})`,
-    {
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  let result = false;
+  try {
+    Object.assign(globalThis, {
       window,
       document,
       location,
-      chrome: {
-        runtime,
-      },
-      // Element provides the prototype lookup used to avoid shadowed form properties.
+      // Element models an unshadowed form that submits to the current document.
       Element: class {
-        // getAttribute models a form that submits to the current document.
+        // getAttribute returns no action override.
         getAttribute() {
           return null;
         }
       },
-      AbortController,
-      Event,
-      URL,
-      setTimeout,
-      clearTimeout,
-    },
-  );
-  const result = await inject(
-    "operation",
-    location.href,
-    location.origin,
-    Date.now() + 10000,
-  );
+    });
+    const page = globalThis.document;
+    const login = detectLoginForm(page);
+    const plan =
+      login &&
+      prepareFill(
+        {
+          originalDocument: page,
+          signal: new AbortController().signal,
+          url: location.href,
+          origin: location.origin,
+          expires: Date.now() + 10000,
+        },
+        login,
+      );
+    if (plan) {
+      requests.push(plan.targets.map((target) => target.field));
+      result =
+        validateLoginForm(plan, credentials) && fillFields(plan, credentials);
+    }
+  } finally {
+    for (const key of [
+      "window",
+      "document",
+      "location",
+      "Element",
+    ] as const) {
+      const descriptor = previous[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
   return {
     result,
     requests,

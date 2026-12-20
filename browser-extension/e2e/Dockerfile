@@ -56,8 +56,7 @@ RUN apt-get update \
 COPY --from=paw-build --chown=paw:paw /out/paw /usr/local/bin/paw
 COPY --from=paw-build --chown=paw:paw /out/paw-seed /usr/local/bin/paw-seed
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/.output/chrome-mv3/ /workspace/browser-extension/.output/chrome-mv3/
-# Autofill runs the Firefox-generated injection without loading the Firefox extension.
-COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/.output/firefox-mv3/background.js /workspace/browser-extension/.output/firefox-mv3/
+COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/.output/firefox-mv3/ /workspace/browser-extension/.output/firefox-mv3/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/@playwright/ /workspace/browser-extension/node_modules/@playwright/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/playwright/ /workspace/browser-extension/node_modules/playwright/
 COPY --from=extension-build --chown=paw:paw /workspace/browser-extension/node_modules/playwright-core/ /workspace/browser-extension/node_modules/playwright-core/

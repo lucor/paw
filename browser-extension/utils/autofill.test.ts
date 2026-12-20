@@ -4,8 +4,8 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import type { Browser, browser } from "wxt/browser";
 import { Autofill } from "./autofill.ts";
+import type { FillStart } from "./autofill-messages.ts";
 import type { BrowserRequest, CredentialResult } from "./browser-protocol.ts";
-import type { fillDocument } from "./fill-document.ts";
 import {
   NativeMessagingClient,
   REQUEST_TIMEOUT_MS,
@@ -16,16 +16,15 @@ import { tabDefaults } from "./test-helpers/tab.ts";
 
 // Injection describes the script arguments captured by the browser mock.
 type Injection = {
-  args: Parameters<typeof fillDocument>;
+  files: string[];
   target: Browser.scripting.InjectionTarget;
   world: "ISOLATED" | "MAIN";
-  func: typeof fillDocument;
 };
 
-// ScriptResult records whether the injected function filled a frame.
+// ScriptResult records the listener identity returned by one frame.
 type ScriptResult = {
   frameId: number;
-  result?: boolean;
+  result?: string;
 };
 
 // TargetWindow exposes the focus information checked before filling.
@@ -92,7 +91,9 @@ async function setup() {
     origin,
   };
   const injection = Promise.withResolvers<Injection>();
-  const finished = Promise.withResolvers<ScriptResult[]>();
+  const finished = Promise.withResolvers<boolean>();
+  const delivery = Promise.withResolvers<FillStart>();
+  const instanceId = crypto.randomUUID();
   const posted = Promise.withResolvers<BrowserRequest>();
   const searched = Promise.withResolvers<void>();
   const port = new FakePort();
@@ -120,6 +121,32 @@ async function setup() {
     if (request.action === "login.search") searched.resolve();
   };
   const tabs = {
+    // sendMessage holds the completion response until the simulated document finishes.
+    sendMessage: jest.fn(
+      (
+        tabId: number,
+        message: FillStart,
+        options: {
+          frameId: number;
+        },
+      ) => {
+        expect(tabId).toBe(tab.id);
+        expect(options).toEqual({
+          frameId: 0,
+        });
+        expect(message).toEqual({
+          type: "fill.start",
+          instanceId,
+          id: expect.any(String),
+          url,
+          origin,
+          expires: expect.any(Number),
+        });
+        expect(message.id).not.toBe(instanceId);
+        delivery.resolve(message);
+        return finished.promise;
+      },
+    ),
     // get returns the current target tab.
     get: async () => tab,
     onActivated: new EventPort<
@@ -158,11 +185,18 @@ async function setup() {
       ]
     >(),
   };
-  // executeScript captures the injection until the test finishes it.
-  const executeScript = jest.fn((options: Injection) => {
-    injection.resolve(options);
-    return finished.promise;
-  });
+  // executeScript returns the new instance independently of completion.
+  const executeScript = jest.fn(
+    (options: Injection): Promise<ScriptResult[]> => {
+      injection.resolve(options);
+      return Promise.resolve([
+        {
+          frameId: 0,
+          result: instanceId,
+        },
+      ]);
+    },
+  );
   /**
    * FillBrowser covers the methods used during a fill. Browser events only
    * need listener registration and removal in this test.
@@ -172,6 +206,13 @@ async function setup() {
       sendMessage: (message: string) => Promise<number | undefined>;
     };
     tabs: {
+      sendMessage: (
+        id: number,
+        message: FillStart,
+        options: {
+          frameId: number;
+        },
+      ) => Promise<boolean>;
       get: (id: number) => Promise<Browser.tabs.Tab>;
     } & {
       [K in "onActivated" | "onUpdated" | "onRemoved" | "onDetached"]: Pick<
@@ -213,13 +254,13 @@ async function setup() {
       if (!handler.onMessage(message, from, resolve)) resolve(undefined);
     });
   }
-  // begin starts a fill and waits for injection so tests can act while it is in progress.
+  // begin starts a fill and waits for delivery so tests can act while it is in progress.
   async function begin() {
     const status = send(start);
     const options = await injection.promise;
     const message = {
       type: "fill.credentials",
-      id: options.args[0],
+      id: (await delivery.promise).id,
       fields: [
         "password",
       ],
@@ -283,6 +324,10 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
       0,
     ],
   });
+  expect(options.files).toEqual([
+    "/autofill.js",
+  ]);
+  expect(options).not.toHaveProperty("func");
   expect(options.world).toBe("ISOLATED");
   expect(await send(start)).toBe(false);
   for (const invalid of [
@@ -387,12 +432,7 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
     result: credentials,
   });
   expect(await response).toEqual(credentials);
-  finished.resolve([
-    {
-      frameId: 0,
-      result: true,
-    },
-  ]);
+  finished.resolve(true);
   expect(await status).toBe(true);
   expect(await redeem()).toBe(false);
   expect(executeScript).toHaveBeenCalledTimes(1);
@@ -450,12 +490,7 @@ test("toolbar popup focus is tied to the target, and closing it does not cancel 
     result: credentials,
   });
   expect(await reply).toEqual(credentials);
-  finished.resolve([
-    {
-      frameId: 0,
-      result: true,
-    },
-  ]);
+  finished.resolve(true);
   expect(await status).toBe(true);
 });
 
@@ -545,12 +580,7 @@ test("the browser target is checked again after Paw replies", async () => {
     result: credentials,
   });
   expect(await reply).toBe(false);
-  finished.resolve([
-    {
-      frameId: 0,
-      result: false,
-    },
-  ]);
+  finished.resolve(false);
   expect(await status).toBe(false);
 });
 
@@ -619,4 +649,40 @@ test("deadline includes detection", async () => {
   expect(await status).toBe(false);
   expect(await redeem()).toBe(false);
   expect(port.sent).toHaveLength(1);
+});
+
+test("invalid injection results cannot receive an operation", async () => {
+  const { send, tabs, executeScript } = await setup();
+  executeScript.mockResolvedValueOnce([
+    {
+      frameId: 0,
+      result: "invalid",
+    },
+  ]);
+  expect(await send(start)).toBe(false);
+  expect(tabs.sendMessage).not.toHaveBeenCalled();
+});
+
+test("loss of the session or navigation during injection blocks start", async () => {
+  for (const disconnect of [
+    true,
+    false,
+  ]) {
+    const { send, tabs, session, tab, executeScript } = await setup();
+    // inject changes the target or session before the background can dispatch.
+    async function inject() {
+      if (disconnect) session.disconnect();
+      else tab.url = origin;
+      return [
+        {
+          frameId: 0,
+          result: crypto.randomUUID(),
+        },
+      ];
+    }
+    executeScript.mockImplementationOnce(inject);
+    expect(await send(start)).toBe(false);
+    expect(tabs.sendMessage).not.toHaveBeenCalled();
+    expect(executeScript).toHaveBeenCalledTimes(1);
+  }
 });

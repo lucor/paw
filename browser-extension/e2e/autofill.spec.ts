@@ -5,11 +5,21 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 import { expect, test } from "@playwright/test";
+import type { FillStart } from "../utils/autofill-messages.ts";
 import type {
   CredentialField,
   CredentialResult,
 } from "../utils/browser-protocol.ts";
-import type { fillDocument } from "../utils/fill-document.ts";
+
+// StartListener models the temporary WebExtension response channel.
+type StartListener = (
+  message: FillStart,
+  sender: {
+    id: string;
+  },
+  respond: (status: boolean) => void,
+) => boolean | undefined;
+
 import { EventPort, FakePort } from "../utils/test-helpers/fake-port.ts";
 
 // FillOptions controls changes to the document and simulated credential replies.
@@ -38,6 +48,8 @@ type FillOptions = {
 declare global {
   // Window exposes the simulated popup state and the captured injection to Playwright.
   interface Window {
+    listeners: Set<StartListener>;
+    requests: string[];
     popupState: {
       commands: {
         type: string;
@@ -45,7 +57,14 @@ declare global {
       didClose?: boolean;
       success?: boolean;
     };
-    fill: typeof fillDocument;
+    finish: (instanceId: string) => Promise<{
+      status: boolean;
+      requests: number;
+      fields: unknown;
+      events: string[];
+      original: string[];
+      current: string[];
+    }>;
   }
 }
 
@@ -62,10 +81,10 @@ const values = {
   totp: "012345",
 };
 /**
- * serializedFunction captures the injected function from a production build.
+ * productionScript loads the file selected by the background from a production build.
  * Only browser APIs and the Native Messaging transport are simulated.
  */
-async function serializedFunction(build: "chrome" | "firefox") {
+async function productionScript(build: "chrome" | "firefox") {
   const port = new FakePort();
   const onMessage = new EventPort();
   const popup = {
@@ -105,9 +124,17 @@ async function serializedFunction(build: "chrome" | "firefox") {
       onFocusChanged: new EventPort(),
     },
     scripting: {
-      // executeScript captures the actual function without running it in Node.
-      executeScript: async ({ func }: { func: typeof fillDocument }) => {
-        injected.resolve(func.toString());
+      // executeScript loads the production file without executing it in Node.
+      executeScript: async ({ files }: { files: string[] }) => {
+        expect(files).toEqual([
+          "/autofill.js",
+        ]);
+        injected.resolve(
+          readFileSync(
+            new URL(`../.output/${build}-mv3${files[0]}`, import.meta.url),
+            "utf8",
+          ),
+        );
         return [];
       },
     },
@@ -295,10 +322,10 @@ for (const build of [
   "chrome",
   "firefox",
 ] as const) {
-  test(`${build} production function fills only its original plan`, async ({
+  test(`${build} production script fills only its original plan`, async ({
     page,
   }) => {
-    const source = await serializedFunction(build);
+    const source = await productionScript(build);
     await page.route(url, (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -306,15 +333,12 @@ for (const build of [
       }),
     );
     await page.goto(url);
-    await page.addScriptTag({
-      content: `window.fill=(${source});`,
-    });
     /**
      * run records requests, events and values for one fill. Complete fixtures
      * keep their own form so the browser resolves real control associations.
      */
     async function run(html: string, opts: FillOptions = {}) {
-      return page.evaluate(
+      await page.evaluate(
         async ({ html, opts, values }) => {
           document.body.innerHTML = opts.fullPage
             ? html
@@ -365,9 +389,22 @@ for (const build of [
           };
           // onchange records whether the fill reached the second event for a field.
           document.onchange = () => events.push("change");
+          const listeners = new Set<StartListener>();
+          const id = crypto.randomUUID();
           Object.assign(window, {
             browser: {
               runtime: {
+                id: "paw",
+                onMessage: {
+                  // addListener captures the production listener for simulated delivery.
+                  addListener(listener: StartListener) {
+                    listeners.add(listener);
+                  },
+                  // removeListener ends delivery when the script consumes a start.
+                  removeListener(listener: StartListener) {
+                    listeners.delete(listener);
+                  },
+                },
                 /**
                  * sendMessage rejects requests with an unexpected operation or shape.
                  * It can change the page before returning synthetic credentials.
@@ -376,7 +413,7 @@ for (const build of [
                   requests++;
                   if (
                     message.type !== "fill.credentials" ||
-                    message.id !== "id" ||
+                    message.id !== id ||
                     Object.keys(message).length !== 3
                   )
                     throw Error();
@@ -433,23 +470,39 @@ for (const build of [
             },
           });
           const now = Date.now;
-          const expires = now() + 10000;
-          const status = await window.fill(
-            "id",
-            location.href,
-            location.origin,
-            expires,
-          );
-          Date.now = now;
-          return {
-            status,
-            requests,
-            fields,
-            events,
-            original: inputs.map((i) => i.value),
-            current: [
-              ...document.querySelectorAll("input"),
-            ].map((i) => i.value),
+          let expires = 0;
+          // finish simulates the background sending arguments after injection.
+          window.finish = async (instanceId) => {
+            expires = now() + 5000;
+            const status = await new Promise<boolean>((resolve) => {
+              for (const listener of listeners)
+                listener(
+                  {
+                    type: "fill.start",
+                    instanceId,
+                    id,
+                    url: location.href,
+                    origin: location.origin,
+                    expires,
+                  },
+                  {
+                    id: "paw",
+                  },
+                  resolve,
+                );
+            });
+            if (listeners.size) throw Error("Listener leaked");
+            Date.now = now;
+            return {
+              status,
+              requests,
+              fields,
+              events,
+              original: inputs.map((i) => i.value),
+              current: [
+                ...document.querySelectorAll("input"),
+              ].map((i) => i.value),
+            };
           };
         },
         {
@@ -458,6 +511,9 @@ for (const build of [
           values,
         },
       );
+      const instanceId = await page.evaluate(source);
+      if (typeof instanceId !== "string") throw Error("Missing instance ID");
+      return page.evaluate((id: string) => window.finish(id), instanceId);
     }
     // fixture reproduces a login with hidden metadata and unrelated hidden text.
     const fixture = readFileSync(
@@ -761,3 +817,167 @@ for (const build of [
     expect(reacted.original).toStrictEqual(reacted.current);
   });
 }
+
+test("only a live matching instance can consume a start once", async ({
+  page,
+}) => {
+  const source = await productionScript("chrome");
+  await page.route(url, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<form><input type=password></form>",
+    }),
+  );
+  await page.goto(url);
+  await page.clock.install();
+  await page.evaluate(() => {
+    const listeners = new Set<StartListener>();
+    const requests: string[] = [];
+    Object.assign(window, {
+      browser: {
+        runtime: {
+          id: "paw",
+          onMessage: {
+            // addListener keeps old listeners so a new injection must distinguish itself.
+            addListener(listener: StartListener) {
+              listeners.add(listener);
+            },
+            // removeListener tracks cleanup independently of completion.
+            removeListener(listener: StartListener) {
+              listeners.delete(listener);
+            },
+          },
+          // sendMessage counts credential requests without returning a secret.
+          async sendMessage({ id }: { id: string }) {
+            requests.push(id);
+            return false;
+          },
+        },
+      },
+      listeners,
+      requests,
+    });
+  });
+  // inject runs the unchanged WXT file with the simulated runtime.
+  async function inject() {
+    const id = await page.evaluate(source);
+    if (typeof id !== "string") throw Error("Expected an injection result");
+    return id;
+  }
+  // counts reports subscriptions and credential requests in the fixture.
+  async function counts() {
+    return page.evaluate(() => [
+      window.listeners.size,
+      window.requests.length,
+    ]);
+  }
+  const old = await inject();
+  const fresh = await inject();
+  expect(old).not.toBe(fresh);
+  await page.evaluate((instanceId) => {
+    const message: FillStart = {
+      type: "fill.start",
+      instanceId,
+      id: crypto.randomUUID(),
+      origin: location.origin,
+      url: location.href,
+      expires: Date.now() + 5000,
+    };
+    // ignore discards the simulated status reply.
+    function ignore() {}
+    for (const listener of window.listeners) {
+      listener(
+        message,
+        {
+          id: "other",
+        },
+        ignore,
+      );
+      listener(
+        {
+          ...message,
+          instanceId: crypto.randomUUID(),
+        },
+        {
+          id: "paw",
+        },
+        ignore,
+      );
+      const extra = {
+        ...message,
+        extra: true,
+      };
+      listener(
+        extra,
+        {
+          id: "paw",
+        },
+        ignore,
+      );
+    }
+    if (window.listeners.size !== 2)
+      throw Error("Unrelated message consumed a listener");
+    for (const listener of window.listeners) {
+      listener(
+        message,
+        {
+          id: "paw",
+        },
+        ignore,
+      );
+      listener(
+        message,
+        {
+          id: "paw",
+        },
+        ignore,
+      );
+    }
+    if (window.requests.length !== 1 || window.requests[0] !== message.id)
+      throw Error("Expected one redemption");
+  }, fresh);
+  expect(await counts()).toEqual([
+    1,
+    1,
+  ]);
+  await page.evaluate((instanceId) => {
+    for (const listener of window.listeners) {
+      listener(
+        {
+          type: "fill.start",
+          instanceId,
+          id: crypto.randomUUID(),
+          origin: location.origin,
+          url: location.href,
+          expires: Date.now() - 1,
+        },
+        {
+          id: "paw",
+        },
+        () => {},
+      );
+    }
+  }, old);
+  expect(await counts()).toEqual([
+    0,
+    1,
+  ]);
+  for (const event of [
+    "pagehide",
+    "visibilitychange",
+    "popstate",
+  ]) {
+    await inject();
+    await page.evaluate((type) => window.dispatchEvent(new Event(type)), event);
+    expect(await counts()).toEqual([
+      0,
+      1,
+    ]);
+  }
+  await inject();
+  await page.clock.fastForward(11000);
+  expect(await counts()).toEqual([
+    0,
+    1,
+  ]);
+});

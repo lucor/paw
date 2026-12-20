@@ -5,12 +5,13 @@ import type { Browser, browser } from "wxt/browser";
 import {
   buildFillParams,
   type FillCommand,
+  type FillStart,
   isCredentialRequest,
   isFillCommand,
+  isFillId,
   isTargetDocument,
 } from "./autofill-messages.ts";
 import { type CredentialResult, isObject } from "./browser-protocol.ts";
-import { fillDocument } from "./fill-document.ts";
 import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
 import { extractPageOrigin } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
@@ -24,6 +25,8 @@ class FillOperation implements FillGuard {
   readonly id = crypto.randomUUID();
   readonly expires = Date.now() + REQUEST_TIMEOUT_MS;
   private readonly stopped = Promise.withResolvers<false>();
+  // started prevents redemption before delivery to a verified instance.
+  private started = false;
   private consumed = false;
   private cancelled = false;
 
@@ -117,13 +120,19 @@ class FillOperation implements FillGuard {
     if (id === this.target.tabId) this.cancel();
   };
 
-  /** redeem marks the request as used before waiting so the same ID cannot be used twice. */
+  // redeem consumes one request after the background has dispatched the start.
   async redeem(
     message: Record<string, unknown>,
     sender: Browser.runtime.MessageSender,
     session: AuthorizationSession,
   ): Promise<CredentialResult | false> {
-    if (!this.valid() || this.consumed || message.id !== this.id) return false;
+    if (
+      !this.started ||
+      !this.valid() ||
+      this.consumed ||
+      message.id !== this.id
+    )
+      return false;
     if (!isTargetDocument(sender, this.target, this.origin)) return false;
 
     const params = buildFillParams(this.target, this.origin, message.fields);
@@ -171,8 +180,8 @@ class FillOperation implements FillGuard {
   }
 
   /**
-   * inject runs the fill script in the top frame. It passes an ID so the script
-   * can ask for the credentials it needs.
+   * inject binds one start message to the top frame's new listener.
+   * Navigation or loss of authorization during injection must block delivery.
    */
   private async inject(scripting: typeof browser.scripting) {
     if (!(await this.verifyTarget()) || !this.valid()) return false;
@@ -184,21 +193,36 @@ class FillOperation implements FillGuard {
         ],
       },
       world: "ISOLATED",
-      func: fillDocument,
-      args: [
-        this.id,
-        this.target.url,
-        this.origin,
-        this.expires,
+      files: [
+        "/autofill.js",
       ],
     });
-    return (
-      this.valid() &&
-      this.consumed &&
-      results.length === 1 &&
-      results[0]?.frameId === 0 &&
-      results[0].result === true
+    const instanceId = results[0]?.result;
+    if (
+      results.length !== 1 ||
+      results[0]?.frameId !== 0 ||
+      !isFillId(instanceId) ||
+      !this.valid() ||
+      !(await this.verifyTarget()) ||
+      !this.valid()
+    )
+      return false;
+    this.started = true;
+    const status: unknown = await this.api.tabs.sendMessage(
+      this.target.tabId,
+      {
+        type: "fill.start",
+        instanceId,
+        id: this.id,
+        url: this.target.url,
+        origin: this.origin,
+        expires: this.expires,
+      } satisfies FillStart,
+      {
+        frameId: 0,
+      },
     );
+    return this.valid() && this.consumed && status === true;
   }
 }
 

@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
+import {
+  detectLoginForm,
+  type LoginForm,
+  parseAutocomplete,
+} from "./form-detection.ts";
+
+// FillContext binds validation to the document captured before the start message.
+export type FillContext = {
+  originalDocument: Document;
+  url: string;
+  origin: string;
+  expires: number;
+  signal: AbortSignal;
+};
+
+/**
+ * FillTarget pairs one requested credential with its original input.
+ * The input must keep its type, autocomplete attribute and length limit.
+ */
+type FillTarget = {
+  field: CredentialField;
+  input: HTMLInputElement;
+  type: string;
+  autocomplete: string | null;
+  maxLength: number;
+};
+
+/**
+ * FillPlan records the validated form, submission destinations and write order
+ * before Paw requests credentials. Revalidation must never replace a target.
+ */
+export type FillPlan = {
+  context: FillContext;
+  login: LoginForm;
+  destinations: string[];
+  targets: FillTarget[];
+};
+
+/**
+ * isCurrentDocument checks the original document, URL, origin and deadline.
+ * A document can have an opaque origin even when its URL uses HTTPS.
+ */
+export function isCurrentDocument({
+  originalDocument,
+  signal,
+  url,
+  origin,
+  expires,
+}: FillContext) {
+  return (
+    !signal.aborted &&
+    Date.now() < expires &&
+    window === window.top &&
+    document === originalDocument &&
+    originalDocument.defaultView === window &&
+    originalDocument.visibilityState === "visible" &&
+    location.href === url &&
+    location.protocol === "https:" &&
+    location.origin === origin &&
+    window.origin === origin
+  );
+}
+
+/**
+ * prepareFill checks destinations and saves the original field constraints.
+ * Mixed sections, populated fields and unusable targets block retrieval.
+ */
+export function prepareFill(
+  context: FillContext,
+  login: LoginForm,
+): FillPlan | undefined {
+  if (!isCurrentDocument(context) || !login.form.isConnected) return;
+  const destinations = submissionDestinations(context, login.form);
+  if (!destinations) return;
+  const targets: FillTarget[] = [];
+  let section: string | undefined;
+  for (const field of [
+    "username",
+    "password",
+    "totp",
+  ] as const) {
+    const input = login[field];
+    if (!input) continue;
+    const hint = parseAutocomplete(input);
+    if (!hint || (section !== undefined && section !== hint.section)) return;
+    section = hint.section;
+    if (input.value || !isEligible(context.originalDocument, input)) return;
+    targets.push({
+      field,
+      input,
+      type: input.type,
+      autocomplete: input.getAttribute("autocomplete"),
+      maxLength: input.maxLength,
+    });
+  }
+  if (!targets.length) return;
+  return {
+    context,
+    login,
+    destinations,
+    targets,
+  };
+}
+
+// isEligible requires a visible, editable input in the original document.
+function isEligible(originalDocument: Document, input: HTMLInputElement) {
+  return (
+    input.isConnected &&
+    input.ownerDocument === originalDocument &&
+    !input.matches(":disabled") &&
+    !input.readOnly &&
+    !input.closest("[hidden],[inert],[aria-hidden=true i]") &&
+    input.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+      contentVisibilityAuto: true,
+    }) &&
+    intersectsViewport(input.getBoundingClientRect())
+  );
+}
+
+// intersectsViewport reports whether any input area is inside the viewport.
+function intersectsViewport(rect: DOMRect) {
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.right > 0 &&
+    rect.bottom > 0 &&
+    rect.left < window.innerWidth &&
+    rect.top < window.innerHeight
+  );
+}
+
+/**
+ * submissionDestinations returns the form action and all associated overrides.
+ * Every destination must use HTTPS and match the original origin, even when
+ * the form has several submit buttons.
+ */
+function submissionDestinations(
+  { originalDocument, url, origin }: FillContext,
+  form: HTMLFormElement,
+): string[] | undefined {
+  // Named form controls can shadow form properties and methods.
+  const action = Element.prototype.getAttribute.call(form, "action");
+  const urls = [
+    action ? new URL(action, originalDocument.baseURI).href : url,
+  ];
+  const submitters = originalDocument.querySelectorAll<
+    HTMLInputElement | HTMLButtonElement
+  >("input[formaction],button[formaction]");
+  for (const button of submitters) {
+    if (button.form === form) urls.push(button.formAction);
+  }
+  for (const destination of urls) {
+    const parsed = new URL(destination);
+    if (parsed.protocol !== "https:" || parsed.origin !== origin) return;
+  }
+  return urls;
+}
+
+/**
+ * validateLoginForm rejects changed destinations, replacement controls and new ambiguity.
+ * Detection runs again only to compare references. Writes always use the original targets.
+ */
+export function validateLoginForm(
+  plan: FillPlan,
+  credentials: CredentialResult,
+  written = 0,
+) {
+  const { context, login } = plan;
+  if (!isCurrentDocument(context) || !login.form.isConnected) return false;
+  const live = detectLoginForm(context.originalDocument);
+  if (
+    !live ||
+    live.form !== login.form ||
+    live.username !== login.username ||
+    live.password !== login.password ||
+    live.totp !== login.totp ||
+    live.submit !== login.submit
+  )
+    return false;
+  const destinations = submissionDestinations(context, login.form);
+  if (!destinations || destinations.length !== plan.destinations.length)
+    return false;
+  for (const [index, destination] of destinations.entries()) {
+    if (destination !== plan.destinations[index]) return false;
+  }
+
+  for (const [index, target] of plan.targets.entries()) {
+    if (!isUnchangedTarget(context, target, login.form)) return false;
+    const value = credentials[target.field];
+    if (!canWriteValue(target, value)) return false;
+    // Earlier writes must survive page handlers. Later fields must still be empty.
+    const expected = index < written ? value : "";
+    if (target.input.value !== expected) return false;
+  }
+  return true;
+}
+
+/**
+ * isUnchangedTarget requires the original input to remain eligible and keep
+ * its form association and recorded constraints.
+ */
+function isUnchangedTarget(
+  context: FillContext,
+  target: FillTarget,
+  form: HTMLFormElement,
+) {
+  const { input } = target;
+  return (
+    input.form === form &&
+    input.type === target.type &&
+    input.getAttribute("autocomplete") === target.autocomplete &&
+    input.maxLength === target.maxLength &&
+    isEligible(context.originalDocument, input)
+  );
+}
+
+/**
+ * canWriteValue checks limits such as field length before writing.
+ * This helps avoid filling only some fields. The value is checked again after the write.
+ */
+function canWriteValue(target: FillTarget, value: string | undefined) {
+  if (typeof value !== "string" || !value || /[\r\n]/.test(value)) return false;
+  if (target.type === "email" && value.trim() !== value) return false;
+  if (target.type === "number" && !/^\d+$/.test(value)) return false;
+  return target.maxLength < 0 || value.length <= target.maxLength;
+}

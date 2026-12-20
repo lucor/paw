@@ -23,11 +23,12 @@ screenshots on success and the collected diagnostics on failure.
 
 `autofill.spec.ts` serves the production Chrome popup with simulated
 extension APIs to test the explicit fill action and when the popup closes.
-It captures the injection function from each production background bundle
-using simulated extension APIs and Native Messaging. The Chrome-generated
-and Firefox-generated functions both run against local HTML in Chromium.
-Those cases check field detection, credential requests, input and change
-events, and rejection of unsafe forms or changes to the fill target.
+It reads the unlisted script selected by each production background bundle
+using simulated extension APIs and Native Messaging. Both scripts run in
+Chromium against local HTML. The test delivers a simulated start message
+using the instance ID returned by the bundle.
+These tests check field detection, credential requests, input and change
+events, single-use listener cleanup, and rejection of unsafe forms or changes to the fill target.
 
 ## Installed-extension end-to-end coverage
 
