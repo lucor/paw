@@ -4,10 +4,8 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha1"
-	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
 	"os"
@@ -463,6 +461,7 @@ func TestUnlockPreparesCodesAndLoadsThemWhenOpened(t *testing.T) {
 	vault := test.CreateVaultWithPassword(t, store, "Personal", password)
 	login := codeLoginFixture(t, "GitHub", true)
 	require.NoError(t, store.StoreItem(vault, login))
+	writeUnindexedCodesFixture(t, store, vault, login.ID)
 
 	a := &app{
 		win:           window,
@@ -484,6 +483,13 @@ func TestUnlockPreparesCodesAndLoadsThemWhenOpened(t *testing.T) {
 		fynetest.Tap(unlockView.button)
 	})
 	waitForUnlock(t, unlockView)
+
+	saved, err := store.ReadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	period, indexed, err := model.LoginTOTPPeriod(&saved.Accounts[0].Items[0])
+	require.NoError(t, err)
+	require.True(t, indexed, "unlock must persist the period before Codes opens")
+	require.EqualValues(t, 30, period)
 
 	var content fyne.CanvasObject
 	var prepared *codesView
@@ -650,7 +656,7 @@ func waitForCodes(t testing.TB, a *app) *codesView {
 		var ready bool
 		fyne.DoAndWait(func() {
 			codes = a.codesView
-			if codes == nil || codes.indexing {
+			if codes == nil {
 				return
 			}
 			ready = len(codes.entries) == 0
@@ -703,6 +709,8 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	unindexedPlain := codeLoginFixture(t, "Unindexed login without TOTP", false)
 	require.NoError(t, store.StoreItem(vault, unindexedPlain))
 	writeUnindexedCodesFixture(t, store, vault, lastID, unindexedPlain.ID)
+	vault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
 	reader := &observedLoginCodesStore{
 		FileStorage: store,
 		requests:    make(chan string, 26),
@@ -734,9 +742,8 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	require.GreaterOrEqual(t, len(initialReads), 2)
 	require.Contains(t, initialReads, firstID)
 	require.NotContains(t, initialReads, unusable.ID)
-	require.ElementsMatch(t, []string{lastID, unindexedPlain.ID}, initialReads[:2], "the first batch indexes only unknown summaries")
-	require.NotContains(t, initialReads[2:], lastID, "an offscreen summary is read only for its period")
-	require.NotContains(t, initialReads[2:], unindexedPlain.ID)
+	require.NotContains(t, initialReads, lastID, "opening Codes must not read offscreen logins")
+	require.NotContains(t, initialReads, unindexedPlain.ID)
 	require.Less(t, len(initialReads), 24)
 	var retained bool
 	fyne.DoAndWait(func() {
@@ -793,25 +800,27 @@ func TestCodesDecryptsLoginsAsRowsBecomeVisible(t *testing.T) {
 	require.Contains(t, codesRenderedTexts(t, window), "Login 23")
 }
 
-func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
+func TestCodesKeepsUnreadableIndexedLogin(t *testing.T) {
 	test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	store, err := storage.NewFileStorage(test.TempDir(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	vault := test.CreateVault(t, store, "Personal")
-	plain := codeLoginFixture(t, "Legacy plain", false)
-	unreadable := codeLoginFixture(t, "Legacy unreadable", true)
-	for _, item := range []*model.Item{plain, unreadable} {
+	unindexed := codeLoginFixture(t, "Legacy login", true)
+	unreadable := codeLoginFixture(t, "Indexed unreadable", true)
+	for _, item := range []*model.Item{unindexed, unreadable} {
 		require.NoError(t, store.StoreItem(vault, item))
 	}
-	writeUnindexedCodesFixture(t, store, vault, plain.ID, unreadable.ID)
+	writeUnindexedCodesFixture(t, store, vault, unindexed.ID)
 	hash, err := unreadable.StateHash()
 	require.NoError(t, err)
 	paths, err := filepath.Glob(filepath.Join(store.Root(), "storage", "*", "items", "*", hash+".age"))
 	require.NoError(t, err)
 	require.Len(t, paths, 1)
 	require.NoError(t, os.WriteFile(paths[0], []byte("unreadable ciphertext"), 0o600))
+	vault, err = store.ReadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
 
 	a := &app{vault: vault}
 	t.Cleanup(func() { fyne.DoAndWait(a.closeCodesView) })
@@ -819,19 +828,19 @@ func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
 		window.SetContent(a.openCodes(store))
 		window.Resize(fyne.NewSize(440, 720))
 	})
-	require.Eventually(t, func() bool {
-		texts := codesRenderedTexts(t, window)
-		return slices.Contains(texts, "Unavailable") && !slices.Contains(texts, plain.Title)
-	}, 5*time.Second, 10*time.Millisecond)
+	waitForCodes(t, a)
 	texts := codesRenderedTexts(t, window)
+	require.NotContains(t, texts, unindexed.Title)
 	require.Contains(t, texts, unreadable.Title)
-	require.Contains(t, texts, "Unavailable logins")
-	require.Contains(t, texts, "0 codes")
+	require.Contains(t, texts, "Unavailable")
+	require.NotContains(t, texts, "Unavailable logins")
+	require.Contains(t, texts, "1 code")
 	opener := &testCodeEntryOpener{}
 	fyne.DoAndWait(func() {
 		view := a.codesView
 		view.opener = opener
-		require.False(t, view.toolbarCountdown.Visible())
+		require.True(t, view.toolbarCountdown.Visible())
+		require.EqualValues(t, 30, view.toolbarCountdown.period)
 		for _, object := range renderedObjects(view.View) {
 			if row, ok := object.(*codeRow); ok && row.credential.Visible() {
 				require.True(t, row.display.copy.Disabled())
@@ -840,41 +849,19 @@ func TestCodesKeepsUnreadableUnindexedLogin(t *testing.T) {
 		}
 	})
 	require.Equal(t, unreadable.ID, opener.opened)
-	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	reopened, err := store.ReadVault(vault.Accounts[0].ID, vault.Key())
 	require.NoError(t, err)
 	for _, summary := range reopened.Accounts[0].Items {
-		if summary.ID == unreadable.ID {
-			_, indexed, err := model.LoginTOTPPeriod(&summary)
-			require.NoError(t, err)
-			require.False(t, indexed, "an unreadable login must remain unresolved")
-		}
+		_, indexed, err := model.LoginTOTPPeriod(&summary)
+		require.NoError(t, err)
+		require.Equal(t, summary.ID == unreadable.ID, indexed, "Codes must leave both summaries unchanged")
 	}
 }
 
-// writeUnindexedCodesFixture writes a vault index with some TOTP periods missing.
 func writeUnindexedCodesFixture(t testing.TB, store *storage.FileStorage, vault *model.Vault, ids ...string) {
 	t.Helper()
-	for index := range vault.Accounts[0].Items {
-		summary := &vault.Accounts[0].Items[index]
-		if !slices.Contains(ids, summary.ID) {
-			continue
-		}
-		var metadata map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal(summary.Extensions[0], &metadata))
-		delete(metadata, "totpPeriod")
-		raw, err := json.Marshal(metadata, json.Deterministic(true))
-		require.NoError(t, err)
-		summary.Extensions[0] = raw
-	}
-	paths, err := filepath.Glob(filepath.Join(store.Root(), "storage", "*", "vault.age"))
-	require.NoError(t, err)
-	require.Len(t, paths, 1)
-	var encrypted bytes.Buffer
-	writer, err := vault.Key().Encrypt(&encrypted)
-	require.NoError(t, err)
-	require.NoError(t, json.MarshalWrite(writer, vault, json.Deterministic(true)))
-	require.NoError(t, writer.Close())
-	require.NoError(t, os.WriteFile(paths[0], encrypted.Bytes(), 0o600))
+	path := filepath.Join(store.Root(), "storage", storage.FormatVaultID(vault.Accounts[0].ID), "vault.age")
+	test.WriteUnindexedLogins(t, path, vault, ids...)
 }
 
 type observedLoginCodesStore struct {
@@ -915,6 +902,8 @@ func testCodesNavigationWhileLoading(t *testing.T, unindexed bool) {
 	require.NoError(t, store.StoreItem(vault, login))
 	if unindexed {
 		writeUnindexedCodesFixture(t, store, vault, login.ID)
+		vault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+		require.NoError(t, err)
 	}
 	a := &app{vault: vault}
 	reader := &slowLoginCodesStore{
@@ -946,46 +935,14 @@ func testCodesNavigationWhileLoading(t *testing.T, unindexed bool) {
 	require.Eventually(t, func() bool {
 		var labels []string
 		fyne.DoAndWait(func() { labels = renderedTexts(view) })
-		if unindexed {
-			return slices.Contains(labels, "Loading verification codes…") && !slices.Contains(labels, login.Title)
-		}
 		return slices.Contains(labels, login.Title) && slices.Contains(labels, "…")
 	}, 5*time.Second, 10*time.Millisecond)
 
 	var texts []string
-	var visible, visibleAfterLeave bool
-	var bodyCenter fyne.Position
-	var left, right, activityY, messageY float32
 	fyne.DoAndWait(func() {
-		codes := a.codesView
-		driver := fyne.CurrentApp().Driver()
-		bodyCenter = driver.AbsolutePositionForObject(codes.body).Add(fyne.NewPos(codes.body.Size().Width/2, codes.body.Size().Height/2))
-		for _, object := range renderedObjects(codes.body) {
-			switch item := object.(type) {
-			case *widget.Activity:
-				visible = item.Visible() && item.Size().Width > 0
-				position := driver.AbsolutePositionForObject(item)
-				left = position.X
-				activityY = position.Y + item.Size().Height/2
-			case *widget.Label:
-				if item.Text == "Loading verification codes…" {
-					position := driver.AbsolutePositionForObject(item)
-					right = position.X + item.Size().Width
-					messageY = position.Y + item.Size().Height/2
-				}
-			}
-		}
 		fynetest.Tap(navigation.buttons[2].button)
-		visibleAfterLeave = codes.activity != nil && codes.activity.Visible()
 		texts = auditTexts(view)
 	})
-	require.Equal(t, unindexed, visible)
-	if unindexed {
-		require.InDelta(t, bodyCenter.X, (left+right)/2, 1)
-		require.InDelta(t, bodyCenter.Y, activityY, 1)
-		require.InDelta(t, bodyCenter.Y, messageY, 1)
-	}
-	require.False(t, visibleAfterLeave)
 	require.Contains(t, texts, "Settings section")
 	require.NotContains(t, texts, "…")
 	require.NotContains(t, texts, "Loading verification codes…")

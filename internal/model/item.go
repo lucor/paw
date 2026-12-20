@@ -53,8 +53,9 @@ func summaryItemExtension(item *cxf.Item) (jsontext.Value, error) {
 	return raw, nil
 }
 
-// LoginTOTPPeriod returns the indexed period in seconds. Zero means no usable
-// login TOTP. An unindexed login returns false so it can be checked lazily.
+// LoginTOTPPeriod returns the indexed period in seconds.
+// Zero means no usable login TOTP. An unindexed login returns false
+// to indicate that its summary requires migration at vault unlock.
 func LoginTOTPPeriod(summary *cxf.Item) (period uint16, indexed bool, err error) {
 	raw, err := summaryItemExtension(summary)
 	if err != nil {

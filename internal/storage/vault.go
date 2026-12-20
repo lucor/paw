@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -299,7 +300,7 @@ func (s *FileStorage) createVaultWithKey(name string, key *paw.Key, recipient *a
 	return vault, markerHandle, nil
 }
 
-// LoadVault reads and decrypts a vault.
+// LoadVault unlocks a vault and performs maintenance when storage is writable.
 func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, error) {
 	if !isVaultID(vaultID) {
 		return nil, fmt.Errorf("invalid vault ID")
@@ -321,6 +322,9 @@ func (s *FileStorage) LoadVault(vaultID string, key *paw.Key) (*model.Vault, err
 	root, err := s.openVaultRoot(vaultID)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.migrateLoginTOTPPeriods(root, vault); err != nil {
+		slog.Warn("could not index all login TOTP periods at unlock", "component", "storage")
 	}
 	s.cleanupItemVersionsBestEffort(root, vault)
 	_ = root.Close()

@@ -4,7 +4,6 @@
 package ui
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -17,34 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/test"
 )
 
-type timedCodesStore struct {
-	*storage.FileStorage
-	candidates int
-	read       time.Duration
-	save       time.Duration
-	saved      chan error
-}
-
-func (s *timedCodesStore) LoadLoginCodes(ctx context.Context, vault *model.Vault) (storage.LoginCodes, error) {
-	start := time.Now()
-	result, err := s.FileStorage.LoadLoginCodes(ctx, vault)
-	if _, discovered := result.DiscoveredTOTPPeriod(vault.Accounts[0].Items[0].ID); discovered {
-		s.read += time.Since(start)
-		s.candidates += len(vault.Accounts[0].Items)
-	}
-	return result, err
-}
-
-func (s *timedCodesStore) SaveLoginTOTPPeriods(vault *model.Vault, result storage.LoginCodes) error {
-	start := time.Now()
-	err := s.FileStorage.SaveLoginTOTPPeriods(vault, result)
-	s.save += time.Since(start)
-	s.saved <- err
-	return err
-}
-
-// BenchmarkCodesFirstOpen measures the first visit after vault preparation
-// through loading the visible codes. Use -benchtime=1x for a cold visit.
+// BenchmarkCodesFirstOpen measures vault loading and the first visible codes.
 func BenchmarkCodesFirstOpen(b *testing.B) {
 	for _, size := range []int{100, 1000} {
 		for _, indexed := range []bool{true, false} {
@@ -77,30 +49,24 @@ func benchmarkCodesFirstOpen(b *testing.B, size int, indexed bool) {
 		window.Show()
 	})
 	b.ReportAllocs()
-	var read, save, grouped time.Duration
+	var unlock, grouped time.Duration
 	var retained int64
 	for range b.N {
-		reader := &timedCodesStore{
-			FileStorage: store,
-			saved:       make(chan error, 1),
-		}
 		if !indexed {
 			writeUnindexedCodesFixture(b, store, vault, ids...)
 		}
-		fyne.DoAndWait(a.prepareCodesView)
 		before := liveVaultHeap()
 		b.StartTimer()
 		start := time.Now()
-		fyne.DoAndWait(func() { window.SetContent(a.openCodes(reader)) })
-		if !indexed {
-			select {
-			case err := <-reader.saved:
-				require.NoError(b, err)
-			case <-time.After(time.Minute):
-				b.Fatal("backfill timed out")
-			}
-		}
-		// The UI callback that saves the vault also binds the grouped list.
+		vault, err = store.LoadVault(vault.Accounts[0].ID, vault.Key())
+		require.NoError(b, err)
+		unlock += time.Since(start)
+		start = time.Now()
+		fyne.DoAndWait(func() {
+			a.vault = vault
+			a.prepareCodesView()
+			window.SetContent(a.openCodes(store))
+		})
 		var count string
 		fyne.DoAndWait(func() {
 			grouped += time.Since(start)
@@ -110,24 +76,15 @@ func benchmarkCodesFirstOpen(b *testing.B, size int, indexed bool) {
 		waitForCodes(b, a)
 		b.StopTimer()
 		retained += int64(liveVaultHeap()) - int64(before)
-		read += reader.read
-		save += reader.save
-		want := 0
-		if !indexed {
-			want = size
-		}
-		require.Equal(b, want, reader.candidates)
 		fyne.DoAndWait(func() {
 			a.hideCodesView()
-			window.SetContent(a.openCodes(reader))
+			window.SetContent(a.openCodes(store))
 			a.codesView.View.Refresh()
 		})
 		waitForCodes(b, a)
-		require.Equal(b, want, reader.candidates)
 		fyne.DoAndWait(a.closeCodesView)
 	}
-	b.ReportMetric(float64(read.Microseconds())/float64(b.N)/1000, "read-ms/op")
-	b.ReportMetric(float64(save.Microseconds())/float64(b.N)/1000, "save-ui-ms/op")
+	b.ReportMetric(float64(unlock.Microseconds())/float64(b.N)/1000, "unlock-ms/op")
 	b.ReportMetric(float64(grouped.Microseconds())/float64(b.N)/1000, "grouped-ms/op")
 	b.ReportMetric(float64(retained)/float64(b.N)/1024, "retained-KiB/op")
 }

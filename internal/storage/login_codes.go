@@ -19,34 +19,9 @@ type LoginCode struct {
 	Credential cxf.TOTP
 }
 
-// LoginCodes contains the loaded codes and newly discovered TOTP periods.
+// LoginCodes contains the credentials loaded for visible rows.
 type LoginCodes struct {
-	Codes      []LoginCode
-	discovered map[string]loginTOTPPeriod
-}
-
-// DiscoveredTOTPPeriod reports what a successful read found for an unindexed login.
-func (codes LoginCodes) DiscoveredTOTPPeriod(itemID string) (uint16, bool) {
-	discovery, found := codes.discovered[itemID]
-	return discovery.period, found
-}
-
-// PeriodForSummary checks the item version before using an unsaved discovery.
-func (codes LoginCodes) PeriodForSummary(summary cxf.Item) (uint16, bool) {
-	discovery, found := codes.discovered[summary.ID]
-	if !found {
-		return 0, false
-	}
-	hash, err := summaryStateHash(summary)
-	if err != nil || hash != discovery.hash {
-		return 0, false
-	}
-	return discovery.period, true
-}
-
-type loginTOTPPeriod struct {
-	hash   string
-	period uint16
+	Codes []LoginCode
 }
 
 // LoadLoginCodes reads TOTP candidates from a read-only vault snapshot.
@@ -55,24 +30,19 @@ func (s *FileStorage) LoadLoginCodes(ctx context.Context, vault *model.Vault) (L
 	if vault == nil || vault.Key() == nil || len(vault.Accounts) != 1 {
 		return LoginCodes{}, fmt.Errorf("unlocked vault is required")
 	}
-	codes := LoginCodes{discovered: make(map[string]loginTOTPPeriod)}
+	var codes LoginCodes
 	var result error
 	var root *os.Root
 	for _, summary := range vault.Accounts[0].Items {
 		if err := ctx.Err(); err != nil {
 			return LoginCodes{}, err
 		}
-		period, indexed, err := model.LoginTOTPPeriod(&summary)
+		period, _, err := model.LoginTOTPPeriod(&summary)
 		if err != nil {
 			result = errors.Join(result, fmt.Errorf("could not read TOTP period for item %q", summary.ID))
 			continue
 		}
-		if indexed && period == 0 {
-			continue
-		}
-		hash, err := summaryStateHash(summary)
-		if err != nil {
-			result = errors.Join(result, fmt.Errorf("could not read item version for login %q", summary.ID))
+		if period == 0 {
 			continue
 		}
 		if root == nil {
@@ -82,30 +52,15 @@ func (s *FileStorage) LoadLoginCodes(ctx context.Context, vault *model.Vault) (L
 			}
 			defer root.Close()
 		}
-		item, err := loadItemInRoot(root, vault, summary.ID, hash)
+		credential, period, err := readLoginTOTP(root, vault, summary)
 		if err != nil {
-			result = errors.Join(result, fmt.Errorf("could not load login %q for codes", summary.ID))
+			result = errors.Join(result, err)
 			continue
 		}
-		credential, err := item.TOTPCredential()
-		if err != nil {
-			result = errors.Join(result, fmt.Errorf("could not decode TOTP for item %q", summary.ID))
-			continue
-		}
-		period = 0
-		if credential != nil {
-			period = model.UsableTOTPPeriod(*credential)
-		}
-		if !indexed {
-			codes.discovered[summary.ID] = loginTOTPPeriod{
-				hash:   hash,
-				period: period,
-			}
-		}
-		if period != 0 {
+		if period > 0 {
 			codes.Codes = append(codes.Codes, LoginCode{
 				Summary:    summary,
-				Credential: *credential,
+				Credential: credential,
 			})
 		}
 	}
@@ -115,57 +70,21 @@ func (s *FileStorage) LoadLoginCodes(ctx context.Context, vault *model.Vault) (L
 	return codes, result
 }
 
-// SaveLoginTOTPPeriods backfills unchanged login summaries in a single vault write.
-func (s *FileStorage) SaveLoginTOTPPeriods(vault *model.Vault, codes LoginCodes) error {
-	if len(codes.discovered) == 0 {
-		return nil
-	}
-	lock, err := s.acquireStorageLock()
+func readLoginTOTP(root *os.Root, vault *model.Vault, summary cxf.Item) (cxf.TOTP, uint16, error) {
+	hash, err := summaryStateHash(summary)
 	if err != nil {
-		return fmt.Errorf("could not index login TOTP periods: %w", err)
+		return cxf.TOTP{}, 0, fmt.Errorf("could not read item version for login %q", summary.ID)
 	}
-	defer lock.Close()
-	if err := s.checkVaultCurrent(vault); err != nil {
-		return fmt.Errorf("could not index login TOTP periods: %w", err)
-	}
-
-	updated := *vault
-	updated.Accounts = cloneVaultAccounts(vault.Accounts)
-	changed := false
-	for index := range updated.Accounts[0].Items {
-		summary := &updated.Accounts[0].Items[index]
-		discovered, found := codes.discovered[summary.ID]
-		if !found {
-			continue
-		}
-		hash, err := summaryStateHash(*summary)
-		if err != nil {
-			return err
-		}
-		_, indexed, err := model.LoginTOTPPeriod(summary)
-		if err != nil {
-			return err
-		}
-		// A discovery only describes the item version read by the loader.
-		if indexed || hash != discovered.hash {
-			continue
-		}
-		if err := model.SetSummaryTOTPPeriod(summary, discovered.period); err != nil {
-			return fmt.Errorf("could not update login TOTP period: %w", err)
-		}
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	root, err := s.openVaultRoot(vault.Accounts[0].ID)
+	item, err := loadItemInRoot(root, vault, summary.ID, hash)
 	if err != nil {
-		return fmt.Errorf("could not open vault to save login TOTP periods: %w", err)
+		return cxf.TOTP{}, 0, fmt.Errorf("could not load login %q for codes", summary.ID)
 	}
-	defer root.Close()
-	if err := s.storeEncryptedInRoot(root, vaultFileName, vault.Key(), &updated); err != nil {
-		return fmt.Errorf("could not save login TOTP periods: %w", err)
+	credential, err := item.TOTPCredential()
+	if err != nil {
+		return cxf.TOTP{}, 0, fmt.Errorf("could not decode TOTP for item %q", summary.ID)
 	}
-	*vault = updated
-	return nil
+	if credential == nil {
+		return cxf.TOTP{}, 0, nil
+	}
+	return *credential, model.UsableTOTPPeriod(*credential), nil
 }

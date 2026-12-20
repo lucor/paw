@@ -47,7 +47,6 @@ type codeEntryOpener interface {
 
 type loginCodesStore interface {
 	LoadLoginCodes(context.Context, *model.Vault) (storage.LoginCodes, error)
-	SaveLoginTOTPPeriods(*model.Vault, storage.LoginCodes) error
 }
 
 // setCodesVisible starts or stops loading codes for the current page.
@@ -62,31 +61,23 @@ func (a *app) setCodesVisible(visible bool) fyne.CanvasObject {
 // prepareCodesView builds the list from summaries without opening login files.
 func (a *app) prepareCodesView() {
 	view := &codesView{opener: a}
-	view.readSummaries(a.vault, nil)
+	view.readSummaries(a.vault)
 	view.build()
 	// Let Fyne measure the list before the user opens Codes.
 	view.View.MinSize()
 	a.preparedCodes = view
 }
 
-// Read the live summaries after backfill because storage skips changed items
-// and replaces the account slice on success. Unsaved periods last one visit.
-func (v *codesView) readSummaries(vault *model.Vault, unsaved *storage.LoginCodes) {
-	v.entries = nil
-	v.retryIndex = unsaved != nil
+func (v *codesView) readSummaries(vault *model.Vault) {
 	if vault != nil && len(vault.Accounts) == 1 {
 		for _, summary := range vault.Accounts[0].Items {
-			period, indexed, err := model.LoginTOTPPeriod(&summary)
-			if err == nil && !indexed && unsaved != nil {
-				period, indexed = unsaved.PeriodForSummary(summary)
-			}
-			if err != nil || (indexed && period == 0) {
+			period, _, err := model.LoginTOTPPeriod(&summary)
+			if err != nil || period == 0 {
 				continue
 			}
 			entry := newCodesEntry(summary)
 			entry.summary = &summary
 			entry.period = period
-			entry.unavailable = !indexed
 			v.entries = append(v.entries, entry)
 		}
 	}
@@ -104,11 +95,6 @@ func (a *app) openCodes(store loginCodesStore) fyne.CanvasObject {
 	a.codesView = view
 	view.closed = false
 	view.now = time.Now()
-	if view.retryIndex {
-		view.readSummaries(a.vault, nil)
-		view.indexing = slices.ContainsFunc(view.entries, needsPeriod)
-		view.updateContent()
-	}
 	if len(view.entries) > 0 {
 		vault := a.vault
 		// The reader replaces the item list with one batch at a time.
@@ -118,22 +104,7 @@ func (a *app) openCodes(store loginCodesStore) fyne.CanvasObject {
 		ctx, cancel := context.WithCancel(context.Background())
 		a.codesCancel = cancel
 		view.requests = make(chan cxf.Item, len(view.entries))
-		var unindexed []cxf.Item
-		for _, entry := range view.entries {
-			if entry.period == 0 {
-				unindexed = append(unindexed, *entry.summary)
-			}
-		}
-		if len(unindexed) > 0 {
-			if !view.indexing {
-				view.indexing = true
-				view.updateContent()
-			}
-			// Preparation can happen at unlock, before Codes is visible.
-			view.activity.Show()
-			view.activity.Start()
-		}
-		go view.load(ctx, store, vault, snapshot, unindexed, view.requests)
+		go view.load(ctx, store, snapshot, view.requests)
 		go view.run(ctx)
 	}
 	view.toolbarCountdown.updateAt(view.now)
@@ -162,9 +133,6 @@ type codesView struct {
 	list             *widget.List
 	opener           codeEntryOpener
 	closed           bool
-	indexing         bool
-	activity         *widget.Activity
-	retryIndex       bool
 	requests         chan cxf.Item
 	count            *widget.Label
 	body             *fyne.Container
@@ -177,7 +145,7 @@ func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpe
 	view := &codesView{opener: opener}
 	for _, entry := range entries {
 		entry.period = model.UsableTOTPPeriod(entry.Credential)
-		if entry.period != 0 {
+		if entry.period > 0 {
 			view.entries = append(view.entries, entry)
 		}
 	}
@@ -189,8 +157,6 @@ func newCodesView(ctx context.Context, entries []codesEntry, opener codeEntryOpe
 	return view
 }
 
-func needsPeriod(entry codesEntry) bool { return entry.period == 0 }
-
 func (v *codesView) sortEntries() {
 	slices.SortStableFunc(v.entries, func(a, b codesEntry) int {
 		return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
@@ -199,7 +165,6 @@ func (v *codesView) sortEntries() {
 
 func (v *codesView) build() {
 	v.now = time.Now()
-	v.indexing = slices.ContainsFunc(v.entries, needsPeriod)
 	v.list = widget.NewList(func() int { return len(v.visible) }, v.createRow, v.bindRow)
 	v.list.HideSeparators = true
 	v.list.OnSelected = func(index widget.ListItemID) {
@@ -235,15 +200,6 @@ func (v *codesView) updateContent() {
 	v.count.SetText(codeCountLabel(count))
 	if len(v.visible) > 0 {
 		v.body.Objects = []fyne.CanvasObject{v.list}
-	} else if v.indexing {
-		if v.activity == nil {
-			v.activity = widget.NewActivity()
-			v.activity.Hide()
-		}
-		message := newText("Loading verification codes…", bodyStyle)
-		message.Wrapping = fyne.TextWrapOff
-		status := container.NewHBox(container.NewCenter(v.activity), message)
-		v.body.Objects = []fyne.CanvasObject{container.NewCenter(status)}
 	} else {
 		message, hint := "No verification codes", "Verification codes from your login items will appear here."
 		if len(v.entries) > 0 {
@@ -272,13 +228,8 @@ func (v *codesView) groupVisible() (count int, toolbarPeriod uint16) {
 		if !matchesEntrySearch(v.query, entry.Title, entry.Subtitle, tags) {
 			continue
 		}
-		if entry.period > 0 {
-			count++
-		}
-		if v.indexing {
-			continue
-		}
-		if entry.period > 0 && len(groups[entry.period]) == 0 {
+		count++
+		if len(groups[entry.period]) == 0 {
 			periods = append(periods, entry.period)
 		}
 		groups[entry.period] = append(groups[entry.period], index)
@@ -289,15 +240,12 @@ func (v *codesView) groupVisible() (count int, toolbarPeriod uint16) {
 	}
 	for _, period := range periods {
 		if len(periods) > 1 {
-			v.visible = append(v.visible, codesListItem{entry: -1, period: period})
+			v.visible = append(v.visible, codesListItem{
+				entry:  -1,
+				period: period,
+			})
 		}
 		for _, index := range groups[period] {
-			v.visible = append(v.visible, codesListItem{entry: index})
-		}
-	}
-	if unresolved := groups[0]; len(unresolved) > 0 {
-		v.visible = append(v.visible, codesListItem{entry: -1})
-		for _, index := range unresolved {
 			v.visible = append(v.visible, codesListItem{entry: index})
 		}
 	}
@@ -379,11 +327,7 @@ func (v *codesView) bindRow(index widget.ListItemID, object fyne.CanvasObject) {
 		row.display.copy.Disable()
 		row.credential.Hide()
 		if row.header.Hidden || row.countdown.period != item.period || row.period.Text == "" {
-			if item.period == 0 {
-				row.period.SetText("Unavailable logins")
-			} else {
-				row.period.SetText(fmt.Sprintf("%d-second codes", item.period))
-			}
+			row.period.SetText(fmt.Sprintf("%d-second codes", item.period))
 			row.header.Show()
 		}
 		row.countdown.setPeriod(item.period, v.now)
@@ -392,7 +336,7 @@ func (v *codesView) bindRow(index widget.ListItemID, object fyne.CanvasObject) {
 		return
 	}
 	entry := &v.entries[item.entry]
-	if entry.period != 0 && entry.summary != nil && !entry.requested && v.requests != nil {
+	if entry.summary != nil && !entry.requested && v.requests != nil {
 		v.requests <- *entry.summary
 		entry.requested = true
 	}
@@ -436,10 +380,7 @@ func (row *codeRow) showCode(credential cxf.TOTP, unavailable bool, now time.Tim
 	row.credential.Layout.Layout(row.credential.Objects, row.credential.Size())
 }
 
-func (v *codesView) load(ctx context.Context, store loginCodesStore, vault *model.Vault, snapshot model.Vault, unindexed []cxf.Item, requests <-chan cxf.Item) {
-	if len(unindexed) > 0 {
-		v.indexPeriods(ctx, store, vault, snapshot, unindexed)
-	}
+func (v *codesView) load(ctx context.Context, store loginCodesStore, snapshot model.Vault, requests <-chan cxf.Item) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -469,34 +410,6 @@ func (v *codesView) load(ctx context.Context, store loginCodesStore, vault *mode
 			})
 		}
 	}
-}
-
-func (v *codesView) indexPeriods(ctx context.Context, store loginCodesStore, vault *model.Vault, snapshot model.Vault, unindexed []cxf.Item) {
-	snapshot.Accounts[0].Items = unindexed
-	result, err := store.LoadLoginCodes(ctx, &snapshot)
-	if ctx.Err() != nil {
-		return
-	}
-	if err != nil {
-		slog.Warn("could not index all login codes", "component", "ui")
-	}
-	result.Codes = nil
-	fyne.DoAndWait(func() {
-		if ctx.Err() != nil {
-			return
-		}
-		var unsaved *storage.LoginCodes
-		if err := store.SaveLoginTOTPPeriods(vault, result); err != nil {
-			slog.Warn("could not save login TOTP periods", "component", "ui", "error", err)
-			unsaved = &result
-		}
-		v.readSummaries(vault, unsaved)
-		v.stopActivity()
-		v.indexing = false
-		// Backfill needs only the discovered periods. The viewport will
-		// request credentials if and when their rows are shown.
-		v.updateContent()
-	})
 }
 
 func (v *codesView) applyCodes(summaries []cxf.Item, codes storage.LoginCodes) {
@@ -533,25 +446,15 @@ func (v *codesView) openRow(index widget.ListItemID) {
 	}
 }
 
-func (v *codesView) stopActivity() {
-	if v.activity != nil {
-		v.activity.Stop()
-		v.activity.Hide()
-	}
-}
-
 // Clear removes code values and secrets so the list can be shown again safely.
 func (v *codesView) Clear() {
 	v.closed = true
-	v.stopActivity()
 	v.requests = nil
 	for index := range v.entries {
 		entry := &v.entries[index]
 		entry.Credential = cxf.TOTP{}
 		entry.requested = false
-		if entry.period != 0 {
-			entry.unavailable = false
-		}
+		entry.unavailable = false
 	}
 	for _, pointer := range v.rows {
 		if row := pointer.Value(); row != nil {

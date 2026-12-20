@@ -4,8 +4,11 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"os"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -13,9 +16,10 @@ import (
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/test"
 )
 
-func TestLoadLoginCodesBackfillsPeriodsAndSkipsIndexedZero(t *testing.T) {
+func TestLoadVaultMigratesMissingPeriodsAndRetriesUnreadableLogins(t *testing.T) {
 	store, vault := newItemStoreVault(t)
 	login := storeCodeTestLogin(t, store, vault, "GitHub", 90)
 	plain := storeCodeTestLogin(t, store, vault, "Plain login", 0)
@@ -42,10 +46,13 @@ func TestLoadLoginCodesBackfillsPeriodsAndSkipsIndexedZero(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, store.storeEncryptedInRoot(root, vaultFileName, vault.Key(), vault))
-	require.NoError(t, root.WriteFile(itemRelativePath(broken.ID, hashes[broken.ID]), []byte("unreadable ciphertext"), 0o600))
+	brokenPath := itemRelativePath(broken.ID, hashes[broken.ID])
+	original, err := root.ReadFile(brokenPath)
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile(brokenPath, []byte("unreadable ciphertext"), 0o600))
 	require.NoError(t, root.WriteFile(itemRelativePath(skipped.ID, hashes[skipped.ID]), []byte("unreadable ciphertext"), 0o600))
 
-	vault, err = store.LoadVault(id, vault.Key())
+	vault, err = store.ReadVault(id, vault.Key())
 	require.NoError(t, err)
 	for _, itemID := range []string{login.ID, plain.ID, broken.ID} {
 		summary, found := vaultItemSummary(vault, itemID)
@@ -55,16 +62,17 @@ func TestLoadLoginCodesBackfillsPeriodsAndSkipsIndexedZero(t *testing.T) {
 		require.False(t, indexed)
 	}
 	codes, err := store.LoadLoginCodes(t.Context(), vault)
-	require.ErrorContains(t, err, broken.ID)
-	require.NotContains(t, err.Error(), skipped.ID)
-	require.Len(t, codes.Codes, 1)
-	require.Equal(t, login.ID, codes.Codes[0].Summary.ID)
+	require.NoError(t, err)
+	require.Empty(t, codes.Codes, "Codes must not perform the migration")
 	require.NoError(t, store.checkVaultCurrent(vault), "background loading must leave the vault unchanged")
-	require.Len(t, codes.discovered, 2)
-	require.NoError(t, store.SaveLoginTOTPPeriods(vault, codes))
 
 	vault, err = store.LoadVault(id, vault.Key())
 	require.NoError(t, err)
+	require.NoError(t, store.checkVaultCurrent(vault))
+	codes, err = store.LoadLoginCodes(t.Context(), vault)
+	require.NoError(t, err)
+	require.Len(t, codes.Codes, 1)
+	require.Equal(t, login.ID, codes.Codes[0].Summary.ID)
 	for _, summary := range vault.Accounts[0].Items {
 		period, indexed, err := model.LoginTOTPPeriod(&summary)
 		require.NoError(t, err)
@@ -85,13 +93,23 @@ func TestLoadLoginCodesBackfillsPeriodsAndSkipsIndexedZero(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, login.Credentials, reopened.Credentials)
 
+	require.NoError(t, root.WriteFile(brokenPath, original, 0o600))
+	vault, err = store.LoadVault(id, vault.Key())
+	require.NoError(t, err)
+	require.NoError(t, store.checkVaultCurrent(vault))
+	repaired, found := vaultItemSummary(vault, broken.ID)
+	require.True(t, found)
+	period, indexed, err := model.LoginTOTPPeriod(&repaired)
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.EqualValues(t, 30, period)
+
 	// An item backfilled as negative is skipped after reopening the vault.
 	require.NoError(t, root.Remove(itemRelativePath(plain.ID, hashes[plain.ID])))
 	codes, err = store.LoadLoginCodes(t.Context(), vault)
-	require.ErrorContains(t, err, broken.ID)
-	require.NotContains(t, err.Error(), plain.ID)
-	require.Len(t, codes.Codes, 1)
-	require.Equal(t, login.ID, codes.Codes[0].Summary.ID)
+	require.NoError(t, err)
+	require.Len(t, codes.Codes, 2)
+	require.ElementsMatch(t, []string{login.ID, broken.ID}, []string{codes.Codes[0].Summary.ID, codes.Codes[1].Summary.ID})
 }
 
 func TestStoreItemUpdatesLoginTOTPPeriodAfterEdit(t *testing.T) {
@@ -133,46 +151,111 @@ func TestStoreItemUpdatesLoginTOTPPeriodAfterEdit(t *testing.T) {
 	require.Empty(t, codes.Codes)
 }
 
-func TestSaveLoginTOTPPeriodsIgnoresDiscoveryFromChangedItem(t *testing.T) {
+func TestLoadVaultRetriesTOTPPeriodMigrationAfterWriteFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("vault commit permission failure requires a non-root Unix process")
+	}
 	store, vault := newItemStoreVault(t)
-	login := storeCodeTestLogin(t, store, vault, "GitHub", 30)
-	root, err := store.openVaultRoot(vault.Accounts[0].ID)
+	id := vault.Accounts[0].ID
+	login := storeCodeTestLogin(t, store, vault, "Legacy", 45)
+	plain := storeCodeTestLogin(t, store, vault, "Plain", 0)
+	path := vaultPath(store, id)
+	test.WriteUnindexedLogins(t, path, vault, login.ID, plain.ID)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	// Leave the storage lock and encrypted items accessible, but prevent
+	// the atomic vault writer from staging its replacement in this directory.
+	dir := vaultRootPath(store, id)
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	loaded, err := store.LoadVault(id, vault.Key())
+	require.NoError(t, err)
+	require.NotNil(t, loaded.Key())
+	unchanged, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(before, unchanged))
+	for _, itemID := range []string{login.ID, plain.ID} {
+		summary, found := vaultItemSummary(loaded, itemID)
+		require.True(t, found)
+		period, indexed, err := model.LoginTOTPPeriod(&summary)
+		require.NoError(t, err)
+		require.False(t, indexed, "a failed write must not publish periods in memory")
+		require.Zero(t, period)
+	}
+
+	require.NoError(t, os.Chmod(dir, 0o700))
+	migrated, err := store.LoadVault(id, loaded.Key())
+	require.NoError(t, err)
+	require.NoError(t, store.checkVaultCurrent(migrated))
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.False(t, bytes.Equal(before, after))
+	saved, err := store.ReadVault(id, vault.Key())
+	require.NoError(t, err)
+	for itemID, want := range map[string]uint16{
+		login.ID: 45,
+		plain.ID: 0,
+	} {
+		summary, found := vaultItemSummary(saved, itemID)
+		require.True(t, found)
+		period, indexed, err := model.LoginTOTPPeriod(&summary)
+		require.NoError(t, err)
+		require.True(t, indexed, "a zero period must also be persisted")
+		require.Equal(t, want, period)
+	}
+	_, err = store.LoadVault(id, vault.Key())
+	require.NoError(t, err)
+	reopened, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(after, reopened), "an indexed vault must not be rewritten")
+}
+
+func TestLoadVaultMigratesOnlyOnceWhenWritable(t *testing.T) {
+	store, vault := newItemStoreVault(t)
+	id := vault.Accounts[0].ID
+	login := storeCodeTestLogin(t, store, vault, "Legacy", 30)
+	plain := storeCodeTestLogin(t, store, vault, "Plain", 0)
+	root, err := store.openVaultRoot(id)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, root.Close()) })
+	test.WriteUnindexedLogins(t, vaultPath(store, id), vault, login.ID, plain.ID)
+	before, err := root.ReadFile(vaultFileName)
+	require.NoError(t, err)
 
-	clearPeriod := func() {
-		summary := &vault.Accounts[0].Items[0]
-		var metadata map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal(summary.Extensions[0], &metadata))
-		delete(metadata, "totpPeriod")
-		summary.Extensions[0], err = json.Marshal(metadata, json.Deterministic(true))
+	lock, err := store.acquireStorageLock()
+	require.NoError(t, err)
+	busy, err := store.LoadVault(id, vault.Key())
+	require.NoError(t, lock.Close())
+	require.NoError(t, err)
+	require.NoError(t, store.checkVaultCurrent(busy))
+	unchanged, err := root.ReadFile(vaultFileName)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(before, unchanged))
+
+	migrated, err := store.LoadVault(id, vault.Key())
+	require.NoError(t, err)
+	require.NoError(t, store.checkVaultCurrent(migrated))
+	after, err := root.ReadFile(vaultFileName)
+	require.NoError(t, err)
+	require.False(t, bytes.Equal(before, after))
+	for _, summary := range migrated.Accounts[0].Items {
+		period, indexed, err := model.LoginTOTPPeriod(&summary)
 		require.NoError(t, err)
-		require.NoError(t, store.storeEncryptedInRoot(root, vaultFileName, vault.Key(), vault))
+		require.True(t, indexed)
+		if summary.ID == login.ID {
+			require.EqualValues(t, 30, period)
+		} else {
+			require.Zero(t, period)
+		}
 	}
-	clearPeriod()
-	codes, err := store.LoadLoginCodes(t.Context(), vault)
+	// A stale copy from a read-only unlock cannot replace the migrated vault.
+	require.ErrorIs(t, store.migrateLoginTOTPPeriods(root, busy), ErrStaleVault)
+	_, err = store.LoadVault(id, vault.Key())
 	require.NoError(t, err)
-	period, found := codes.DiscoveredTOTPPeriod(login.ID)
-	require.True(t, found)
-	require.Equal(t, uint16(30), period)
-
-	stale, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
+	reopened, err := root.ReadFile(vaultFileName)
 	require.NoError(t, err)
-	login.Title = "Updated login"
-	require.NoError(t, store.StoreItem(vault, login))
-	require.ErrorIs(t, store.SaveLoginTOTPPeriods(stale, codes), ErrStaleVault)
-	clearPeriod()
-	_, current := codes.PeriodForSummary(vault.Accounts[0].Items[0])
-	require.False(t, current)
-	require.NoError(t, store.SaveLoginTOTPPeriods(vault, codes))
-
-	reopened, err := store.LoadVault(vault.Accounts[0].ID, vault.Key())
-	require.NoError(t, err)
-	summary, found := vaultItemSummary(reopened, login.ID)
-	require.True(t, found)
-	_, indexed, err := model.LoginTOTPPeriod(&summary)
-	require.NoError(t, err)
-	require.False(t, indexed, "an obsolete discovery cannot index the new item version")
+	require.True(t, bytes.Equal(after, reopened), "an indexed vault must not be rewritten")
 }
 
 func TestRestoreItemRegeneratesLoginTOTPPeriod(t *testing.T) {

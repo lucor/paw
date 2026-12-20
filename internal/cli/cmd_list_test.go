@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	test "go.lucor.dev/paw/internal/test"
 )
@@ -41,6 +42,30 @@ func TestListEmptyAndFilteredResultsHaveNoOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stderr)
 	require.Equal(t, "Personal ("+shortVaultID(vault.Accounts[0].ID)+")\n└── note\n    └── memo\n", out)
+}
+
+func TestListMigratesLoginPeriodAtUnlock(t *testing.T) {
+	store, vault, _, base := historyCLIFixture(t)
+	login, err := model.NewLogin("Legacy", "user", "synthetic-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, login))
+	id := vault.Accounts[0].ID
+	path := filepath.Join(store.Root(), "storage", storage.FormatVaultID(id), "vault.age")
+	test.WriteUnindexedLogins(t, path, vault, login.ID)
+
+	out, stderr, err := executeSubcommand(t, []string{"ls", "Personal/login"}, newListCommand, base, "")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	require.Contains(t, out, "Legacy")
+	current, err := store.ReadVault(id, vault.Key())
+	require.NoError(t, err)
+	items, err := current.FilterItems("", model.LoginItemType)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	period, indexed, err := model.LoginTOTPPeriod(&items[0])
+	require.NoError(t, err)
+	require.True(t, indexed)
+	require.Zero(t, period)
 }
 
 func TestListCreditCards(t *testing.T) {
