@@ -44,14 +44,23 @@ type icon struct {
 	name     string
 	variants colorVariant
 	custom   bool
+	browser  bool
 }
 
 var icons = []icon{
-	{name: "archive", variants: light | dark},
+	{
+		name:     "archive",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "archive-restore", variants: light | dark},
 	{name: "arrow-left", variants: light | dark},
 	{name: "binary", variants: light | dark},
-	{name: "briefcase-business", variants: light | dark},
+	{
+		name:     "briefcase-business",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "bug", variants: light | dark},
 	{name: "check", variants: light | dark},
 	{name: "chevron-down", variants: light | dark},
@@ -68,8 +77,16 @@ var icons = []icon{
 	{name: "credit-card", variants: light | dark},
 	{name: "dices", variants: light | dark},
 	{name: "download", variants: light | dark},
-	{name: "ellipsis-vertical", variants: light | dark},
-	{name: "external-link", variants: light | dark},
+	{
+		name:     "ellipsis-vertical",
+		variants: light | dark,
+		browser:  true,
+	},
+	{
+		name:     "external-link",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "eye", variants: light | dark},
 	{name: "eye-off", variants: light | dark},
 	{name: "file", variants: light | dark},
@@ -81,16 +98,36 @@ var icons = []icon{
 		name:     "fingerprint-pattern",
 		variants: light | dark,
 	},
-	{name: "folder", variants: light | dark},
+	{
+		name:     "folder",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "folder-open", variants: light | dark},
 	{name: "form", variants: light | dark},
-	{name: "globe", variants: light | dark},
+	{
+		name:     "globe",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "hash", variants: light | dark},
-	{name: "house", variants: light | dark},
+	{
+		name:     "house",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "image", variants: light | dark},
 	{name: "info", variants: light | dark},
-	{name: "key-round", variants: light | dark},
-	{name: "laptop", variants: light | dark},
+	{
+		name:     "key-round",
+		variants: light | dark,
+		browser:  true,
+	},
+	{
+		name:     "laptop",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "link", variants: light | dark},
 	{name: "list", variants: light | dark},
 	{name: "list-plus", variants: light | dark},
@@ -102,6 +139,7 @@ var icons = []icon{
 		name:     "otp",
 		variants: light | dark | active,
 		custom:   true,
+		browser:  true,
 	},
 	{name: "pencil", variants: light | dark},
 	{name: "play", variants: light | dark},
@@ -114,7 +152,11 @@ var icons = []icon{
 	{name: "search", variants: light | dark},
 	{name: "settings", variants: light | dark | active},
 	{name: "settings-2", variants: light | dark},
-	{name: "shield", variants: light | dark},
+	{
+		name:     "shield",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "shield-check", variants: light | dark},
 	{name: "square-pen", variants: light | dark},
 	{name: "sun-moon", variants: light | dark},
@@ -123,7 +165,16 @@ var icons = []icon{
 	{name: "terminal", variants: light | dark},
 	{name: "timer", variants: light | dark},
 	{name: "trash", variants: light | dark | danger},
-	{name: "vault", variants: light | dark | active},
+	{
+		name:     "user",
+		variants: light | dark,
+		browser:  true,
+	},
+	{
+		name:     "vault",
+		variants: light | dark | active,
+		browser:  true,
+	},
 	{name: "whole-word", variants: light | dark},
 	{name: "wifi", variants: light | dark},
 }
@@ -191,11 +242,6 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if options.outputDir == "" {
-		options.outputDir = filepath.Join(repoRoot, "internal", "ui", "assets", "icons")
-	} else if !filepath.IsAbs(options.outputDir) {
-		options.outputDir = filepath.Join(repoRoot, options.outputDir)
-	}
 	g := generator{
 		repoRoot:   repoRoot,
 		client:     &http.Client{Timeout: 15 * time.Second},
@@ -239,6 +285,9 @@ func parseOptions(args []string) (options, error) {
 			case "--oxipng":
 				parsed.oxipngPath = value
 			case "--output-dir":
+				if value == "" {
+					return options{}, errors.New("--output-dir requires a nonempty path")
+				}
 				parsed.outputDir = value
 			}
 		default:
@@ -278,6 +327,13 @@ func selectIcons(names []string, lucideVersion string) ([]icon, error) {
 	return selected, nil
 }
 
+func (i icon) browserVariants() colorVariant {
+	if !i.browser {
+		return 0
+	}
+	return i.variants & (light | dark)
+}
+
 func variantsForIcon(definition icon) []colorVariant {
 	variants := make([]colorVariant, 0, len(variantOrder))
 	for _, variant := range variantOrder {
@@ -308,13 +364,13 @@ func colorForVariant(variant colorVariant) (string, error) {
 func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, `Usage: generate-icons [OPTIONS] [ICON ...]
 
-Generate all configured Lucide icons, or only the named icons.
+Generate all GUI and browser extension interface icons, or only the named icons.
 
 Options:
 	--version TAG       Lucide release (defaults to 1.54.0; selective mode requires it)
 	--resvg PATH        resvg CLI path (must be version 0.48.1)
 	--oxipng PATH       oxipng CLI path
-	--output-dir PATH   output directory (defaults to internal/ui/assets/icons)
+	--output-dir PATH   write only the GUI layout under PATH
 	-h, --help          show this help
 
 Examples:
@@ -344,6 +400,14 @@ func findRepoRoot() (string, error) {
 
 // generate renders and validates the selected icons before installing their PNGs.
 func (g generator) generate(ctx context.Context, options options, selected []icon) error {
+	guiDir := options.outputDir
+	browserPublic := ""
+	if guiDir == "" {
+		guiDir = filepath.Join(g.repoRoot, "internal", "ui", "assets", "icons")
+		browserPublic = filepath.Join(g.repoRoot, "browser-extension", "public")
+	} else if !filepath.IsAbs(guiDir) {
+		guiDir = filepath.Join(g.repoRoot, guiDir)
+	}
 	if g.client == nil {
 		g.client = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -375,7 +439,8 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 		return fmt.Errorf("cannot create temporary output directory: %w", err)
 	}
 
-	stagedFiles := make([]stagedFile, 0, len(selected)*2+2)
+	var stagedFiles []stagedFile
+	rendered := 0
 	for _, definition := range selected {
 		source, err := g.iconSource(ctx, options.lucideVersion, definition)
 		if err != nil {
@@ -421,10 +486,17 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 			if err := validatePNG(pngData); err != nil {
 				return fmt.Errorf("invalid generated %s/%s.png: %w", variant.String(), definition.name, err)
 			}
+			rendered++
 			stagedFiles = append(stagedFiles, stagedFile{
 				source:      pngPath,
-				destination: filepath.Join(options.outputDir, variant.String(), definition.name+".png"),
+				destination: filepath.Join(guiDir, variant.String(), definition.name+".png"),
 			})
+			if browserPublic != "" && definition.browserVariants()&variant != 0 {
+				stagedFiles = append(stagedFiles, stagedFile{
+					source:      pngPath,
+					destination: filepath.Join(browserPublic, "icons", "ui", variant.String(), definition.name+".png"),
+				})
+			}
 			fmt.Printf("Generated %s/%s.png (%s)\n", variant.String(), definition.name, color)
 		}
 	}
@@ -444,14 +516,40 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 		if err := os.WriteFile(readmePath, readme, 0o600); err != nil {
 			return fmt.Errorf("cannot write temporary icon README: %w", err)
 		}
-		stagedFiles = append(stagedFiles,
-			stagedFile{source: licensePath, destination: filepath.Join(options.outputDir, "LICENSE")},
-			stagedFile{source: readmePath, destination: filepath.Join(options.outputDir, "README.md")},
-		)
+		stagedFiles = append(stagedFiles, stagedFile{
+			source:      licensePath,
+			destination: filepath.Join(guiDir, "LICENSE"),
+		}, stagedFile{
+			source:      readmePath,
+			destination: filepath.Join(guiDir, "README.md"),
+		})
+		if browserPublic != "" {
+			// The vault picker also uses the existing application mark. Its
+			// original colors must survive both themes without recoloring.
+			for _, variant := range []colorVariant{light, dark} {
+				mark := filepath.Join(guiDir, variant.String(), "paw.png")
+				if _, err := os.Stat(mark); err != nil {
+					return fmt.Errorf("cannot locate Paw mark: %w", err)
+				}
+				stagedFiles = append(stagedFiles, stagedFile{
+					source:      mark,
+					destination: filepath.Join(browserPublic, "icons", "ui", variant.String(), "paw.png"),
+				})
+			}
+			stagedFiles = append(stagedFiles, stagedFile{
+				source:      licensePath,
+				destination: filepath.Join(browserPublic, "THIRD_PARTY_LICENSES"),
+			})
+		}
 	}
 
-	if err := removeUnconfiguredVariants(options.outputDir, selected); err != nil {
+	if err := removeUnconfiguredVariants(guiDir, selected, false); err != nil {
 		return err
+	}
+	if browserPublic != "" {
+		if err := removeUnconfiguredVariants(filepath.Join(browserPublic, "icons", "ui"), selected, true); err != nil {
+			return err
+		}
 	}
 	for _, file := range stagedFiles {
 		if err := replaceFile(file.source, file.destination); err != nil {
@@ -462,7 +560,7 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 		fmt.Printf("Generated selected icons using resvg %s and oxipng %s\n", requiredResvgVersion, oxipngVersion)
 		return nil
 	}
-	fmt.Printf("Generated %d PNG icons using Lucide %s, resvg %s, and oxipng %s\n", len(stagedFiles)-2, options.lucideVersion, requiredResvgVersion, oxipngVersion)
+	fmt.Printf("Generated %d PNG icons using Lucide %s, resvg %s, and oxipng %s\n", rendered, options.lucideVersion, requiredResvgVersion, oxipngVersion)
 	return nil
 }
 
@@ -535,7 +633,7 @@ func validateSVG(name string, source []byte) error {
 		}
 	}
 	if !bytes.Contains(source, []byte("currentColor")) {
-		return fmt.Errorf("lucide SVG %s has no currentColor value", name)
+		return fmt.Errorf("icon %s has no currentColor value", name)
 	}
 	return nil
 }
@@ -578,26 +676,32 @@ func reportedOxipngVersion(output string) string {
 func readmeContent(version, oxipngVersion string) string {
 	return fmt.Sprintf(
 		"# Paw interface icons\n\n"+
-			"Icons use [Lucide](https://github.com/lucide-icons/lucide) SVGs from release %q by default. Custom Paw artwork lives in `assets/icons`. Rendering preserves the SVG paths and changes the stroke color for each variant.\n\n"+
+			"The catalog in `cmd/generate-icons` uses [Lucide](https://github.com/lucide-icons/lucide) SVGs from release `%s` by default.\n"+
+			"For original Paw artwork, set `custom: true` and place the SVG in `assets/icons/<name>.svg`. Both sources use the same 24 × 24 view box and `currentColor` stroke. Rendering preserves the paths.\n\n"+
+			"Set `browser: true` to share the configured light and dark PNGs with `browser-extension/public/icons/ui/`. Other variants stay in the GUI.\n\n"+
+			"Full generation also copies the existing `paw.png` vault marks unchanged to the extension. Application branding is maintained separately.\n\n"+
 			"- PNG: 64 x 64 pixels, 8-bit RGBA, transparent background.\n"+
 			"- Renderer: [resvg](https://github.com/linebender/resvg) %s with geometric precision.\n"+
 			"- Lossless PNG optimization: oxipng %s.\n"+
 			"- Light stroke: #565656.\n"+
 			"- Dark stroke: #F3F3F3.\n"+
 			"- Active stroke: #0B8FF3.\n"+
-			"- Danger stroke: #E5484D.\n\n"+
-			"Regenerate all configured icons from the repository root with mise run generate-icons or go run ./cmd/generate-icons.\n"+
-			"Regenerate selected icons with mise run generate-icons -- globe terminal or go run ./cmd/generate-icons -- globe terminal.\n"+
-			"Full generation accepts --version TAG; selective generation always uses the pinned Lucide release and leaves unrelated icons, this README and the license unchanged.\n\n"+
-			"The Lucide license and copyright notices are preserved in [LICENSE](LICENSE).\n",
+			"- Danger stroke: #E5484D.\n"+
+			"- Success stroke: #22C55E.\n\n"+
+			"Run `mise run generate-icons` or `go run ./cmd/generate-icons` from the repository root. Full generation accepts `--version TAG` and updates [LICENSE](LICENSE) and the extension’s `THIRD_PARTY_LICENSES` with the complete Lucide notices.\n\n"+
+			"Run `mise run generate-icons -- globe terminal` for selected icons. This uses the pinned release and leaves unrelated icons, this README and licenses unchanged. Use `--output-dir PATH` to write only the GUI layout under that directory. Commit generated assets with catalog changes.\n",
 		version, requiredResvgVersion, oxipngVersion,
 	)
 }
 
-func removeUnconfiguredVariants(outputDir string, selected []icon) error {
+func removeUnconfiguredVariants(outputDir string, selected []icon, browser bool) error {
 	for _, definition := range selected {
+		configured := definition.variants
+		if browser {
+			configured = definition.browserVariants()
+		}
 		for _, variant := range variantOrder {
-			if definition.variants&variant != 0 {
+			if configured&variant != 0 {
 				continue
 			}
 			path := filepath.Join(outputDir, variant.String(), definition.name+".png")

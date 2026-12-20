@@ -12,7 +12,7 @@ ANDROID_BUILD_TOOLS = "36.0.0"
 ANDROID_NDK_VERSION = "30.0.16248370"
 
 [tasks.generate-icons]
-description = "Generate Lucide PNG icons for the interface"
+description = "Generate GUI and browser extension interface icons"
 run = "go run ./cmd/generate-icons"
 
 [tasks.generate-app-icon]
@@ -125,14 +125,6 @@ depends = ["fmt", "lint", "vuln", "test", "build"]
 description = "Install browser extension dependencies from the frozen Bun lockfile"
 dir = "browser-extension"
 run = "bun install --frozen-lockfile"
-
-[tasks.sync-extension-icons]
-description = "Copy Paw's themed vault, login and website icons and Lucide license into the extension"
-run = [
-  "mkdir -p browser-extension/public/icons/lucide/light browser-extension/public/icons/lucide/dark",
-  'for theme in light dark; do for icon in globe external-link paw vault briefcase-business house archive shield folder key-round laptop ellipsis-vertical copy timer; do cp "internal/ui/assets/icons/$theme/$icon.png" "browser-extension/public/icons/lucide/$theme/"; done; done',
-  "cp internal/ui/assets/icons/LICENSE browser-extension/public/THIRD_PARTY_LICENSES",
-]
 
 [tasks.extension-dev]
 description = "Start browser extension development for Chrome and Chromium"

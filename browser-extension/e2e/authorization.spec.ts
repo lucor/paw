@@ -653,6 +653,23 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Copy password",
       "Copy TOTP",
     ]);
+    for (const [index, icon] of [
+      "user",
+      "key-round",
+      "otp",
+    ].entries()) {
+      const item = menu.getByRole("menuitem").nth(index);
+      for (const theme of [
+        "light",
+        "dark",
+      ]) {
+        await expect(item.locator(`.themed-icon-${theme}`)).toHaveAttribute(
+          "src",
+          `/icons/ui/${theme}/${icon}.png`,
+        );
+      }
+    }
+    await captureThemes(popup, "copy-menu");
     await checkMenuBounds(popup);
     await popup.keyboard.press("Escape");
     await checkActiveTrigger(popup);
@@ -834,16 +851,16 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       });
       await expect(
         matches.locator(".vault-icon img:visible").first(),
-      ).toHaveAttribute("src", `/icons/lucide/${colorScheme}/paw.png`);
+      ).toHaveAttribute("src", `/icons/ui/${colorScheme}/paw.png`);
       await expect(
         matches.locator(".vault-icon img:visible").last(),
       ).toHaveAttribute(
         "src",
-        `/icons/lucide/${colorScheme}/briefcase-business.png`,
+        `/icons/ui/${colorScheme}/briefcase-business.png`,
       );
       await expect(badge.locator("img:visible")).toHaveAttribute(
         "src",
-        `/icons/lucide/${colorScheme}/briefcase-business.png`,
+        `/icons/ui/${colorScheme}/briefcase-business.png`,
       );
       await expect(badge.locator(".vault-icon")).toHaveCSS(
         "background-color",

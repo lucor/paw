@@ -14,9 +14,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"sort"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/test"
 )
 
 func TestIconDefinitionsAreSortedAndUnique(t *testing.T) {
@@ -36,6 +39,35 @@ func TestIconDefinitionsAreSortedAndUnique(t *testing.T) {
 		for index := 1; index < len(names); index++ {
 			if names[index-1] > names[index] {
 				t.Fatalf("icon names %q and %q are out of order", names[index-1], names[index])
+			}
+		}
+	}
+}
+
+// TestCredentialIconAssets checks shared and GUI-only credential icons.
+func TestCredentialIconAssets(t *testing.T) {
+	gui := "../../internal/ui/assets/icons"
+	browser := "../../browser-extension/public/icons/ui"
+	for _, name := range []string{"user", "key-round", "otp", "copy", "timer"} {
+		definition := findIcon(name)
+		want := light | dark
+		if name == "otp" {
+			want |= active
+		}
+		require.Equal(t, want, definition.variants, name)
+		require.Equal(t, name == "otp", definition.custom, name)
+		require.Equal(t, name != "copy" && name != "timer", definition.browser, name)
+		for _, variant := range variantOrder {
+			path := filepath.Join(variant.String(), name+".png")
+			if want&variant == 0 {
+				require.NoFileExists(t, filepath.Join(gui, path))
+			} else {
+				require.NoError(t, validatePNG(readFixture(t, filepath.Join(gui, path))), path)
+			}
+			if definition.browserVariants()&variant == 0 {
+				require.NoFileExists(t, filepath.Join(browser, path))
+			} else {
+				require.Equal(t, readFixture(t, filepath.Join(gui, path)), readFixture(t, filepath.Join(browser, path)), path)
 			}
 		}
 	}
@@ -68,7 +100,7 @@ func TestSelectIcons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := []string{selected[0].name, selected[1].name}; !reflect.DeepEqual(got, []string{"wifi", "trash"}) {
+	if got := []string{selected[0].name, selected[1].name}; !slices.Equal(got, []string{"wifi", "trash"}) {
 		t.Fatalf("selected %v", got)
 	}
 	if _, err := selectIcons([]string{"missing"}, pinnedLucideVersion); err == nil {
@@ -99,7 +131,7 @@ func TestVariantsForIcon(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			definition := findIcon(test.name)
-			if got := variantsForIcon(definition); !reflect.DeepEqual(got, test.want) {
+			if got := variantsForIcon(definition); !slices.Equal(got, test.want) {
 				t.Fatalf("variants = %v, want %v", got, test.want)
 			}
 		})
@@ -129,22 +161,129 @@ func TestValidatePNG(t *testing.T) {
 	}
 }
 
+const fixtureSVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1"/></svg>`
+
+func fixtureGenerator(t *testing.T, tools *fakeTools) generator {
+	t.Helper()
+	return generator{
+		repoRoot:   test.TempDir(t),
+		client:     &http.Client{Transport: fixtureTransport{body: []byte(fixtureSVG)}},
+		baseURL:    "http://fixtures.invalid",
+		toolRunner: tools,
+	}
+}
+
+func readFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return data
+}
+
+func TestGenerateCustomIcon(t *testing.T) {
+	tools := &fakeTools{}
+	g := fixtureGenerator(t, tools)
+	opts, err := parseOptions([]string{"local"})
+	require.NoError(t, err)
+	selected := []icon{{
+		name:     "local",
+		variants: light | active,
+		custom:   true,
+		browser:  true,
+	}}
+	source := filepath.Join(g.repoRoot, "assets/icons/local.svg")
+	require.ErrorIs(t, g.generate(t.Context(), opts, selected), os.ErrNotExist)
+	writeFixture(t, source, []byte("<svg/>"))
+	require.ErrorContains(t, g.generate(t.Context(), opts, selected), "unexpected SVG")
+	writeFixture(t, source, []byte(fixtureSVG))
+	require.NoError(t, g.generate(t.Context(), opts, selected))
+	require.Equal(t, 2, tools.renders)
+	require.Equal(t, 2, tools.optimizations)
+	gui := filepath.Join(g.repoRoot, "internal/ui/assets/icons")
+	ui := filepath.Join(g.repoRoot, "browser-extension/public/icons/ui")
+	require.Equal(t, readFixture(t, filepath.Join(gui, "light/local.png")), readFixture(t, filepath.Join(ui, "light/local.png")))
+	require.FileExists(t, filepath.Join(gui, "active/local.png"))
+	require.NoFileExists(t, filepath.Join(ui, "active/local.png"))
+	require.NoFileExists(t, filepath.Join(ui, "dark/local.png"))
+}
+
+func TestGenerateSharedIcons(t *testing.T) {
+	tools := &fakeTools{}
+	g := fixtureGenerator(t, tools)
+	gui := filepath.Join(g.repoRoot, "internal/ui/assets/icons")
+	public := filepath.Join(g.repoRoot, "browser-extension/public")
+	ui := filepath.Join(public, "icons/ui")
+	for _, theme := range []string{"light", "dark"} {
+		writeFixture(t, filepath.Join(gui, theme, "paw.png"), []byte(theme+" mark"))
+	}
+	writeFixture(t, filepath.Join(public, "icons/16.png"), []byte("branding"))
+	writeFixture(t, filepath.Join(ui, "active/vault.png"), []byte("stale"))
+	opts, err := parseOptions(nil)
+	require.NoError(t, err)
+	require.NoError(t, g.generate(t.Context(), opts, []icon{findIcon("vault"), findIcon("wifi")}))
+	require.Equal(t, 5, tools.renders)
+	require.Equal(t, 5, tools.optimizations)
+	for _, theme := range []string{"light", "dark"} {
+		for _, name := range []string{"vault.png", "paw.png"} {
+			require.Equal(t, readFixture(t, filepath.Join(gui, theme, name)), readFixture(t, filepath.Join(ui, theme, name)))
+		}
+		require.NoFileExists(t, filepath.Join(ui, theme, "wifi.png"))
+	}
+	require.FileExists(t, filepath.Join(gui, "active/vault.png"))
+	require.NoFileExists(t, filepath.Join(ui, "active/vault.png"))
+	require.Equal(t, "branding", string(readFixture(t, filepath.Join(public, "icons/16.png"))))
+	require.Equal(t, fixtureLicense, string(readFixture(t, filepath.Join(gui, "LICENSE"))))
+	require.Equal(t, fixtureLicense, string(readFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"))))
+}
+
+func TestGenerateSelectiveBrowserAndOverride(t *testing.T) {
+	g := fixtureGenerator(t, &fakeTools{})
+	public := filepath.Join(g.repoRoot, "browser-extension/public")
+	ui := filepath.Join(public, "icons/ui")
+	writeFixture(t, filepath.Join(ui, "light/archive.png"), []byte("unrelated"))
+	writeFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"), []byte("existing"))
+	opts, err := parseOptions([]string{"--", "globe"})
+	require.NoError(t, err)
+	selected, err := selectIcons(opts.iconNames, opts.lucideVersion)
+	require.NoError(t, err)
+	require.NoError(t, g.generate(t.Context(), opts, selected))
+	for _, theme := range []string{"light", "dark"} {
+		require.FileExists(t, filepath.Join(ui, theme, "globe.png"))
+	}
+	require.Equal(t, "unrelated", string(readFixture(t, filepath.Join(ui, "light/archive.png"))))
+	require.Equal(t, "existing", string(readFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"))))
+
+	writeFixture(t, filepath.Join(ui, "light/globe.png"), []byte("keep"))
+	opts, err = parseOptions([]string{"--output-dir=preview"})
+	require.NoError(t, err)
+	require.NoError(t, g.generate(t.Context(), opts, selected))
+	require.FileExists(t, filepath.Join(g.repoRoot, "preview/light/globe.png"))
+	require.FileExists(t, filepath.Join(g.repoRoot, "preview/LICENSE"))
+	require.NoFileExists(t, filepath.Join(g.repoRoot, "internal/ui/assets/icons/LICENSE"))
+	require.Equal(t, "keep", string(readFixture(t, filepath.Join(ui, "light/globe.png"))))
+	require.Equal(t, "existing", string(readFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"))))
+}
+
 func TestGenerateFailurePreservesExistingAssets(t *testing.T) {
-	outputDir := t.TempDir()
+	generator := fixtureGenerator(t, &fakeTools{failRender: 3})
+	outputDir := filepath.Join(generator.repoRoot, "internal/ui/assets/icons")
+	public := filepath.Join(generator.repoRoot, "browser-extension/public")
+	writeFixture(t, filepath.Join(public, "icons/ui/light/globe.png"), []byte("old browser"))
+	writeFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"), []byte("old notices"))
 	writeFixture(t, filepath.Join(outputDir, "light", "globe.png"), []byte("old globe"))
 	writeFixture(t, filepath.Join(outputDir, "light", "archive.png"), []byte("unrelated"))
 	writeFixture(t, filepath.Join(outputDir, "LICENSE"), []byte("old license"))
 	writeFixture(t, filepath.Join(outputDir, "README.md"), []byte("old readme"))
-	client := &http.Client{Transport: fixtureTransport{body: []byte(`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1"/></svg>`)}}
-	generator := generator{client: client, baseURL: "http://fixtures.invalid", toolRunner: fakeTools{failRender: true}}
 	selected, err := selectIcons([]string{"globe", "terminal"}, pinnedLucideVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := options{lucideVersion: pinnedLucideVersion, resvgPath: "resvg", oxipngPath: "oxipng", outputDir: outputDir, iconNames: []string{"globe", "terminal"}}
-	if err := generator.generate(context.Background(), options, selected); err == nil {
-		t.Fatal("expected rendering failure")
-	}
+	options, err := parseOptions(nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, generator.generate(t.Context(), options, selected), "injected render failure")
+	require.Equal(t, "old browser", string(readFixture(t, filepath.Join(public, "icons/ui/light/globe.png"))))
+	require.Equal(t, "old notices", string(readFixture(t, filepath.Join(public, "THIRD_PARTY_LICENSES"))))
+	require.NoFileExists(t, filepath.Join(public, "icons/ui/dark/globe.png"))
 	for path, want := range map[string]string{
 		"light/globe.png":   "old globe",
 		"light/archive.png": "unrelated",
@@ -159,13 +298,12 @@ func TestGenerateFailurePreservesExistingAssets(t *testing.T) {
 }
 
 func TestGenerateSelectedIconsLeavesUnrelatedFilesUnchanged(t *testing.T) {
-	outputDir := t.TempDir()
+	outputDir := test.TempDir(t)
 	writeFixture(t, filepath.Join(outputDir, "light", "globe.png"), []byte("old globe"))
 	writeFixture(t, filepath.Join(outputDir, "light", "archive.png"), []byte("unrelated"))
 	writeFixture(t, filepath.Join(outputDir, "LICENSE"), []byte("old license"))
 	writeFixture(t, filepath.Join(outputDir, "README.md"), []byte("old readme"))
-	client := &http.Client{Transport: fixtureTransport{body: []byte(`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1"/></svg>`)}}
-	generator := generator{client: client, baseURL: "http://fixtures.invalid", toolRunner: fakeTools{}}
+	generator := fixtureGenerator(t, &fakeTools{})
 	selected, err := selectIcons([]string{"circle-x"}, pinnedLucideVersion)
 	if err != nil {
 		t.Fatal(err)
@@ -223,14 +361,21 @@ func writeFixture(t *testing.T, path string, data []byte) {
 }
 
 type fakeTools struct {
-	failRender bool
+	failRender    int
+	renders       int
+	optimizations int
 }
+
+const fixtureLicense = "Lucide notices\n\nFeather notices\n"
 
 type fixtureTransport struct {
 	body []byte
 }
 
 func (transport fixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path == "/"+pinnedLucideVersion+"/LICENSE" {
+		transport.body = []byte(fixtureLicense)
+	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Status:     "200 OK",
@@ -240,15 +385,19 @@ func (transport fixtureTransport) RoundTrip(request *http.Request) (*http.Respon
 	}, nil
 }
 
-func (tools fakeTools) output(_ context.Context, executable string, args ...string) ([]byte, error) {
+func (tools *fakeTools) output(_ context.Context, executable string, args ...string) ([]byte, error) {
 	if len(args) == 1 && args[0] == "--version" {
 		if executable == "resvg" {
 			return []byte(requiredResvgVersion), nil
 		}
 		return []byte("oxipng 10.2.1"), nil
 	}
+	if executable == "oxipng" {
+		tools.optimizations++
+	}
 	if executable == "resvg" {
-		if tools.failRender {
+		tools.renders++
+		if tools.renders == tools.failRender {
 			return nil, fmt.Errorf("injected render failure")
 		}
 		if err := os.WriteFile(args[len(args)-1], encodedPNGForTool(), 0o644); err != nil {

@@ -398,10 +398,10 @@ function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
     button.append(
       createThemedIcon(
         field === "username"
-          ? "copy"
+          ? "user"
           : field === "password"
             ? "key-round"
-            : "timer",
+            : "otp",
       ),
       `Copy ${field === "totp" ? "TOTP" : field}`,
     );
@@ -548,18 +548,18 @@ function createThemedIcon(
     | "external-link"
     | "globe"
     | "ellipsis-vertical"
-    | "copy"
-    | "timer"
+    | "user"
+    | "otp"
     | SearchVault["icon"],
 ): HTMLSpanElement {
   const icon = document.createElement("img");
   icon.className = "themed-icon-light";
   icon.alt = "";
-  icon.src = `/icons/lucide/light/${name}.png`;
+  icon.src = `/icons/ui/light/${name}.png`;
   const darkIcon = document.createElement("img");
   darkIcon.className = "themed-icon-dark";
   darkIcon.alt = "";
-  darkIcon.src = `/icons/lucide/dark/${name}.png`;
+  darkIcon.src = `/icons/ui/dark/${name}.png`;
   const wrapper = document.createElement("span");
   wrapper.className = "themed-icon";
   wrapper.setAttribute("aria-hidden", "true");
