@@ -10,15 +10,19 @@ import {
   validateRequest,
 } from "./browser-protocol.ts";
 
-// FillCommand binds the selected login and optional manual field to the popup's tab.
-export type FillCommand = {
-  type: "login.fill";
+// FillTarget identifies the original tab and optional focused field before account selection.
+export type FillTarget = {
   tabId: number;
   windowId: number;
   url: string;
+  field?: CredentialField;
+};
+
+// FillCommand adds the login selected in the popup to the fill target.
+export type FillCommand = FillTarget & {
+  type: "login.fill";
   vault_id: string;
   item_id: string;
-  field?: CredentialField;
 };
 
 // isFillCommand checks the popup message before the background verifies its sender and tab.
@@ -60,10 +64,10 @@ export function isCredentialRequest(message: Record<string, unknown>) {
   );
 }
 
-/** isTargetDocument checks the browser's sender details against the tab, frame, URL and origin. */
+// isTargetDocument checks the browser's sender details against the tab, frame, URL and origin.
 export function isTargetDocument(
   sender: Browser.runtime.MessageSender,
-  target: FillCommand,
+  target: FillTarget,
   origin: string,
 ): boolean {
   const { tab } = sender;

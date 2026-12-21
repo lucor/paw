@@ -33,8 +33,38 @@ export default defineConfig({
       "utils/test-helpers/**",
     ],
   },
+  // manifest shares commands and permissions across both browser builds.
   manifest: ({ browser }) => ({
     name: "Paw",
+    commands: {
+      _execute_action: {
+        suggested_key: {
+          default: "Alt+Shift+S",
+        },
+      },
+      "fill-login": {
+        description: "Fill login",
+        suggested_key: {
+          default: "Alt+Shift+L",
+        },
+      },
+      // Chromium allows four defaults. Users can assign Alt+Shift+U in settings.
+      "fill-username": {
+        description: "Fill username",
+      },
+      "fill-password": {
+        description: "Fill password",
+        suggested_key: {
+          default: "Alt+Shift+K",
+        },
+      },
+      "fill-totp": {
+        description: "Fill TOTP",
+        suggested_key: {
+          default: "Alt+Shift+O",
+        },
+      },
+    },
     permissions: [
       "nativeMessaging",
       "activeTab",

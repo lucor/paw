@@ -21,6 +21,8 @@ import {
   isCurrentDocument,
   prepareFill,
   prepareFocusedFill,
+  validateFocusedFill,
+  validateLoginForm,
 } from "../utils/form-validation.ts";
 import { REQUEST_TIMEOUT_MS } from "../utils/native-messaging.ts";
 
@@ -47,7 +49,7 @@ function isStart(value: unknown, instanceId: string): value is FillStart {
 }
 
 /**
- * listenForFill watches the original page immediately. An abandoned injection
+ * listenForFill watches the original page and keeps its plan local. An abandoned injection
  * cannot wait longer than one operation, even if the background disappears.
  */
 function listenForFill(runtime: typeof browser.runtime) {
@@ -105,7 +107,7 @@ function listenForFill(runtime: typeof browser.runtime) {
   }
 
   /**
-   * fillDocument prepares the automatic or focused target before retrieval.
+   * fillDocument retains the automatic or focused target throughout search and retrieval.
    * After delivery, only local checks can stop writes. A later failure
    * cannot undo values the page saw.
    */
@@ -142,6 +144,33 @@ function listenForFill(runtime: typeof browser.runtime) {
         cancelled.resolve(false);
       }
       signal.addEventListener("abort", stopWaiting, {
+        once: true,
+      });
+      // checkTarget answers only the background operation that started this plan.
+      function checkTarget(
+        message: unknown,
+        sender: Browser.runtime.MessageSender,
+        respond: (valid: boolean) => void,
+      ) {
+        if (
+          sender.id !== runtime.id ||
+          sender.tab !== undefined ||
+          !isObject(message) ||
+          message.type !== "fill.check" ||
+          message.id !== id ||
+          !plan
+        )
+          return;
+        respond(
+          "login" in plan ? validateLoginForm(plan) : validateFocusedFill(plan),
+        );
+      }
+      runtime.onMessage.addListener(checkTarget);
+      // removeCheck releases the temporary listener even if the request never settles.
+      function removeCheck() {
+        runtime.onMessage.removeListener(checkTarget);
+      }
+      signal.addEventListener("abort", removeCheck, {
         once: true,
       });
       const response: Promise<unknown> = runtime.sendMessage({

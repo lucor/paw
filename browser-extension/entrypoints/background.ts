@@ -8,6 +8,7 @@ import { NativeMessagingClient } from "../utils/native-messaging.ts";
 import { AuthorizationSession } from "../utils/session.ts";
 import { createSessionMessageHandler } from "../utils/session-messages.ts";
 
+// defineBackground registers both fill entry points against one authorized session.
 export default defineBackground(() => {
   const session = new AuthorizationSession(
     () => new NativeMessagingClient(browser.runtime.connectNative("paw")),
@@ -18,7 +19,8 @@ export default defineBackground(() => {
     browser.runtime.getURL("/popup.html"),
   );
   browser.runtime.onMessage.addListener(handleMessage);
-  browser.runtime.onMessage.addListener(
-    new Autofill(browser, session).onMessage,
-  );
+  // autofill rejects overlapping requests from either entry point.
+  const autofill = new Autofill(browser, session);
+  browser.runtime.onMessage.addListener(autofill.onMessage);
+  browser.commands.onCommand.addListener(autofill.onCommand);
 });

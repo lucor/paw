@@ -251,6 +251,11 @@ button:disabled {
   grid-template-columns: 2rem minmax(0, 1fr) auto auto 2rem;
 }
 
+.login-row:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .login-fill {
   padding: 0.375rem;
 }

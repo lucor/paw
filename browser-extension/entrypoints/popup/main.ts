@@ -32,6 +32,7 @@ import {
   vaultPresentation,
 } from "../../utils/popup-search.ts";
 import { PopupSearchController } from "../../utils/popup-search-controller.ts";
+import { popupShortcut } from "../../utils/popup-shortcuts.ts";
 import type { SessionMessage } from "../../utils/session-messages.ts";
 import "./style.css";
 
@@ -76,6 +77,8 @@ const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
 const menu = getElement("copy-menu", HTMLElement);
 const feedback = getElement("copy-feedback", HTMLElement);
+// rowLogins associates rendered rows with their login without storing selection.
+const rowLogins = new WeakMap<Element, LoginSummary>();
 let menuTrigger: HTMLButtonElement | undefined;
 let feedbackTimer: number | undefined;
 let lifecycle = 0;
@@ -540,6 +543,7 @@ function createLoginRow(
 ): HTMLLIElement {
   const row = document.createElement("li");
   row.className = "login-row";
+  rowLogins.set(row, login);
   const copy = document.createElement("div");
   copy.className = "login-copy";
   const title = document.createElement("div");
@@ -627,6 +631,61 @@ function createLoginRow(
   }
   row.append(trigger);
   return row;
+}
+
+// handleShortcut uses live focus and the open menu to resolve popup actions.
+function handleShortcut(event: KeyboardEvent): void {
+  const shortcut = popupShortcut(event, navigator.platform.startsWith("Mac"));
+  const focus = document.activeElement;
+  if (!shortcut || !focus || !authorizedViewActive) return;
+
+  const row = (menuTrigger ?? focus).closest(".login-row");
+  if (shortcut === "ArrowUp" || shortcut === "ArrowDown") {
+    if (menuTrigger || (!row && focus !== searchInput)) return;
+    const rows = Array.from(results.querySelectorAll(".login-row"));
+    const index = row ? rows.indexOf(row) : -1;
+    if (shortcut === "ArrowUp" && index < 0) return;
+    const next = index + (shortcut === "ArrowUp" ? -1 : 1);
+    if (next === -1) {
+      event.preventDefault();
+      searchInput.focus();
+      return;
+    }
+    const target = rows[next];
+    if (!target && !row) return;
+    event.preventDefault();
+    target?.querySelector<HTMLButtonElement>(".login-actions")?.focus({
+      preventScroll: true,
+    });
+    target?.scrollIntoView({
+      block: "nearest",
+    });
+    return;
+  }
+
+  const login = row && results.contains(row) ? rowLogins.get(row) : undefined;
+  if (!row || !login) return;
+  if (shortcut === "website") {
+    const website = row.querySelector<HTMLButtonElement>(
+      ":scope > .website-action",
+    );
+    if (!website) return;
+    event.preventDefault();
+    const destinations = row.querySelector<HTMLElement>(
+      ".website-destinations",
+    );
+    closeMenu(!destinations);
+    if (destinations) {
+      if (destinations.hidden) website.click();
+      destinations.querySelector("button")?.focus();
+    } else {
+      website.click();
+    }
+    return;
+  }
+  if (shortcut === "totp" && !login.has_totp) return;
+  event.preventDefault();
+  void copyField(login, shortcut);
 }
 
 function createThemedIcon(
@@ -832,6 +891,7 @@ retryButton.addEventListener("click", () => {
   clearSearchData();
   searchController.retry();
 });
+document.addEventListener("keydown", handleShortcut);
 
 void runCommand(
   {

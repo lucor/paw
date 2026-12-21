@@ -6,18 +6,28 @@ import {
   buildFillParams,
   type FillCommand,
   type FillStart,
+  type FillTarget,
   isCredentialRequest,
   isFillCommand,
   isFillId,
   isTargetDocument,
 } from "./autofill-messages.ts";
-import { type CredentialResult, isObject } from "./browser-protocol.ts";
+import {
+  type CredentialResult,
+  isCredentialField,
+  isObject,
+} from "./browser-protocol.ts";
 import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
 import { extractPageOrigin } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
 
+// ShortcutTarget leaves account selection to the guarded operation.
+type ShortcutTarget = FillTarget & {
+  type: "shortcut";
+};
+
 /**
- * FillOperation handles one request to fill a login in a specific browser tab.
+ * FillOperation handles one popup or keyboard request in a specific browser tab.
  * It keeps track of the page and the connection to Paw. Once cancelled,
  * the request stays cancelled even if the user returns to the same page.
  */
@@ -30,10 +40,10 @@ class FillOperation implements FillGuard {
   private consumed = false;
   private cancelled = false;
 
-  /** constructor records the target and the connection that must stay open for this fill. */
+  // constructor binds the operation to the original target and connection.
   constructor(
     readonly api: typeof browser,
-    readonly target: FillCommand,
+    readonly target: FillCommand | ShortcutTarget,
     readonly origin: string,
     readonly connection: AbortSignal,
   ) {}
@@ -63,13 +73,26 @@ class FillOperation implements FillGuard {
     return (await this.api.windows.get(this.target.windowId)).focused;
   }
 
-  /** verifyTarget checks the tab and window again because they can change while a request waits. */
+  // verifyTarget also checks the retained shortcut plan once the page has requested credentials.
   async verifyTarget() {
     try {
       const [tab, win] = await Promise.all([
         this.api.tabs.get(this.target.tabId),
         this.api.windows.get(this.target.windowId),
       ]);
+      if (this.consumed && this.target.type === "shortcut") {
+        const valid: unknown = await this.api.tabs.sendMessage(
+          this.target.tabId,
+          {
+            type: "fill.check",
+            id: this.id,
+          },
+          {
+            frameId: 0,
+          },
+        );
+        if (valid !== true) return false;
+      }
       return (
         this.valid() &&
         (await this.hasWindowFocus(win)) &&
@@ -120,7 +143,50 @@ class FillOperation implements FillGuard {
     if (id === this.target.tabId) this.cancel();
   };
 
-  // redeem consumes one request after the background has dispatched the start.
+  // resolveLogin opens the popup in the original window when the account is unclear.
+  private async resolveLogin(
+    target: ShortcutTarget,
+    session: AuthorizationSession,
+    fields: unknown,
+  ): Promise<FillCommand | undefined> {
+    const outcome = await session.search({
+      url: this.origin,
+    });
+    if (
+      outcome.kind !== "success" ||
+      !this.valid() ||
+      session.connection !== this.connection
+    )
+      return;
+    const { logins, truncated, has_locked_vaults } = outcome.result;
+    const matches = logins.filter((login) => login.matches_origin);
+    if (truncated || has_locked_vaults || matches.length > 1) {
+      // The popup starts fresh. Never resume this operation after selection.
+      if (
+        (await this.verifyTarget()) &&
+        this.valid() &&
+        session.connection === this.connection
+      )
+        await this.api.action.openPopup({
+          windowId: target.windowId,
+        });
+      return;
+    }
+    const [login] = matches;
+    if (
+      !login?.urls.some((url) => extractPageOrigin(url) === this.origin) ||
+      (!login.has_totp && Array.isArray(fields) && fields.includes("totp"))
+    )
+      return;
+    return {
+      ...target,
+      type: "login.fill",
+      vault_id: login.vault_id,
+      item_id: login.item_id,
+    };
+  }
+
+  // redeem consumes the document request before waiting for a shortcut search.
   async redeem(
     message: Record<string, unknown>,
     sender: Browser.runtime.MessageSender,
@@ -135,7 +201,15 @@ class FillOperation implements FillGuard {
       return false;
     if (!isTargetDocument(sender, this.target, this.origin)) return false;
 
-    const params = buildFillParams(this.target, this.origin, message.fields);
+    let target = this.target;
+    if (target.type === "shortcut") {
+      this.consumed = true;
+      const selected = await this.resolveLogin(target, session, message.fields);
+      if (!selected || !this.valid() || session.connection !== this.connection)
+        return false;
+      target = selected;
+    }
+    const params = buildFillParams(target, this.origin, message.fields);
     if (!params) return false;
     this.consumed = true;
 
@@ -148,7 +222,12 @@ class FillOperation implements FillGuard {
     if (outcome === false || outcome.kind !== "success") return false;
     // The operation may expire or lose authorization during the browser query.
     if (!this.valid()) return false;
-    if (!(await this.verifyTarget()) || !this.valid()) return false;
+    if (
+      !(await this.verifyTarget()) ||
+      !this.valid() ||
+      session.connection !== this.connection
+    )
+      return false;
     return outcome.result;
   }
 
@@ -232,7 +311,7 @@ class FillOperation implements FillGuard {
   }
 }
 
-/** Autofill starts fills from the popup and lets each page request credentials once per fill. */
+// Autofill shares one active operation between the popup and browser commands.
 export class Autofill {
   private current?: FillOperation;
 
@@ -241,6 +320,32 @@ export class Autofill {
     private api: typeof browser,
     private session: AuthorizationSession,
   ) {}
+
+  // onCommand binds the browser's active tab synchronously so a switch cannot retarget the fill.
+  readonly onCommand = (command: string, tab?: Browser.tabs.Tab) => {
+    if (
+      !tab?.active ||
+      tab.id === undefined ||
+      !tab.url ||
+      tab.pendingUrl ||
+      tab.status !== "complete"
+    )
+      return;
+    if (!command.startsWith("fill-")) return;
+    const field = command.slice(5);
+    if (field !== "login" && !isCredentialField(field)) return;
+    void this.start({
+      type: "shortcut",
+      tabId: tab.id,
+      windowId: tab.windowId,
+      url: tab.url,
+      ...(field === "login"
+        ? {}
+        : {
+            field,
+          }),
+    }).catch(() => false);
+  };
 
   /** onMessage lets the popup start a fill and the target page ask for credentials. */
   readonly onMessage = (
@@ -279,8 +384,8 @@ export class Autofill {
     return true;
   };
 
-  /** start saves the current connection to Paw and marks the fill as active before waiting. */
-  private async start(target: FillCommand) {
+  // start reserves the connection and registers cancellation guards before either path waits.
+  private async start(target: FillCommand | ShortcutTarget) {
     const origin = extractPageOrigin(target.url);
     const connection = this.session.connection;
     if (this.current || !origin || !connection) return false;

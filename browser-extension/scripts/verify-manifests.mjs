@@ -31,12 +31,41 @@ function readManifest(browser) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+// verifyCommonManifest checks production commands, permissions and popup assets.
 function verifyCommonManifest(browser, manifest) {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "Paw");
   assert.equal(manifest.version, packageJSON.version);
   assert.equal(manifest.description, packageJSON.description);
   assert.equal(manifest.action.default_popup, "popup.html");
+  assert.deepEqual(manifest.commands, {
+    _execute_action: {
+      suggested_key: {
+        default: "Alt+Shift+S",
+      },
+    },
+    "fill-login": {
+      description: "Fill login",
+      suggested_key: {
+        default: "Alt+Shift+L",
+      },
+    },
+    "fill-username": {
+      description: "Fill username",
+    },
+    "fill-password": {
+      description: "Fill password",
+      suggested_key: {
+        default: "Alt+Shift+K",
+      },
+    },
+    "fill-totp": {
+      description: "Fill TOTP",
+      suggested_key: {
+        default: "Alt+Shift+O",
+      },
+    },
+  });
   assert.equal(Object.hasOwn(manifest.action, "default_icon"), false);
   assert.deepEqual(manifest.permissions, [
     "nativeMessaging",

@@ -627,6 +627,13 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     const menu = popup.getByRole("menu");
     const actions = login.locator(".login-actions");
     const feedback = popup.locator("#copy-feedback");
+    await search.press("ArrowDown");
+    await expect(actions).toBeFocused();
+    await popup.keyboard.press("Alt+u");
+    await expect(feedback).toHaveText("Username copied");
+    await checkClipboard(popup, "username");
+    await popup.keyboard.press("ArrowUp");
+    await expect(search).toBeFocused();
     for (const selector of [
       ".login-icon-frame",
       ".login-subtitle",
@@ -699,6 +706,15 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     const chooser = login.getByRole("button", {
       name: "Open websites for Synthetic login",
     });
+    const firstWebsite = login.getByRole("button", {
+      name: "Open website for Synthetic login: https://example.invalid/login",
+    });
+    const tabCount = context.pages().length;
+    await actions.press("Alt+g");
+    await expect(firstWebsite).toBeFocused();
+    expect(context.pages()).toHaveLength(tabCount);
+    await chooser.press("Enter");
+    await expect(chooser).toHaveAttribute("aria-expanded", "false");
     await search.press("Tab");
     await expect(chooser).toBeFocused();
     await chooser.press("Enter");

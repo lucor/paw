@@ -69,7 +69,7 @@ const empty = {
 
 afterEach(() => jest.useRealTimers());
 
-// setup creates an authorized session and lets tests control an automatic or manual fill.
+// setup shares the simulated session and document across shortcut and popup fills.
 async function setup(field?: CredentialField) {
   const command = {
     ...start,
@@ -132,12 +132,21 @@ async function setup(field?: CredentialField) {
     if (request.action === "login.get") posted.resolve(request);
     if (request.action === "login.search") searched.resolve();
   };
+  // check reports whether the original plan still exists.
+  const check = jest.fn(() => true);
+  // openPopup records attempts to ask for account selection.
+  const openPopup = jest.fn(async (_options: { windowId: number }) => {});
   const tabs = {
-    // sendMessage checks delivery of the authorized field and waits for document completion.
+    // sendMessage checks the original operation and simulates its document responses.
     sendMessage: jest.fn(
       (
         tabId: number,
-        message: FillStart,
+        message:
+          | FillStart
+          | {
+              type: "fill.check";
+              id: string;
+            },
         options: {
           frameId: number;
         },
@@ -146,6 +155,10 @@ async function setup(field?: CredentialField) {
         expect(options).toEqual({
           frameId: 0,
         });
+        if (message.type === "fill.check")
+          return delivery.promise.then(
+            (start) => start.id === message.id && check(),
+          );
         expect(message).toEqual({
           type: "fill.start",
           instanceId,
@@ -215,10 +228,13 @@ async function setup(field?: CredentialField) {
     },
   );
   /**
-   * FillBrowser covers the methods used during a fill. Browser events only
+   * FillBrowser covers the methods used by both entry points. Browser events only
    * need listener registration and removal in this test.
    */
   type FillBrowser = {
+    action: {
+      openPopup: (options: { windowId: number }) => Promise<void>;
+    };
     runtime: Pick<typeof browser.runtime, "id" | "getURL"> & {
       sendMessage: (message: string) => Promise<number | undefined>;
     };
@@ -249,7 +265,11 @@ async function setup(field?: CredentialField) {
       executeScript: (options: Injection) => Promise<ScriptResult[]>;
     };
   };
+  // api supplies the extension methods used by the fill operation.
   const api: FillBrowser = {
+    action: {
+      openPopup,
+    },
     runtime: {
       id: popup.id,
       // getURL identifies the trusted popup.
@@ -271,9 +291,11 @@ async function setup(field?: CredentialField) {
       if (!handler.onMessage(message, from, resolve)) resolve(undefined);
     });
   }
-  // begin starts the configured fill and waits for delivery so tests can act while it is in progress.
-  async function begin() {
-    const status = send(command);
+  // begin starts either entry point and waits for the injected listener.
+  async function begin(shortcut = false) {
+    if (shortcut) handler.onCommand(`fill-${field ?? "login"}`, tab);
+    // status tracks document completion for shortcuts and the popup response otherwise.
+    const status = shortcut ? finished.promise : send(command);
     const options = await injection.promise;
     const message = {
       type: "fill.credentials",
@@ -291,6 +313,9 @@ async function setup(field?: CredentialField) {
     };
   }
   return {
+    handler,
+    check,
+    openPopup,
     tab,
     win,
     sender,
@@ -307,6 +332,222 @@ async function setup(field?: CredentialField) {
     searched,
   };
 }
+
+// match represents one exact HTTPS login in the search response.
+const match = {
+  vault_id: "v",
+  item_id: "i",
+  title: "Test",
+  urls: [
+    url,
+  ],
+  matches_origin: true,
+  has_totp: true,
+};
+
+// result supplies the vault referenced by the matching login.
+const result = {
+  ...empty.result,
+  vaults: [
+    {
+      id: "v",
+      name: "Test",
+      icon: "vault",
+      color: "none",
+    },
+  ],
+  logins: [
+    match,
+  ],
+};
+
+test("shortcut searches only the origin and rejects overlapping operations", async () => {
+  const fixture = await setup("password");
+  const {
+    handler,
+    tab,
+    send,
+    port,
+    searched,
+    posted,
+    finished,
+    executeScript,
+  } = fixture;
+  const { redeem } = await fixture.begin(true);
+  const reply = redeem();
+  await searched.promise;
+  expect(port.sent[1]).toEqual({
+    action: "login.search",
+    params: {
+      url: origin,
+    },
+  });
+  handler.onCommand("fill-login", tab);
+  expect(await send(start)).toBe(false);
+  expect(await redeem()).toBe(false);
+  port.receive({
+    result: {
+      ...result,
+      logins: [
+        {
+          ...match,
+          item_id: "other",
+          matches_origin: false,
+        },
+        match,
+      ],
+    },
+  });
+  expect(await posted.promise).toEqual({
+    action: "login.get",
+    params: {
+      mode: "fill",
+      url: origin,
+      vault_id: "v",
+      item_id: "i",
+      fields: [
+        "password",
+      ],
+    },
+  });
+  port.receive({
+    result: credentials,
+  });
+  expect(await reply).toEqual(credentials);
+  finished.resolve(true);
+  expect(executeScript).toHaveBeenCalledTimes(1);
+});
+
+for (const [name, response, opens] of [
+  [
+    "empty",
+    empty.result,
+    false,
+  ],
+  [
+    "other origin",
+    {
+      ...result,
+      logins: [
+        {
+          ...match,
+          matches_origin: false,
+        },
+      ],
+    },
+    false,
+  ],
+  [
+    "different port",
+    {
+      ...result,
+      logins: [
+        {
+          ...match,
+          urls: [
+            "https://login.example",
+          ],
+        },
+      ],
+    },
+    false,
+  ],
+  [
+    "missing TOTP",
+    {
+      ...result,
+      logins: [
+        {
+          ...match,
+          has_totp: false,
+        },
+      ],
+    },
+    false,
+  ],
+  [
+    "multiple",
+    {
+      ...result,
+      logins: [
+        match,
+        {
+          ...match,
+          item_id: "second",
+        },
+      ],
+    },
+    true,
+  ],
+  [
+    "locked",
+    {
+      ...result,
+      has_locked_vaults: true,
+    },
+    true,
+  ],
+  [
+    "truncated",
+    {
+      ...result,
+      truncated: true,
+    },
+    true,
+  ],
+  [
+    "stale target",
+    {
+      ...result,
+      truncated: true,
+    },
+    false,
+  ],
+  [
+    "popup failure",
+    {
+      ...result,
+      truncated: true,
+    },
+    true,
+  ],
+] as const) {
+  test(`shortcut stops without retrieval for ${name}`, async () => {
+    const fixture = await setup("totp");
+    const { openPopup, port, searched, finished, check, tab } = fixture;
+    if (name === "popup failure")
+      openPopup.mockRejectedValueOnce(new Error("blocked"));
+    if (name === "stale target") check.mockReturnValue(false);
+    const { redeem } = await fixture.begin(true);
+    const reply = redeem();
+    await searched.promise;
+    port.receive({
+      result: response,
+    });
+    expect(await reply).toBe(false);
+    expect(openPopup).toHaveBeenCalledTimes(Number(opens));
+    if (opens) {
+      expect(openPopup).toHaveBeenCalledWith({
+        windowId: tab.windowId,
+      });
+    }
+    expect(port.sent).toHaveLength(2);
+    finished.resolve(false);
+  });
+}
+
+test("shortcut requires an authorized connection and the command tab", async () => {
+  const { handler, tab, session, executeScript } = await setup();
+  handler.onCommand("fill-login");
+  handler.onCommand("fill-login", {
+    ...tab,
+    url: "http://login.example",
+  });
+  session.disconnect();
+  handler.onCommand("fill-login", tab);
+  await Bun.sleep(0);
+  expect(executeScript).not.toHaveBeenCalled();
+});
 
 test("manual fill redeems exactly the authorized field through one injection", async () => {
   const { begin, send, sender, executeScript, port, posted, finished } =
@@ -644,6 +885,19 @@ for (const [name, cancel] of Object.entries<
     });
   },
 })) {
+  test(`${name} cancels shortcut search before selection`, async () => {
+    const fixture = await setup();
+    const { redeem } = await fixture.begin(true);
+    const reply = redeem();
+    await fixture.searched.promise;
+    cancel(fixture);
+    fixture.port.receive({
+      result,
+    });
+    expect(await reply).toBe(false);
+    expect(fixture.port.sent).toHaveLength(2);
+    fixture.finished.resolve(false);
+  });
   test(`${name} discards a late response and preserves serialization`, async () => {
     const fixture = await setup();
     const { port, session, posted } = fixture;
@@ -684,6 +938,17 @@ test.each([
     expect(await status).toBe(false);
   },
 );
+
+test("remote disconnect during shortcut search prevents retrieval", async () => {
+  const fixture = await setup();
+  const { redeem } = await fixture.begin(true);
+  const reply = redeem();
+  await fixture.searched.promise;
+  fixture.port.remoteDisconnect();
+  expect(await reply).toBe(false);
+  expect(fixture.port.sent).toHaveLength(2);
+  fixture.finished.resolve(false);
+});
 
 test("remote disconnect during detection cancels immediately", async () => {
   const { begin, port } = await setup();

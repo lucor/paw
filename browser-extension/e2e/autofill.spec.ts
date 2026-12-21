@@ -4,12 +4,13 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { FillStart } from "../utils/autofill-messages.ts";
 import type {
   CredentialField,
   CredentialResult,
 } from "../utils/browser-protocol.ts";
+import type { SessionMessage } from "../utils/session-messages.ts";
 
 // StartListener models the temporary WebExtension channel, including malformed runtime data.
 type StartListener = (
@@ -50,11 +51,17 @@ type FillOptions = {
 };
 
 declare global {
-  // Window exposes the simulated popup state and the captured injection to Playwright.
+  // Window exposes the simulated runtime and recorded browser actions to Playwright.
   interface Window {
+    redeem: (message: unknown) => Promise<unknown>;
+    submissions: number;
     listeners: Set<StartListener>;
     requests: string[];
     popupState: {
+      openedTabs: {
+        active: boolean;
+        url: string;
+      }[];
       commands: {
         type: string;
       }[];
@@ -86,10 +93,10 @@ const values = {
   totp: "012345",
 };
 /**
- * productionScript loads the file selected by the background from a production build.
+ * productionBackground runs the built background with an optional live target page.
  * Only browser APIs and the Native Messaging transport are simulated.
  */
-async function productionScript(build: "chrome" | "firefox") {
+async function productionBackground(build: "chrome" | "firefox", page?: Page) {
   const port = new FakePort();
   const onMessage = new EventPort();
   const popup = {
@@ -97,7 +104,21 @@ async function productionScript(build: "chrome" | "firefox") {
     url: "chrome-extension://paw/popup.html",
   };
   const injected = Promise.withResolvers<string>();
+  // completed reports the final document response independently of target checks.
+  const completed = Promise.withResolvers<boolean>();
+  // popupWindows records where the background requests account selection.
+  const popupWindows: (number | undefined)[] = [];
+  // api connects the production scripts through simulated browser events.
   const api = {
+    action: {
+      // openPopup records the requested window for a simulated popup opening.
+      async openPopup(options?: { windowId: number }) {
+        popupWindows.push(options?.windowId);
+      },
+    },
+    commands: {
+      onCommand: new EventPort(),
+    },
     runtime: {
       id: popup.id,
       // getURL supplies the extension popup URL for sender checks.
@@ -107,6 +128,39 @@ async function productionScript(build: "chrome" | "firefox") {
       connectNative: () => port,
     },
     tabs: {
+      // sendMessage forwards background messages to the injected document.
+      async sendMessage(
+        _tab: number,
+        message:
+          | FillStart
+          | {
+              type: "fill.check";
+              id: string;
+            },
+      ) {
+        if (!page) return false;
+        const status = await page.evaluate(
+          (message) =>
+            new Promise<boolean>((resolve) => {
+              for (const listener of window.listeners) {
+                if (
+                  listener(
+                    message,
+                    {
+                      id: "paw",
+                    },
+                    resolve,
+                  )
+                )
+                  return;
+              }
+              resolve(false);
+            }),
+          message,
+        );
+        if (message.type === "fill.start") completed.resolve(status);
+        return status;
+      },
       // get returns the active tab targeted by the fill command.
       get: async () => ({
         active: true,
@@ -129,7 +183,7 @@ async function productionScript(build: "chrome" | "firefox") {
       onFocusChanged: new EventPort(),
     },
     scripting: {
-      // executeScript loads the production file without executing it in Node.
+      // executeScript runs the production file only when a live page is supplied.
       executeScript: async ({ files }: { files: string[] }) => {
         expect(files).toEqual([
           "/autofill.js",
@@ -140,7 +194,13 @@ async function productionScript(build: "chrome" | "firefox") {
             "utf8",
           ),
         );
-        return [];
+        if (!page) return [];
+        return [
+          {
+            frameId: 0,
+            result: await page.evaluate(await injected.promise),
+          },
+        ];
       },
     },
   };
@@ -169,6 +229,20 @@ async function productionScript(build: "chrome" | "firefox") {
     },
   });
   expect(await auth).toHaveProperty("status", "authorized");
+  return {
+    api,
+    port,
+    onMessage,
+    popup,
+    injected,
+    completed,
+    popupWindows,
+  };
+}
+
+// productionScript loads the file selected by the production popup fill path.
+async function productionScript(build: "chrome" | "firefox") {
+  const { onMessage, popup, injected } = await productionBackground(build);
   const status = new Promise((resolve) =>
     onMessage.emit(
       {
@@ -187,9 +261,11 @@ async function productionScript(build: "chrome" | "firefox") {
   return injected.promise;
 }
 
-test("production popup offers explicit fill and copy actions for the selected login", async ({
-  page,
-}) => {
+// openProductionPopup loads the built popup with synthetic logins and browser APIs.
+async function openProductionPopup(
+  page: Page,
+  websiteFixtures = false,
+): Promise<void> {
   await page.route("https://popup.example/**", (route) =>
     route.fulfill({
       path: fileURLToPath(
@@ -200,7 +276,11 @@ test("production popup offers explicit fill and copy actions for the selected lo
       ),
     }),
   );
-  await page.addInitScript((url) => {
+  const fixture = {
+    url,
+    websiteFixtures,
+  };
+  await page.addInitScript(({ url, websiteFixtures }) => {
     const login = {
       vault_id: "v",
       item_id: "i",
@@ -213,6 +293,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     };
     window.popupState = {
       commands: [],
+      openedTabs: [],
     };
     Object.defineProperty(navigator, "clipboard", {
       value: {
@@ -229,6 +310,10 @@ test("production popup offers explicit fill and copy actions for the selected lo
     Object.assign(window, {
       browser: {
         tabs: {
+          // create records the destination and whether the new tab is active.
+          async create(options: { url: string; active: boolean }) {
+            window.popupState.openedTabs.push(options);
+          },
           // query returns the active tab used by the popup to match logins.
           query: async () => [
             {
@@ -247,7 +332,13 @@ test("production popup offers explicit fill and copy actions for the selected lo
             addListener() {},
           },
           // sendMessage records commands and provides the simulated background replies.
-          sendMessage: async (message: { type: string }) => {
+          sendMessage: async (
+            message:
+              | SessionMessage
+              | {
+                  type: "login.fill";
+                },
+          ) => {
             window.popupState.commands.push(message);
             if (message.type === "session.status")
               return {
@@ -273,14 +364,30 @@ test("production popup offers explicit fill and copy actions for the selected lo
                       title: "Other",
                       matches_origin: false,
                       has_totp: true,
+                      urls: websiteFixtures
+                        ? [
+                            "javascript:void(0)",
+                          ]
+                        : login.urls,
                     },
                     {
                       ...login,
                       item_id: "code",
                       title: "With code",
                       has_totp: true,
+                      urls: websiteFixtures
+                        ? [
+                            url,
+                            "https://second.example/login",
+                            "file:///example",
+                          ]
+                        : login.urls,
                     },
-                  ],
+                  ].filter((login) =>
+                    login.title
+                      .toLowerCase()
+                      .includes(message.params.query ?? ""),
+                  ),
                   has_locked_vaults: false,
                   truncated: false,
                   theme: "system",
@@ -288,20 +395,39 @@ test("production popup offers explicit fill and copy actions for the selected lo
               };
             if (message.type === "login.fill")
               return window.popupState.success === true;
-            if (message.type === "login.copy")
+            if (message.type === "login.copy") {
+              const { fields, item_id } = message.params;
+              if (item_id === "j" && fields[0] === "password") {
+                return {
+                  kind: "failure",
+                  code: "credential_unavailable",
+                };
+              }
               return {
                 kind: "success",
                 result: {
-                  username: "test@example.org",
+                  [fields[0]]: {
+                    username: "test@example.org",
+                    password: "synthetic-password",
+                    totp: "123456",
+                  }[fields[0]],
                 },
               };
+            }
             throw Error();
           },
         },
       },
     });
-  }, url);
+  }, fixture);
   await page.goto("https://popup.example/popup.html");
+}
+
+test("production popup offers explicit fill and copy actions for the selected login", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  await expect(page.locator("#search-input")).toBeFocused();
   const fill = page.getByRole("button", {
     name: "Fill Match",
   });
@@ -434,10 +560,347 @@ test("production popup offers explicit fill and copy actions for the selected lo
     .toBe(true);
 });
 
+test("production popup navigates and copies only from an explicitly focused login", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  const search = page.getByRole("searchbox");
+  const actions = page.locator(".login-actions");
+  const feedback = page.locator("#copy-feedback");
+  const menu = page.getByRole("menu");
+  await expect(search).toBeFocused();
+  await expect(actions).toHaveCount(3);
+  await page.keyboard.press("Alt+u");
+  await page.keyboard.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.nth(0)).toBeFocused();
+  await expect(actions.nth(0).locator("..")).toHaveCSS(
+    "outline-style",
+    "solid",
+  );
+  await page.keyboard.press("Alt+o");
+  await page.keyboard.press("ArrowUp");
+  await expect(search).toBeFocused();
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.filter(({ type }) => type === "login.copy"),
+    ),
+  ).toEqual([]);
+
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.nth(1)).toBeFocused();
+  await page.keyboard.press("Alt+u");
+  await expect(feedback).toHaveText("Username copied");
+  expect(
+    await page.evaluate(() => window.popupState.commands.at(-1)),
+  ).toMatchObject({
+    type: "login.copy",
+    params: {
+      item_id: "code",
+      fields: [
+        "username",
+      ],
+    },
+  });
+  await page.keyboard.press("Alt+k");
+  await expect(feedback).toHaveText("Password copied");
+  expect(await page.evaluate(() => window.popupState.copied)).toBe(
+    "synthetic-password",
+  );
+  await page.keyboard.press("Enter");
+  await expect(menu.getByText("Copy username")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByText("Copy password")).toBeFocused();
+  await page.keyboard.press("Alt+o");
+  await expect(feedback).toHaveText("TOTP copied");
+  await expect(menu).toBeHidden();
+  await expect(actions.nth(1)).toBeFocused();
+  expect(await page.evaluate(() => window.popupState.copied)).toBe("123456");
+
+  await page.addStyleTag({
+    content: "#results { max-height: 120px }",
+  });
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.nth(2)).toBeFocused();
+  await expect(actions.nth(2)).toBeInViewport();
+  await expect
+    .poll(() =>
+      page.locator("#results").evaluate((results) => results.scrollTop),
+    )
+    .toBeGreaterThan(0);
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.nth(2)).toBeFocused();
+  await page.keyboard.press("Alt+k");
+  await expect(feedback).toHaveText("Credential unavailable");
+  expect(await page.evaluate(() => window.popupState.copied)).toBe("123456");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await search.fill("match");
+  await expect(actions).toHaveCount(1);
+  await expect(menu).toBeHidden();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Alt+u");
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.filter(({ type }) => type === "login.copy"),
+    ),
+  ).toHaveLength(4);
+  await page.keyboard.press("ArrowDown");
+  await expect(actions.first()).toHaveAccessibleName("Actions for Match");
+  await expect(actions.first()).toBeFocused();
+});
+
+test("production popup opens websites only for the selected login and requires a destination choice", async ({
+  page,
+}) => {
+  await openProductionPopup(page, true);
+  const search = page.getByRole("searchbox");
+  const actions = page.locator(".login-actions");
+  const menu = page.getByRole("menu");
+  await expect(actions).toHaveCount(3);
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Alt+g");
+  await page
+    .getByRole("button", {
+      name: "Actions for Other",
+    })
+    .focus();
+  await page.keyboard.press("Alt+g");
+  expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([]);
+
+  await page
+    .getByRole("button", {
+      name: "Actions for Match",
+    })
+    .focus();
+  await page.keyboard.press("Alt+g");
+  expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([
+    {
+      url,
+      active: true,
+    },
+  ]);
+  await page
+    .getByRole("button", {
+      name: "Actions for With code",
+    })
+    .click();
+  await expect(menu.getByText("Copy username")).toBeFocused();
+  await page.keyboard.press("Alt+g");
+  await expect(menu).toBeHidden();
+  const chooser = page.getByRole("button", {
+    name: "Open websites for With code",
+  });
+  const first = page.getByRole("button", {
+    name: `Open website for With code: ${url}`,
+  });
+  const second = page.getByRole("button", {
+    name: "Open website for With code: https://second.example/login",
+  });
+  await expect(chooser).toHaveAttribute("aria-expanded", "true");
+  await expect(first).toBeFocused();
+  await expect(second).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /file:\/\/\/example/,
+    }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Alt+g");
+  await expect(first).toBeFocused();
+  expect(await page.evaluate(() => window.popupState.openedTabs)).toHaveLength(
+    1,
+  );
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([
+    {
+      url,
+      active: true,
+    },
+    {
+      url: "https://second.example/login",
+      active: true,
+    },
+  ]);
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.map(({ type }) => type),
+    ),
+  ).toEqual([
+    "session.status",
+    "login.search",
+  ]);
+});
+
 for (const build of [
   "chrome",
   "firefox",
 ] as const) {
+  for (const command of [
+    "login",
+    "username",
+    "password",
+    "totp",
+    "return",
+    "select",
+    "replace",
+  ] as const) {
+    test(`${build} shortcut retains the original inputs for ${command}`, async ({
+      page,
+    }) => {
+      await page.route(url, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><form>${login}<input autocomplete="one-time-code"><button>Submit</button></form>`,
+        }),
+      );
+      await page.goto(url);
+      const { api, port, onMessage, completed, popupWindows } =
+        await productionBackground(build, page);
+      const tab = await api.tabs.get();
+      await page.exposeFunction(
+        "redeem",
+        (message: unknown) =>
+          new Promise((resolve) =>
+            onMessage.emit(
+              message,
+              {
+                id: "paw",
+                tab,
+                frameId: 0,
+                url,
+                origin,
+              },
+              resolve,
+            ),
+          ),
+      );
+      await page.evaluate(() => {
+        window.submissions = 0;
+        // preventSubmission records attempts without leaving the fixture.
+        function preventSubmission(event: Event) {
+          event.preventDefault();
+          window.submissions++;
+        }
+        document.addEventListener("submit", preventSubmission);
+        window.listeners = new Set();
+        Object.assign(window, {
+          browser: {
+            runtime: {
+              id: "paw",
+              onMessage: {
+                // addListener connects the injected script to the simulated tab.
+                addListener: (listener: StartListener) =>
+                  window.listeners.add(listener),
+                // removeListener tracks cleanup after completion.
+                removeListener: (listener: StartListener) =>
+                  window.listeners.delete(listener),
+              },
+              sendMessage: window.redeem,
+            },
+          },
+        });
+      });
+      const inputs = page.locator("input");
+      // ambiguous exercises popup selection with an intact or replaced input.
+      const ambiguous = command === "select" || command === "replace";
+      // fills excludes cancelled operations and those awaiting user selection.
+      const fills = !ambiguous && command !== "return";
+      // field selects automatic detection for the account selection scenarios.
+      const field = ambiguous
+        ? "login"
+        : command === "return"
+          ? "password"
+          : command;
+      // fields lists only the credentials required by the captured inputs.
+      const fields =
+        field === "login"
+          ? Object.keys(values)
+          : [
+              field,
+            ];
+      await inputs
+        .nth(field === "login" ? 0 : Object.keys(values).indexOf(field))
+        .focus();
+      api.commands.onCommand.emit(`fill-${field}`, tab);
+      await expect.poll(() => port.sent[1]?.action).toBe("login.search");
+      if (command === "replace") {
+        await inputs
+          .first()
+          .evaluate((input) => input.replaceWith(input.cloneNode()));
+      }
+      if (command === "return") {
+        await inputs.first().focus();
+        await inputs.nth(1).focus();
+        expect(await completed.promise).toBe(false);
+      }
+      port.receive({
+        result: {
+          vaults: [
+            {
+              id: "v",
+              name: "Test",
+              icon: "vault",
+              color: "none",
+            },
+          ],
+          logins: [
+            {
+              vault_id: "v",
+              item_id: "i",
+              title: "Test",
+              matches_origin: true,
+              urls: [
+                url,
+              ],
+              has_totp: true,
+            },
+          ],
+          has_locked_vaults: false,
+          truncated: ambiguous,
+          theme: "system",
+        },
+      });
+      if (fills) {
+        await expect
+          .poll(() => port.sent[2]?.params)
+          .toEqual({
+            mode: "fill",
+            item_id: "i",
+            vault_id: "v",
+            url: origin,
+            fields,
+          });
+        port.receive({
+          result: Object.fromEntries(
+            Object.entries(values).filter(([key]) => fields.includes(key)),
+          ),
+        });
+        expect(await completed.promise).toBe(true);
+      } else {
+        expect(await completed.promise).toBe(false);
+      }
+      expect(popupWindows).toEqual(
+        command === "select"
+          ? [
+              tab.windowId,
+            ]
+          : [],
+      );
+      for (const [index, [key, value]] of Object.entries(values).entries()) {
+        await expect(inputs.nth(index)).toHaveValue(
+          fills && fields.includes(key) ? value : "",
+        );
+      }
+      expect(await page.evaluate(() => window.submissions)).toBe(0);
+      expect(port.sent).toHaveLength(fills ? 3 : 2);
+    });
+  }
+
   test(`${build} production script fills only its original automatic or focused plan`, async ({
     page,
   }) => {

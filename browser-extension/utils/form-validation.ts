@@ -242,10 +242,11 @@ function submissionDestinations(
 /**
  * validateLoginForm rejects changed destinations, replacement controls and new ambiguity.
  * Detection runs again only to compare references. Writes always use the original targets.
+ * Without credentials it checks the empty targets before account selection.
  */
 export function validateLoginForm(
   plan: FillPlan,
-  credentials: CredentialResult,
+  credentials?: CredentialResult,
   written = 0,
 ) {
   const { context, login } = plan;
@@ -265,8 +266,9 @@ export function validateLoginForm(
 
   for (const [index, target] of plan.targets.entries()) {
     if (!isUnchangedTarget(context, target, login.form)) return false;
-    const value = credentials[target.field];
-    if (!canWriteValue(target, value)) return false;
+    // value is absent during the preflight check of the empty form.
+    const value = credentials?.[target.field];
+    if (credentials && !canWriteValue(target, value)) return false;
     // Earlier writes must survive page handlers. Later fields must still be empty.
     const expected = index < written ? value : "";
     if (target.input.value !== expected) return false;
@@ -274,11 +276,11 @@ export function validateLoginForm(
   return true;
 }
 
-// validateFocusedFill checks the original input and requires it to remain the selected target.
+// validateFocusedFill checks the original focused input before and after credential retrieval.
 export function validateFocusedFill(
   plan: FocusedFillPlan,
-  credentials: CredentialResult,
-  written: number,
+  credentials?: CredentialResult,
+  written = 0,
 ) {
   const {
     context,
@@ -286,7 +288,8 @@ export function validateFocusedFill(
     targets: [target],
   } = plan;
   const { input, field } = target;
-  const value = credentials[field];
+  // value is checked against input constraints once Paw returns credentials.
+  const value = credentials?.[field];
   return (
     isCurrentDocument(context) &&
     isUnchangedTarget(context, target, form) &&
@@ -296,7 +299,7 @@ export function validateFocusedFill(
       (name, index) => input.getAttribute(name) === plan.constraints[index],
     ) &&
     (!form || hasUnchangedDestinations(context, form, plan.destinations)) &&
-    canWriteValue(target, value) &&
+    (!credentials || canWriteValue(target, value)) &&
     input.value === (written ? value : "")
   );
 }
