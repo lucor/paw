@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { browser } from "wxt/browser";
+import type { FillCommand } from "../../utils/autofill-messages.ts";
 import {
   ACTION_LOGIN_GET,
   type CopyRequest,
@@ -406,6 +407,7 @@ function closeMenu(restore = true): void {
   menu.replaceChildren();
 }
 
+// openMenu offers copy actions and shows fill actions only for the active page's matches.
 function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
   if (menuTrigger === trigger) {
     closeMenu();
@@ -415,24 +417,39 @@ function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
   feedback.textContent = "";
   menuTrigger = trigger;
   trigger.setAttribute("aria-expanded", "true");
-  for (const field of CREDENTIAL_FIELDS) {
-    if (field === "totp" && !login.has_totp) continue;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.tabIndex = -1;
-    button.setAttribute("role", "menuitem");
-    button.append(
-      createThemedIcon(
-        field === "username"
-          ? "user"
-          : field === "password"
-            ? "key-round"
-            : "otp",
-      ),
-      `Copy ${field === "totp" ? "TOTP" : field}`,
-    );
-    button.addEventListener("click", () => void copyField(login, field));
-    menu.append(button);
+  for (const action of [
+    "Copy",
+    "Fill",
+  ]) {
+    if (action === "Fill" && (!pageTarget || !login.matches_origin)) continue;
+    for (const field of CREDENTIAL_FIELDS) {
+      if (field === "totp" && !login.has_totp) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.tabIndex = -1;
+      button.setAttribute("role", "menuitem");
+      button.append(
+        createThemedIcon(
+          field === "username"
+            ? "user"
+            : field === "password"
+              ? "key-round"
+              : "otp",
+        ),
+        `${action} ${field === "totp" ? "TOTP" : field}`,
+      );
+      // activate runs the chosen credential action and closes the menu.
+      function activate() {
+        if (action === "Copy") {
+          void copyField(login, field);
+        } else {
+          closeMenu();
+          void fillLogin(login, field);
+        }
+      }
+      button.addEventListener("click", activate);
+      menu.append(button);
+    }
   }
   menu.hidden = false;
   const anchor = trigger.getBoundingClientRect();
@@ -489,6 +506,34 @@ document.addEventListener("pointerdown", (event) => {
 });
 results.addEventListener("scroll", () => closeMenu(false));
 
+// fillLogin requests an explicit fill and closes the popup only after success.
+async function fillLogin(login: LoginSummary, field?: CredentialField) {
+  if (!pageTarget || !login.matches_origin) return;
+  const generation = lifecycle;
+  const success: unknown = await browser.runtime
+    .sendMessage({
+      type: "login.fill",
+      ...pageTarget,
+      vault_id: login.vault_id,
+      item_id: login.item_id,
+      ...(field !== undefined
+        ? {
+            field,
+          }
+        : {}),
+    } satisfies FillCommand)
+    .catch(() => false);
+  if (generation !== lifecycle) return;
+  if (success === true) window.close();
+  else
+    notify(
+      field
+        ? "Could not fill the selected input."
+        : "Could not fill this page.",
+    );
+}
+
+// createLoginRow presents a login with its actions and a main Fill button for matching pages.
 function createLoginRow(
   login: LoginSummary,
   vault?: SearchVault,
@@ -532,29 +577,19 @@ function createLoginRow(
   }
   row.append(icon, copy);
 
-  const target = pageTarget;
-  if (target && login.matches_origin) {
+  if (pageTarget && login.matches_origin) {
     const fill = document.createElement("button");
     fill.type = "button";
     fill.className = "login-fill";
     fill.textContent = "Fill";
     fill.setAttribute("aria-label", `Fill ${login.title}`);
-    fill.addEventListener("click", async () => {
+    // fillPage prevents repeated clicks while the automatic fill is pending.
+    async function fillPage() {
       fill.disabled = true;
-      const generation = lifecycle;
-      const success = await browser.runtime
-        .sendMessage({
-          type: "login.fill",
-          ...target,
-          vault_id: login.vault_id,
-          item_id: login.item_id,
-        })
-        .catch(() => false);
+      await fillLogin(login);
       fill.disabled = false;
-      if (generation !== lifecycle) return;
-      if (success === true) window.close();
-      else notify("Could not fill this page.");
-    });
+    }
+    fill.addEventListener("click", fillPage);
     row.append(fill);
   }
   const websites = navigableWebsites(login.urls);

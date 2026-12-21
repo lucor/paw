@@ -40,6 +40,46 @@ export type FillPlan = {
   targets: FillTarget[];
 };
 
+// focusedInputTypes lists the HTML input types allowed for each manual credential.
+const focusedInputTypes: Record<CredentialField, readonly string[]> = {
+  username: [
+    "text",
+    "email",
+  ],
+  password: [
+    "password",
+    "text",
+  ],
+  totp: [
+    "text",
+    "tel",
+    "number",
+    "password",
+  ],
+};
+
+// focusedConstraints lists additional HTML value constraints that must stay unchanged.
+const focusedConstraints = [
+  "min",
+  "max",
+  "step",
+  "minlength",
+  "pattern",
+  "multiple",
+  "required",
+];
+
+// FocusedFillPlan records one selected input and its original form and constraints.
+export type FocusedFillPlan = {
+  context: FillContext;
+  form: HTMLFormElement | null;
+  destinations: string[];
+  constraints: (string | null)[];
+  targets: [
+    FillTarget,
+  ];
+};
+
 /**
  * isCurrentDocument checks the original document, URL, origin and deadline.
  * A document can have an opaque origin even when its URL uses HTTPS.
@@ -66,7 +106,7 @@ export function isCurrentDocument({
 }
 
 /**
- * prepareFill checks destinations and saves the original field constraints.
+ * prepareFill checks destinations and records the original automatic fill targets.
  * Mixed sections, populated fields and unusable targets block retrieval.
  */
 export function prepareFill(
@@ -89,13 +129,7 @@ export function prepareFill(
     if (!hint || (section !== undefined && section !== hint.section)) return;
     section = hint.section;
     if (input.value || !isEligible(context.originalDocument, input)) return;
-    targets.push({
-      field,
-      input,
-      type: input.type,
-      autocomplete: input.getAttribute("autocomplete"),
-      maxLength: input.maxLength,
-    });
+    targets.push(recordTarget(field, input));
   }
   if (!targets.length) return;
   return {
@@ -103,6 +137,49 @@ export function prepareFill(
     login,
     destinations,
     targets,
+  };
+}
+
+// prepareFocusedFill records only the active input, using the credential selected in the popup.
+export function prepareFocusedFill(
+  context: FillContext,
+  field: CredentialField,
+): FocusedFillPlan | undefined {
+  const { originalDocument } = context;
+  const input = originalDocument.activeElement;
+  if (
+    !(input instanceof HTMLInputElement) ||
+    input.getRootNode() !== originalDocument ||
+    !focusedInputTypes[field].includes(input.type) ||
+    input.value ||
+    !isEligible(originalDocument, input)
+  )
+    return;
+  const form = input.form;
+  const destinations = form ? submissionDestinations(context, form) : [];
+  if (!destinations) return;
+  return {
+    context,
+    form,
+    destinations,
+    constraints: focusedConstraints.map((name) => input.getAttribute(name)),
+    targets: [
+      recordTarget(field, input),
+    ],
+  };
+}
+
+// recordTarget captures the input reference and the constraints common to both fills.
+function recordTarget(
+  field: CredentialField,
+  input: HTMLInputElement,
+): FillTarget {
+  return {
+    field,
+    input,
+    type: input.type,
+    autocomplete: input.getAttribute("autocomplete"),
+    maxLength: input.maxLength,
   };
 }
 
@@ -183,12 +260,8 @@ export function validateLoginForm(
     live.submit !== login.submit
   )
     return false;
-  const destinations = submissionDestinations(context, login.form);
-  if (!destinations || destinations.length !== plan.destinations.length)
+  if (!hasUnchangedDestinations(context, login.form, plan.destinations))
     return false;
-  for (const [index, destination] of destinations.entries()) {
-    if (destination !== plan.destinations[index]) return false;
-  }
 
   for (const [index, target] of plan.targets.entries()) {
     if (!isUnchangedTarget(context, target, login.form)) return false;
@@ -201,6 +274,47 @@ export function validateLoginForm(
   return true;
 }
 
+// validateFocusedFill checks the original input and requires it to remain the selected target.
+export function validateFocusedFill(
+  plan: FocusedFillPlan,
+  credentials: CredentialResult,
+  written: number,
+) {
+  const {
+    context,
+    form,
+    targets: [target],
+  } = plan;
+  const { input, field } = target;
+  const value = credentials[field];
+  return (
+    isCurrentDocument(context) &&
+    isUnchangedTarget(context, target, form) &&
+    input.getRootNode() === context.originalDocument &&
+    context.originalDocument.activeElement === input &&
+    focusedConstraints.every(
+      (name, index) => input.getAttribute(name) === plan.constraints[index],
+    ) &&
+    (!form || hasUnchangedDestinations(context, form, plan.destinations)) &&
+    canWriteValue(target, value) &&
+    input.value === (written ? value : "")
+  );
+}
+
+// hasUnchangedDestinations checks that all original submission URLs remain valid and unchanged.
+function hasUnchangedDestinations(
+  context: FillContext,
+  form: HTMLFormElement,
+  original: string[],
+) {
+  const destinations = submissionDestinations(context, form);
+  return (
+    destinations !== undefined &&
+    destinations.length === original.length &&
+    destinations.every((destination, index) => destination === original[index])
+  );
+}
+
 /**
  * isUnchangedTarget requires the original input to remain eligible and keep
  * its form association and recorded constraints.
@@ -208,7 +322,7 @@ export function validateLoginForm(
 function isUnchangedTarget(
   context: FillContext,
   target: FillTarget,
-  form: HTMLFormElement,
+  form: HTMLFormElement | null,
 ) {
   const { input } = target;
   return (

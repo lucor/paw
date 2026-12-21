@@ -284,7 +284,7 @@ function isStringArray(value: unknown): value is string[] {
  * isCredentialField reports whether a wire field name is a supported
  * credential.
  */
-function isCredentialField(value: unknown): value is CredentialField {
+export function isCredentialField(value: unknown): value is CredentialField {
   return (
     typeof value === "string" &&
     CREDENTIAL_FIELDS.some((field) => field === value)

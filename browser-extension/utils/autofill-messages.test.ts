@@ -37,7 +37,7 @@ const request: {
   ],
 };
 
-test("the popup chooses the login and only the document chooses fields", () => {
+test("the popup chooses the login and can authorize one manual field", () => {
   expect(isFillCommand(command)).toBe(true);
   expect(
     isFillCommand({
@@ -45,6 +45,41 @@ test("the popup chooses the login and only the document chooses fields", () => {
       fields: request.fields,
     }),
   ).toBe(false);
+  for (const field of [
+    "username",
+    "password",
+    "totp",
+  ]) {
+    expect(
+      isFillCommand({
+        ...command,
+        field,
+      }),
+    ).toBe(true);
+    expect(
+      isFillCommand({
+        ...command,
+        field,
+        extra: true,
+      }),
+    ).toBe(false);
+  }
+  for (const field of [
+    "seed",
+    "",
+    null,
+    undefined,
+    [
+      "password",
+    ],
+  ]) {
+    expect(
+      isFillCommand({
+        ...command,
+        field,
+      }),
+    ).toBe(false);
+  }
   expect(
     isFillCommand({
       ...command,

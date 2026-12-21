@@ -3,7 +3,11 @@
 
 import { type Browser, browser } from "wxt/browser";
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
-import { type FillStart, isFillId } from "../utils/autofill-messages.ts";
+import {
+  type FillStart,
+  hasOptionalFillField,
+  isFillId,
+} from "../utils/autofill-messages.ts";
 import {
   type CredentialField,
   type CredentialResult,
@@ -12,9 +16,11 @@ import {
 import { fillFields } from "../utils/field-filling.ts";
 import { detectLoginForm } from "../utils/form-detection.ts";
 import {
+  type FillPlan,
+  type FocusedFillPlan,
   isCurrentDocument,
   prepareFill,
-  validateLoginForm,
+  prepareFocusedFill,
 } from "../utils/form-validation.ts";
 import { REQUEST_TIMEOUT_MS } from "../utils/native-messaging.ts";
 
@@ -25,11 +31,11 @@ export default defineUnlistedScript({
   },
 });
 
-// isStart rejects unrelated messages without claiming their response channel.
+// isStart accepts only the matching instance and a valid optional manual field.
 function isStart(value: unknown, instanceId: string): value is FillStart {
   return (
     isObject(value) &&
-    Object.keys(value).length === 6 &&
+    hasOptionalFillField(value, 6) &&
     value.type === "fill.start" &&
     value.instanceId === instanceId &&
     isFillId(value.id) &&
@@ -99,10 +105,11 @@ function listenForFill(runtime: typeof browser.runtime) {
   }
 
   /**
-   * fillDocument returns only status. After credential delivery, only local
-   * checks can stop writes. A later failure cannot undo values the page saw.
+   * fillDocument prepares the automatic or focused target before retrieval.
+   * After delivery, only local checks can stop writes. A later failure
+   * cannot undo values the page saw.
    */
-  async function fillDocument({ id, url, origin, expires }: FillStart) {
+  async function fillDocument({ id, url, origin, expires, field }: FillStart) {
     try {
       const context = {
         originalDocument,
@@ -112,10 +119,21 @@ function listenForFill(runtime: typeof browser.runtime) {
         expires,
       };
       if (!isCurrentDocument(context)) return false;
-      const login = detectLoginForm(originalDocument);
-      if (!login) return false;
-      const plan = prepareFill(context, login);
+      let plan: FillPlan | FocusedFillPlan | undefined;
+      if (field === undefined) {
+        const login = detectLoginForm(originalDocument);
+        if (login) plan = prepareFill(context, login);
+      } else {
+        plan = prepareFocusedFill(context, field);
+      }
       if (!plan || !isCurrentDocument(context)) return false;
+      // Leaving the input ends the operation even if focus later returns.
+      if (!("login" in plan)) {
+        plan.targets[0].input.addEventListener("focusout", cancel, {
+          signal,
+          capture: true,
+        });
+      }
       const fields: CredentialField[] = [];
       for (const target of plan.targets) fields.push(target.field);
       const cancelled = Promise.withResolvers<false>();
@@ -136,15 +154,14 @@ function listenForFill(runtime: typeof browser.runtime) {
         cancelled.promise,
       ]);
       if (!isObject(reply)) return false;
+      if (field !== undefined && Object.keys(reply).length !== 1) return false;
       const credentials: CredentialResult = {};
       for (const field of fields) {
         const value = reply[field];
         if (typeof value !== "string") return false;
         credentials[field] = value;
       }
-      return (
-        validateLoginForm(plan, credentials) && fillFields(plan, credentials)
-      );
+      return fillFields(plan, credentials);
     } catch {
       return false;
     } finally {

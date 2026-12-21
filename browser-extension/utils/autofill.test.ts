@@ -5,7 +5,11 @@ import { afterEach, expect, jest, test } from "bun:test";
 import type { Browser, browser } from "wxt/browser";
 import { Autofill } from "./autofill.ts";
 import type { FillStart } from "./autofill-messages.ts";
-import type { BrowserRequest, CredentialResult } from "./browser-protocol.ts";
+import type {
+  BrowserRequest,
+  CredentialField,
+  CredentialResult,
+} from "./browser-protocol.ts";
 import {
   NativeMessagingClient,
   REQUEST_TIMEOUT_MS,
@@ -65,8 +69,16 @@ const empty = {
 
 afterEach(() => jest.useRealTimers());
 
-// setup creates an authorized session and lets tests control browser and Paw replies.
-async function setup() {
+// setup creates an authorized session and lets tests control an automatic or manual fill.
+async function setup(field?: CredentialField) {
+  const command = {
+    ...start,
+    ...(field !== undefined
+      ? {
+          field,
+        }
+      : {}),
+  };
   const tab = {
     ...tabDefaults,
     id: 1,
@@ -121,7 +133,7 @@ async function setup() {
     if (request.action === "login.search") searched.resolve();
   };
   const tabs = {
-    // sendMessage holds the completion response until the simulated document finishes.
+    // sendMessage checks delivery of the authorized field and waits for document completion.
     sendMessage: jest.fn(
       (
         tabId: number,
@@ -141,6 +153,11 @@ async function setup() {
           url,
           origin,
           expires: expect.any(Number),
+          ...(field !== undefined
+            ? {
+                field,
+              }
+            : {}),
         });
         expect(message.id).not.toBe(instanceId);
         delivery.resolve(message);
@@ -254,15 +271,15 @@ async function setup() {
       if (!handler.onMessage(message, from, resolve)) resolve(undefined);
     });
   }
-  // begin starts a fill and waits for delivery so tests can act while it is in progress.
+  // begin starts the configured fill and waits for delivery so tests can act while it is in progress.
   async function begin() {
-    const status = send(start);
+    const status = send(command);
     const options = await injection.promise;
     const message = {
       type: "fill.credentials",
       id: (await delivery.promise).id,
       fields: [
-        "password",
+        field ?? "password",
       ],
     };
     return {
@@ -290,6 +307,84 @@ async function setup() {
     searched,
   };
 }
+
+test("manual fill redeems exactly the authorized field through one injection", async () => {
+  const { begin, send, sender, executeScript, port, posted, finished } =
+    await setup("totp");
+  const { status, message, redeem } = await begin();
+  for (const fields of [
+    [],
+    [
+      "password",
+    ],
+    [
+      "totp",
+      "username",
+    ],
+    [
+      "totp",
+      "totp",
+    ],
+    [
+      "seed",
+    ],
+  ]) {
+    expect(
+      await send(
+        {
+          ...message,
+          fields,
+        },
+        sender,
+      ),
+    ).toBe(false);
+  }
+  expect(
+    await send(message, {
+      ...sender,
+      origin: "https://other.example",
+    }),
+  ).toBe(false);
+  expect(port.sent).toHaveLength(1);
+  const response = redeem();
+  expect(await posted.promise).toEqual({
+    action: "login.get",
+    params: {
+      mode: "fill",
+      fields: [
+        "totp",
+      ],
+      vault_id: "v",
+      item_id: "i",
+      url: origin,
+    },
+  });
+  const result = {
+    totp: "123456",
+  };
+  port.receive({
+    result,
+  });
+  expect(await response).toEqual(result);
+  finished.resolve(true);
+  expect(await status).toBe(true);
+  expect(executeScript).toHaveBeenCalledTimes(1);
+});
+
+test("manual fill fails when Paw rejects the selected login for the target origin", async () => {
+  const { begin, posted, port, finished } = await setup("password");
+  const { status, redeem } = await begin();
+  const reply = redeem();
+  await posted.promise;
+  port.receive({
+    error: {
+      code: "origin_mismatch",
+    },
+  });
+  expect(await reply).toBe(false);
+  finished.resolve(false);
+  expect(await status).toBe(false);
+});
 
 test("only the popup starts a single isolated fill, redeemed once for the canonical origin", async () => {
   const {
@@ -570,19 +665,25 @@ for (const [name, cancel] of Object.entries<
   });
 }
 
-test("the browser target is checked again after Paw replies", async () => {
-  const { tab, begin, posted, port, finished } = await setup();
-  const { status, redeem } = await begin();
-  const reply = redeem();
-  await posted.promise;
-  tab.url = `${origin}/changed`;
-  port.receive({
-    result: credentials,
-  });
-  expect(await reply).toBe(false);
-  finished.resolve(false);
-  expect(await status).toBe(false);
-});
+test.each([
+  undefined,
+  "password",
+] as const)(
+  "the browser target is checked again after Paw replies (%s)",
+  async (field) => {
+    const { tab, begin, posted, port, finished } = await setup(field);
+    const { status, redeem } = await begin();
+    const reply = redeem();
+    await posted.promise;
+    tab.url = `${origin}/changed`;
+    port.receive({
+      result: credentials,
+    });
+    expect(await reply).toBe(false);
+    finished.resolve(false);
+    expect(await status).toBe(false);
+  },
+);
 
 test("remote disconnect during detection cancels immediately", async () => {
   const { begin, port } = await setup();
@@ -608,19 +709,25 @@ test("a replacement session cannot redeem an old operation", async () => {
   expect(next.sent).toHaveLength(1);
 });
 
-test("native invalidation cancels an outstanding fill", async () => {
-  const { begin, posted, port } = await setup();
-  const { status, redeem } = await begin();
-  const reply = redeem();
-  await posted.promise;
-  port.receive({
-    error: {
-      code: "authorization_required",
-    },
-  });
-  expect(await status).toBe(false);
-  expect(await reply).toBe(false);
-});
+test.each([
+  undefined,
+  "password",
+] as const)(
+  "native invalidation cancels an outstanding fill (%s)",
+  async (field) => {
+    const { begin, posted, port } = await setup(field);
+    const { status, redeem } = await begin();
+    const reply = redeem();
+    await posted.promise;
+    port.receive({
+      error: {
+        code: "authorization_required",
+      },
+    });
+    expect(await status).toBe(false);
+    expect(await reply).toBe(false);
+  },
+);
 
 test("disconnect between the last tab check and sending the reply withholds credentials", async () => {
   const { tab, begin, posted, port, session } = await setup();
@@ -641,9 +748,12 @@ test("disconnect between the last tab check and sending the reply withholds cred
   expect(await status).toBe(false);
 });
 
-test("deadline includes detection", async () => {
+test.each([
+  undefined,
+  "password",
+] as const)("the deadline includes target selection (%s)", async (field) => {
   jest.useFakeTimers();
-  const { begin, port } = await setup();
+  const { begin, port } = await setup(field);
   const { status, redeem } = await begin();
   jest.advanceTimersByTime(REQUEST_TIMEOUT_MS);
   expect(await status).toBe(false);

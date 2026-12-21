@@ -11,9 +11,9 @@ import type {
   CredentialResult,
 } from "../utils/browser-protocol.ts";
 
-// StartListener models the temporary WebExtension response channel.
+// StartListener models the temporary WebExtension channel, including malformed runtime data.
 type StartListener = (
-  message: FillStart,
+  message: unknown,
   sender: {
     id: string;
   },
@@ -24,6 +24,8 @@ import { EventPort, FakePort } from "../utils/test-helpers/fake-port.ts";
 
 // FillOptions controls changes to the document and simulated credential replies.
 type FillOptions = {
+  field?: CredentialField;
+  focus?: string;
   fullPage?: boolean;
   unrelated?: boolean;
   replaceSubmit?: boolean;
@@ -42,6 +44,8 @@ type FillOptions = {
     | "populated"
     | "spa"
     | "restore";
+  changeFocus?: "other" | "return";
+  changeConstraint?: boolean;
   partial?: false | CredentialResult;
 };
 
@@ -56,6 +60,7 @@ declare global {
       }[];
       didClose?: boolean;
       success?: boolean;
+      copied?: string;
     };
     finish: (instanceId: string) => Promise<{
       status: boolean;
@@ -182,7 +187,7 @@ async function productionScript(build: "chrome" | "firefox") {
   return injected.promise;
 }
 
-test("production popup waits for a successful explicit fill of a matching entry", async ({
+test("production popup offers explicit fill and copy actions for the selected login", async ({
   page,
 }) => {
   await page.route("https://popup.example/**", (route) =>
@@ -209,6 +214,14 @@ test("production popup waits for a successful explicit fill of a matching entry"
     window.popupState = {
       commands: [],
     };
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        // writeText records the synthetic credential copied by the popup.
+        async writeText(value: string) {
+          window.popupState.copied = value;
+        },
+      },
+    });
     // close records the popup's attempt to close after a successful fill.
     window.close = () => {
       window.popupState.didClose = true;
@@ -259,6 +272,13 @@ test("production popup waits for a successful explicit fill of a matching entry"
                       item_id: "j",
                       title: "Other",
                       matches_origin: false,
+                      has_totp: true,
+                    },
+                    {
+                      ...login,
+                      item_id: "code",
+                      title: "With code",
+                      has_totp: true,
                     },
                   ],
                   has_locked_vaults: false,
@@ -268,6 +288,13 @@ test("production popup waits for a successful explicit fill of a matching entry"
               };
             if (message.type === "login.fill")
               return window.popupState.success === true;
+            if (message.type === "login.copy")
+              return {
+                kind: "success",
+                result: {
+                  username: "test@example.org",
+                },
+              };
             throw Error();
           },
         },
@@ -281,9 +308,47 @@ test("production popup waits for a successful explicit fill of a matching entry"
   await expect(fill).toBeVisible({
     timeout: 3000,
   });
-  await expect(page.locator(".login-fill")).toHaveCount(1);
-  await expect(page.locator(".login-actions")).toHaveCount(2);
-  await expect(page.locator(".website-action")).toHaveCount(2);
+  await expect(page.locator(".login-fill")).toHaveCount(2);
+  await expect(page.locator(".login-actions")).toHaveCount(3);
+  await expect(page.locator(".website-action")).toHaveCount(3);
+  const menu = page.getByRole("menu", {
+    name: "Credential actions",
+  });
+  const items = menu.getByRole("menuitem");
+  await page
+    .getByRole("button", {
+      name: "Actions for Other",
+    })
+    .click();
+  await expect(items).toHaveText([
+    "Copy username",
+    "Copy password",
+    "Copy TOTP",
+  ]);
+  await page.keyboard.press("Escape");
+  const matchActions = page.getByRole("button", {
+    name: "Actions for Match",
+  });
+  await matchActions.click();
+  await expect(items).toHaveText([
+    "Copy username",
+    "Copy password",
+    "Fill username",
+    "Fill password",
+  ]);
+  await page.keyboard.press("Escape");
+  const codeActions = page.getByRole("button", {
+    name: "Actions for With code",
+  });
+  await codeActions.click();
+  await expect(items).toHaveText([
+    "Copy username",
+    "Copy password",
+    "Copy TOTP",
+    "Fill username",
+    "Fill password",
+    "Fill TOTP",
+  ]);
   expect(
     await page.evaluate(() =>
       window.popupState.commands.map((command) => command.type),
@@ -292,6 +357,44 @@ test("production popup waits for a successful explicit fill of a matching entry"
     "session.status",
     "login.search",
   ]);
+  await items
+    .filter({
+      hasText: "Copy username",
+    })
+    .click();
+  await expect(page.getByText("Username copied")).toBeVisible();
+  expect(await page.evaluate(() => window.popupState.copied)).toBe(
+    "test@example.org",
+  );
+  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+    type: "login.copy",
+    params: {
+      mode: "copy",
+      vault_id: "v",
+      item_id: "code",
+      fields: [
+        "username",
+      ],
+    },
+  });
+  await codeActions.click();
+  await page.keyboard.press("End");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("Could not fill the selected input."),
+  ).toBeVisible();
+  await expect(codeActions).toBeFocused();
+  expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
+  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+    type: "login.fill",
+    tabId: 1,
+    windowId: 2,
+    url,
+    vault_id: "v",
+    item_id: "code",
+    field: "totp",
+  });
   await fill.click();
   await expect(page.getByText("Could not fill this page.")).toBeVisible({
     timeout: 3000,
@@ -316,13 +419,26 @@ test("production popup waits for a successful explicit fill of a matching entry"
       timeout: 3000,
     })
     .toBe(true);
+  await page.reload();
+  await matchActions.click();
+  await page.evaluate(() => {
+    window.popupState.success = true;
+  });
+  await items
+    .filter({
+      hasText: "Fill password",
+    })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose))
+    .toBe(true);
 });
 
 for (const build of [
   "chrome",
   "firefox",
 ] as const) {
-  test(`${build} production script fills only its original plan`, async ({
+  test(`${build} production script fills only its original automatic or focused plan`, async ({
     page,
   }) => {
     const source = await productionScript(build);
@@ -335,7 +451,7 @@ for (const build of [
     await page.goto(url);
     /**
      * run records requests, events and values for one fill. Complete fixtures
-     * keep their own form so the browser resolves real control associations.
+     * control their own form associations. Manual fills use actual DOM focus.
      */
     async function run(html: string, opts: FillOptions = {}) {
       await page.evaluate(
@@ -349,11 +465,11 @@ for (const build of [
             ...document.querySelectorAll("input"),
           ];
           const last = inputs.at(-1);
-          if (!form || !last) {
-            throw new Error(
-              "The fill fixture must contain a form and an input",
-            );
+          if (!last || (!form && !opts.fullPage)) {
+            throw new Error("Missing required controls in the fill fixture");
           }
+          if (opts.focus)
+            document.querySelector<HTMLElement>(opts.focus)?.focus();
           /**
            * mutateTarget simulates page changes while credentials are pending
            * or during a synchronous input event. Unrelated changes must be safe.
@@ -419,9 +535,14 @@ for (const build of [
                     throw Error();
                   fields = message.fields;
                   if (!opts.onInput) mutateTarget();
+                  if (opts.changeFocus) {
+                    document.querySelector<HTMLElement>("#other")?.focus();
+                    if (opts.changeFocus === "return") last.focus();
+                  }
+                  if (opts.changeConstraint) last.maxLength = 100;
                   switch (opts.mutation) {
                     case "duplicate":
-                      form.append(last.cloneNode());
+                      form?.append(last.cloneNode());
                       break;
                     case "replace":
                       last.replaceWith(last.cloneNode());
@@ -440,7 +561,7 @@ for (const build of [
                       last.autocomplete = "new-password";
                       break;
                     case "action":
-                      form.action = "/other";
+                      if (form) form.action = "/other";
                       break;
                     case "owner":
                       last.setAttribute("form", "other");
@@ -464,7 +585,14 @@ for (const build of [
                         );
                       break;
                   }
-                  return opts.partial ?? values;
+                  return (
+                    opts.partial ??
+                    (opts.field
+                      ? {
+                          [opts.field]: values[opts.field],
+                        }
+                      : values)
+                  );
                 },
               },
             },
@@ -484,6 +612,11 @@ for (const build of [
                     url: location.href,
                     origin: location.origin,
                     expires,
+                    ...(opts.field
+                      ? {
+                          field: opts.field,
+                        }
+                      : {}),
                   },
                   {
                     id: "paw",
@@ -815,6 +948,183 @@ for (const build of [
       "",
     ]);
     expect(reacted.original).toStrictEqual(reacted.current);
+
+    // Retain an unrelated input and focus only the credential target in each fixture.
+    const focused = '<input id="other"><input id="chosen">';
+    for (const [field, type] of [
+      [
+        "username",
+        "text",
+      ],
+      [
+        "username",
+        "email",
+      ],
+      [
+        "password",
+        "password",
+      ],
+      [
+        "password",
+        "text",
+      ],
+      [
+        "totp",
+        "text",
+      ],
+      [
+        "totp",
+        "tel",
+      ],
+      [
+        "totp",
+        "number",
+      ],
+      [
+        "totp",
+        "password",
+      ],
+    ] as const) {
+      const result = await run(
+        `<input id="other"><input id="chosen" type="${type}">`,
+        {
+          fullPage: true,
+          field,
+          focus: "#chosen",
+        },
+      );
+      expect(result.status, `${field} in ${type}`).toBe(true);
+      expect(result.requests).toBe(1);
+      expect(result.fields).toEqual([
+        field,
+      ]);
+      expect(result.current).toEqual([
+        "",
+        values[field],
+      ]);
+      expect(result.events).toEqual([
+        "input",
+        "change",
+      ]);
+    }
+
+    const ambiguous =
+      '<input type=password><input id="chosen" type=password autocomplete=new-password>';
+    expect((await run(ambiguous)).requests).toBe(0);
+    const manual = await run(ambiguous, {
+      field: "password",
+      focus: "#chosen",
+    });
+    expect(manual.status).toBe(true);
+    expect(manual.fields).toEqual([
+      "password",
+    ]);
+    expect(manual.current).toEqual([
+      "",
+      values.password,
+    ]);
+
+    for (const html of [
+      '<input id="other">',
+      '<textarea id="chosen"></textarea><input id="other">',
+      '<div id="chosen" contenteditable></div><input id="other">',
+      '<input id="other"><input id="chosen" type=search>',
+      ...[
+        "disabled",
+        "readonly",
+        "hidden",
+        "type=hidden",
+        "style=opacity:0",
+        "value=typed",
+        "type=password",
+      ].map(
+        (attribute) => `<input id="other"><input id="chosen" ${attribute}>`,
+      ),
+      '<form action="https://other.example/"><input id="chosen"></form>',
+      '<form id="login"><input id="chosen"></form><button form="login" formaction="https://other.example/">Submit</button>',
+    ]) {
+      const result = await run(html, {
+        fullPage: true,
+        field: "username",
+        focus: "#chosen",
+      });
+      expect(result.status, html).toBe(false);
+      expect(result.requests).toBe(0);
+      expect(result.events).toEqual([]);
+    }
+
+    for (const options of [
+      {
+        changeFocus: "other",
+      },
+      {
+        changeFocus: "return",
+      },
+      {
+        changeConstraint: true,
+      },
+      {
+        mutation: "replace",
+      },
+      {
+        mutation: "remove",
+      },
+      {
+        mutation: "action",
+      },
+      {
+        mutation: "owner",
+      },
+      {
+        mutation: "spa",
+      },
+      {
+        mutation: "restore",
+      },
+      {
+        mutation: "populated",
+      },
+      {
+        mutation: "expire",
+      },
+      {
+        partial: false,
+      },
+      {
+        partial: {
+          username: "",
+        },
+      },
+      {
+        partial: {
+          username: "test\nvalue",
+        },
+      },
+      {
+        partial: {
+          password: "synthetic",
+        },
+      },
+      {
+        partial: {
+          username: "test",
+          password: "synthetic",
+        },
+      },
+    ] satisfies FillOptions[]) {
+      const result = await run(focused, {
+        ...options,
+        field: "username",
+        focus: "#chosen",
+      });
+      expect(result.status, JSON.stringify(options)).toBe(false);
+      expect(result.requests).toBe(1);
+      expect(result.events).toEqual([]);
+      expect(result.original).toEqual([
+        "",
+        options.mutation === "populated" ? "user" : "",
+      ]);
+    }
   });
 }
 
@@ -909,6 +1219,17 @@ test("only a live matching instance can consume a start once", async ({
       };
       listener(
         extra,
+        {
+          id: "paw",
+        },
+        ignore,
+      );
+      const invalid = {
+        ...message,
+        field: "seed",
+      };
+      listener(
+        invalid,
         {
           id: "paw",
         },

@@ -182,6 +182,7 @@ class FillOperation implements FillGuard {
   /**
    * inject binds one start message to the top frame's new listener.
    * Navigation or loss of authorization during injection must block delivery.
+   * A manual operation carries the field selected in the popup.
    */
   private async inject(scripting: typeof browser.scripting) {
     if (!(await this.verifyTarget()) || !this.valid()) return false;
@@ -217,6 +218,11 @@ class FillOperation implements FillGuard {
         url: this.target.url,
         origin: this.origin,
         expires: this.expires,
+        ...(this.target.field !== undefined
+          ? {
+              field: this.target.field,
+            }
+          : {}),
       } satisfies FillStart,
       {
         frameId: 0,
