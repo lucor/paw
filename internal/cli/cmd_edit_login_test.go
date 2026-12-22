@@ -200,6 +200,22 @@ func TestAddLoginStoresRepeatedWebsiteURLs(t *testing.T) {
 	require.Equal(t, []string{"one", "two"}, item.Tags)
 }
 
+// TestAddLoginRejectsWebsiteUserinfo checks that invalid flags leave the vault untouched.
+func TestAddLoginRejectsWebsiteUserinfo(t *testing.T) {
+	base, vault := addTestCommand(t)
+	const website = "https://url-user:synthetic-url-password@example.com"
+	_, _, err := executeSubcommand(t, []string{
+		"add", "--session", "active", "login", "--generate-password",
+		"--url", "example.com", "--url", website, "--username", "alice", "Personal", "Example",
+	}, newAddCommand, base, "")
+	require.ErrorContains(t, err, "website must not contain a username or password")
+	require.NotContains(t, err.Error(), "synthetic-url-password")
+	loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+	require.NoError(t, err)
+	_, err = loaded.FindItem("Example", model.LoginItemType)
+	require.Error(t, err)
+}
+
 func TestLoginWebsiteFlagsUseStandardCLIHelp(t *testing.T) {
 	for _, testCase := range []struct {
 		name string
@@ -228,6 +244,7 @@ func TestLoginWebsiteFlagsUseStandardCLIHelp(t *testing.T) {
 	}
 }
 
+// TestEditLoginWebsiteFlagsReplaceClearAndPreserve checks persisted edits to imported websites.
 func TestEditLoginWebsiteFlagsReplaceClearAndPreserve(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
@@ -240,7 +257,7 @@ func TestEditLoginWebsiteFlagsReplaceClearAndPreserve(t *testing.T) {
 		{
 			name:       "omitted preserves",
 			flags:      []string{"--username", "bob"},
-			wantURLs:   []string{"http://imported.example/login", "https://secondary.example"},
+			wantURLs:   []string{"http://imported.example/login", importedCLIWebsite, "https://secondary.example"},
 			wantUser:   "bob",
 			wantSecret: "old-password",
 		},
@@ -260,9 +277,16 @@ func TestEditLoginWebsiteFlagsReplaceClearAndPreserve(t *testing.T) {
 			wantSecret: "old-password",
 		},
 		{
-			name:       "unchanged imported URL",
-			flags:      []string{"--url", "http://imported.example/login", "--url", "https://secondary.example"},
-			wantURLs:   []string{"http://imported.example/login", "https://secondary.example"},
+			name:       "unchanged imported URLs",
+			flags:      []string{"--url", "http://imported.example/login", "--url", importedCLIWebsite, "--url", "https://secondary.example"},
+			wantURLs:   []string{"http://imported.example/login", importedCLIWebsite, "https://secondary.example"},
+			wantUser:   "alice",
+			wantSecret: "old-password",
+		},
+		{
+			name:       "reordered imported URLs",
+			flags:      []string{"--url", importedCLIWebsite, "--url", "https://secondary.example", "--url", "http://imported.example/login"},
+			wantURLs:   []string{importedCLIWebsite, "https://secondary.example", "http://imported.example/login"},
 			wantUser:   "alice",
 			wantSecret: "old-password",
 		},
@@ -285,23 +309,48 @@ func TestEditLoginWebsiteFlagsReplaceClearAndPreserve(t *testing.T) {
 	}
 }
 
+// TestEditLoginWebsiteErrorsDoNotPersist checks that invalid website edits leave the stored item unchanged.
 func TestEditLoginWebsiteErrorsDoNotPersist(t *testing.T) {
-	for _, value := range [][]string{{"http://new.example"}, {"example.com", "https://example.com"}, {"new.example", "%"}} {
-		t.Run(strings.Join(value, ","), func(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		urls []string
+		err  string
+	}{
+		{
+			name: "HTTP",
+			urls: []string{"http://new.example"},
+			err:  "website must use HTTPS",
+		},
+		{
+			name: "duplicate",
+			urls: []string{"example.com", "https://example.com"},
+			err:  "duplicate website address",
+		},
+		{
+			name: "malformed URL",
+			urls: []string{"new.example", "%"},
+			err:  "enter a valid website address",
+		},
+		{
+			name: "additional imported occurrence",
+			urls: []string{importedCLIWebsite, importedCLIWebsite},
+			err:  "website must not contain a username or password",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
 			base, vault := addTestCommand(t)
 			item := newCLIWebsiteLogin(t, "Example")
 			require.NoError(t, base.storage.StoreItem(vault, item))
-			args := []string{"edit", "--session", "active"}
-			for _, url := range value {
+			before := loadLoginForCLI(t, base, vault, "Example")
+			args := []string{"edit", "--session", "active", "--username", "unsaved"}
+			for _, url := range testCase.urls {
 				args = append(args, "--url", url)
 			}
 			args = append(args, "Personal/login/Example")
 			_, _, err := executeSubcommand(t, args, newEditCommand, base, "")
-			require.Error(t, err)
+			require.EqualError(t, err, testCase.err)
 			updated := loadLoginForCLI(t, base, vault, "Example")
-			require.Equal(t, item.Scope.URLs, updated.Scope.URLs)
-			require.Equal(t, item.Credentials, updated.Credentials)
-			require.Equal(t, item.Metadata, updated.Metadata)
+			require.Equal(t, before, updated)
 		})
 	}
 }
@@ -367,12 +416,16 @@ func TestEditURLRejectsUnsupportedItemsAndPreservesAPIKeyComma(t *testing.T) {
 	require.Equal(t, "https://api.example.test/a,b", credential.URL.Value)
 }
 
+// importedCLIWebsite is a retained website that authoring validation would reject.
+const importedCLIWebsite = "HTTPS://url-user:url-password@IMPORTED.example:443/Login"
+
+// newCLIWebsiteLogin creates a login with imported and current website values.
 func newCLIWebsiteLogin(t *testing.T, name string) *model.Item {
 	t.Helper()
 	item, err := model.NewLogin(name, "alice", "old-password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	item.Scope = &cxf.CredentialScope{
-		URLs:        []string{"http://imported.example/login", "https://secondary.example"},
+		URLs:        []string{"http://imported.example/login", importedCLIWebsite, "https://secondary.example"},
 		AndroidApps: []cxf.AndroidAppID{},
 	}
 	return item

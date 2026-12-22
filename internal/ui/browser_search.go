@@ -37,8 +37,8 @@ func (a *app) searchBrowserForAgent(ctx context.Context, generation uint64, para
 
 // searchBrowser reads enabled vault metadata and unlocked login summaries on
 // the Fyne thread. It returns no credentials. Subtitle is display text and may not
-// be the actual username. A matching origin changes result order; it does not
-// enable autofill.
+// be the actual username. It exports only eligible HTTPS websites in stored order.
+// A matching origin changes result order; it does not enable autofill.
 func (a *app) searchBrowser(ctx context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
 	result := browser.SearchResult{
 		Vaults: []browser.Vault{},
@@ -105,7 +105,11 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 				login.Subtitle = *item.Subtitle
 			}
 			if item.Scope != nil {
-				login.URLs = append(login.URLs, item.Scope.URLs...)
+				for _, website := range item.Scope.URLs {
+					if model.LoginWebsiteCanExport(website) {
+						login.URLs = append(login.URLs, website)
+					}
+				}
 			}
 			login.MatchesOrigin = model.LoginWebsitesMatchOrigin(login.URLs, params.URL)
 			icon := metadata.Favicon

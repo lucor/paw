@@ -27,6 +27,7 @@ func main() {
 	}
 }
 
+// seed creates synthetic vaults and logins for the browser integration tests.
 func seed(home string) error {
 	if err := os.Mkdir(home, 0o700); err != nil {
 		return fmt.Errorf("create synthetic storage home: %w", err)
@@ -92,11 +93,13 @@ func seed(home string) error {
 	}); err != nil {
 		return fmt.Errorf("set synthetic TOTP: %w", err)
 	}
-	if err := item.SetLoginWebsites([]string{"https://example.invalid/login"}); err != nil {
+	if err := item.SetLoginWebsites([]string{
+		"https://example.invalid/login",
+		"https://127.0.0.1:8787/login?source=paw#form",
+	}); err != nil {
 		return fmt.Errorf("set synthetic login website: %w", err)
 	}
-	// Imported logins can retain HTTP URLs. Use one so Chromium can load the
-	// test destination over loopback without a certificate or external network.
+	// Keep an imported HTTP website to exercise filtering in the native browser test.
 	item.Scope.URLs = append(item.Scope.URLs, "http://127.0.0.1:8787/login")
 	if err := store.StoreItem(vault, item); err != nil {
 		return fmt.Errorf("store synthetic login: %w", err)

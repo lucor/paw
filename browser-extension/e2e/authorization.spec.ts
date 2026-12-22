@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer } from "node:https";
 import { fileURLToPath } from "node:url";
 import {
   type BrowserContext,
@@ -426,6 +427,40 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     new URL("../.output/chrome-mv3", import.meta.url),
   );
   const profile = "/home/paw/.config/chromium";
+  const websiteTLS = execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-noenc",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-days",
+      "1",
+      "-keyout",
+      "-",
+    ],
+    {
+      stdio: [
+        "ignore",
+        "pipe",
+        "ignore",
+      ],
+    },
+  );
+  // Allow the ephemeral website certificate in this Chromium instance.
+  const websiteCertificatePin = createHash("sha256")
+    .update(
+      new X509Certificate(websiteTLS).publicKey.export({
+        type: "spki",
+        format: "der",
+      }),
+    )
+    .digest("base64");
   let context: BrowserContext | undefined;
   let popup: Page | undefined;
   try {
@@ -436,6 +471,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       args: [
         `--disable-extensions-except=${extensionPath}`,
         `--load-extension=${extensionPath}`,
+        `--ignore-certificate-errors-spki-list=${websiteCertificatePin}`,
         "--disable-dev-shm-usage",
         "--window-size=1280,900",
       ],
@@ -745,20 +781,30 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         name: "Open website for Synthetic login: https://example.invalid/login",
       }),
     ).toBeVisible();
-    const destination = "http://127.0.0.1:8787/login";
+    await expect(
+      login.getByRole("button", {
+        name: /http:\/\/127\.0\.0\.1:8787/,
+      }),
+    ).toHaveCount(0);
+    const destination = "https://127.0.0.1:8787/login?source=paw#form";
     const website = login.getByRole("button", {
       name: `Open website for Synthetic login: ${destination}`,
     });
     await chooser.press("Tab");
     await popup.keyboard.press("Tab");
     await expect(website).toBeFocused();
-    // Serve the selected destination inside the isolated container so the first
-    // navigation of the extension-created tab can complete without a network.
-    const server = createServer((request, response) => {
-      response.statusCode = request.url === "/login" ? 200 : 404;
-      response.setHeader("Content-Type", "text/plain");
-      response.end("Synthetic website");
-    });
+    // Serve the extension-created tab's first navigation without external network access.
+    const server = createServer(
+      {
+        cert: websiteTLS,
+        key: websiteTLS,
+      },
+      (request, response) => {
+        response.statusCode = request.url === "/login?source=paw" ? 200 : 404;
+        response.setHeader("Content-Type", "text/plain");
+        response.end("Synthetic website");
+      },
+    );
     try {
       server.listen(8787, "127.0.0.1");
       await once(server, "listening");

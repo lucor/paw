@@ -15,6 +15,12 @@ import (
 	"golang.org/x/net/idna"
 )
 
+// LoginWebsiteCanExport reports whether a stored website is an unambiguous HTTPS destination for the browser.
+func LoginWebsiteCanExport(website string) bool {
+	_, ok := parseLoginOrigin(website)
+	return ok
+}
+
 // LoginWebsitesMatchOrigin reports whether any website shares the page's HTTPS origin.
 func LoginWebsitesMatchOrigin(websites []string, pageURL string) bool {
 	if len(websites) == 0 {

@@ -465,6 +465,7 @@ async function openProductionPopup(
                             url,
                             "https://second.example/login",
                             "file:///example",
+                            "http://localhost:8080/login",
                           ]
                         : login.urls,
                     },
@@ -1234,7 +1235,7 @@ test("production popup opens websites only for the selected login and requires a
   await expect(second).toBeVisible();
   await expect(
     page.getByRole("button", {
-      name: /file:\/\/\/example/,
+      name: /file:\/\/\/example|http:\/\/localhost:8080/,
     }),
   ).toHaveCount(0);
   await page.keyboard.press("Tab");

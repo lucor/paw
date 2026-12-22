@@ -376,6 +376,112 @@ func TestBrowserSearchVaultCatalog(t *testing.T) {
 	}
 }
 
+// TestBrowserSearchExportsOnlyEligibleWebsites checks the wire response and stored data.
+func TestBrowserSearchExportsOnlyEligibleWebsites(t *testing.T) {
+	application, vault, _, _ := newAgentUnlockTestApp(t)
+	id := vault.Accounts[0].ID
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(id, true))
+	const passwordMarker = "synthetic-url-password"
+	const deepLink = "HTTPS://Valid.EXAMPLE:08443/Sign%2Fin?next=%2fhome#Form"
+	excluded := []string{
+		"http://http-only.example/login",
+		"https://user:" + passwordMarker + "@userinfo.example/login",
+		"https://@empty-userinfo.example/",
+		"ftp://example.com/login",
+		"/relative/login",
+		"//scheme-relative.example/login",
+		"https:opaque.example",
+		"https:///missing-host",
+		"https://invalid..example",
+		"https://invalid-port.example:bad",
+		"https://out-of-range.example:65536",
+		"https://%65xample.com",
+		"https://127.1",
+		`https://example.com/back\slash`,
+		"https://example.com/raw space",
+		"https://example.com/#\n",
+		"https://example.com/?q=%zz",
+	}
+	eligible := []string{deepLink, "https://another.example/path", deepLink}
+	mixed, err := model.NewLogin("Mixed destinations", "mixed", "mixed-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	mixed.Scope = &cxf.CredentialScope{
+		URLs:        slices.Concat(eligible[:1], excluded, eligible[1:]),
+		AndroidApps: []cxf.AndroidAppID{},
+	}
+	require.NoError(t, application.storage.StoreItem(vault, mixed))
+	invalid, err := model.NewLogin("Excluded destinations", "copy-user", "copy-password", model.PasswordSettings{Mode: paw.CustomPassword})
+	require.NoError(t, err)
+	invalid.Scope = &cxf.CredentialScope{
+		URLs:        excluded,
+		AndroidApps: []cxf.AndroidAppID{},
+	}
+	require.NoError(t, application.storage.StoreItem(vault, invalid))
+	fyne.DoAndWait(func() { application.browserGeneration = 1 })
+
+	invalidOnly, code := application.searchBrowserForAgent(t.Context(), 1, browser.SearchParams{Query: "Excluded destinations"})
+	require.Empty(t, code)
+	require.Len(t, invalidOnly.Logins, 1)
+	require.Equal(t, invalid.ID, invalidOnly.Logins[0].ItemID)
+	require.Equal(t, []string{}, invalidOnly.Logins[0].URLs)
+
+	for _, pageURL := range []string{
+		"",
+		"https://http-only.example/login",
+		"https://userinfo.example/login",
+		"https://empty-userinfo.example/",
+		"https://valid.example:8443/current-page",
+	} {
+		result, code := application.searchBrowserForAgent(t.Context(), 1, browser.SearchParams{URL: pageURL})
+		require.Empty(t, code, pageURL)
+		payload, err := browser.EncodeSearch(result)
+		require.NoError(t, err)
+		require.NotContains(t, string(payload), passwordMarker)
+		require.Contains(t, string(payload), `"urls":[]`)
+		require.NotContains(t, string(payload), `"urls":null`)
+		for _, website := range excluded {
+			encoded, err := json.Marshal(website)
+			require.NoError(t, err)
+			require.NotContains(t, string(payload), string(encoded))
+		}
+		reply, err := browser.DecodeResponse(payload)
+		require.NoError(t, err)
+		logins := reply.Result.Search.Logins
+		require.Len(t, logins, 2)
+		matches := pageURL == "https://valid.example:8443/current-page"
+		require.Equal(t, matches, logins[0].ItemID == mixed.ID)
+		for _, login := range logins {
+			if login.ItemID == mixed.ID {
+				require.Equal(t, eligible, login.URLs)
+				require.Equal(t, matches, login.MatchesOrigin, pageURL)
+			} else {
+				require.Equal(t, invalid.ID, login.ItemID)
+				require.Equal(t, []string{}, login.URLs)
+				require.False(t, login.MatchesOrigin, pageURL)
+			}
+		}
+	}
+
+	copyResult, code := application.getLoginForAgent(t.Context(), 1, browser.LoginGetParams{
+		VaultID: id,
+		ItemID:  invalid.ID,
+		Mode:    browser.LoginModeCopy,
+		Fields:  []string{browser.LoginFieldPassword},
+	})
+	require.Empty(t, code)
+	require.Equal(t, "copy-password", copyResult.Password)
+	stored, err := application.storage.ReadVault(id, vault.Key())
+	require.NoError(t, err)
+	for _, original := range []*model.Item{mixed, invalid} {
+		summary, err := stored.FindItem(original.Title, model.LoginItemType)
+		require.NoError(t, err)
+		require.Equal(t, original.Scope.URLs, summary.Scope.URLs)
+		loaded, err := application.storage.LoadItem(stored, original.ID)
+		require.NoError(t, err)
+		require.Equal(t, original, loaded)
+	}
+}
+
 // TestBrowserSearchReadsCurrentSummaries checks filters, order, and CLI edits.
 func TestBrowserSearchReadsCurrentSummaries(t *testing.T) {
 	application, vault, locked, _ := newAgentUnlockTestApp(t)

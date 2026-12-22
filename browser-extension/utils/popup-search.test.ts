@@ -254,10 +254,8 @@ describe("popup search presentation", () => {
 
   test("filters navigable websites and preserves valid destinations in order", () => {
     const destinations = [
-      "https://example.com/path?query=value#section",
-      "http://example.test:8080/local/path?q=1#top",
+      "HTTPS://Example.COM:443/path?query=value#section",
       "https://localhost:8443/dev",
-      "http:example.test/unchanged-path",
     ];
     expect(navigableWebsites(destinations)).toEqual(destinations);
     expect(navigableWebsites([])).toEqual([]);
@@ -266,11 +264,17 @@ describe("popup search presentation", () => {
         "/relative/path",
         "example.com",
         "https://",
+        "https://[invalid",
         "http://[invalid",
+        "http://localhost:8080/login",
+        "http://example.test:8080/local/path?q=1#top",
+        "http:example.test/unchanged-path",
         "javascript:alert(1)",
         "data:text/html,hello",
         "file:///tmp/page",
         "chrome://settings",
+        "https://user@example.com/private",
+        "https://:password@example.com/private",
         "https://user:password@example.com/private",
       ]),
     ).toEqual([]);
@@ -278,11 +282,12 @@ describe("popup search presentation", () => {
       navigableWebsites([
         "https://first.example/path",
         "javascript:alert(1)",
-        "http://second.example:8080/path?q=2#fragment",
+        "http://localhost:8080/login",
+        "https://second.example:8443/path?q=2#fragment",
       ]),
     ).toEqual([
       "https://first.example/path",
-      "http://second.example:8080/path?q=2#fragment",
+      "https://second.example:8443/path?q=2#fragment",
     ]);
   });
 

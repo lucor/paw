@@ -20,15 +20,13 @@ export type SearchGroup = {
   logins: LoginSummary[];
 };
 
-/**
- * navigableWebsites filters stored destinations to absolute HTTP(S) URLs.
- */
+// navigableWebsites checks that exported destinations parse as HTTPS URLs without credentials.
 export function navigableWebsites(urls: readonly string[]): string[] {
   return urls.filter((value) => {
     try {
       const url = new URL(value);
       return (
-        (url.protocol === "https:" || url.protocol === "http:") &&
+        url.protocol === "https:" &&
         url.hostname.length > 0 &&
         url.username.length === 0 &&
         url.password.length === 0

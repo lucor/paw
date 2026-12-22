@@ -167,6 +167,7 @@ func TestLoginTOTPEditSavePersistsCredentialSemantics(t *testing.T) {
 
 func stringPointer(value string) *string { return &value }
 
+// TestLoginWebsiteValidationAndPersistence checks editor feedback and the saved website.
 func TestLoginWebsiteValidationAndPersistence(t *testing.T) {
 	item := loginEditorFixture(t)
 	_, store, vault, window := openFunctionalEditor(t, item)
@@ -182,6 +183,11 @@ func TestLoginWebsiteValidationAndPersistence(t *testing.T) {
 	fyne.DoAndWait(func() { website.SetText("http://example.org") })
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
 	require.Contains(t, test.WindowText(t, window), "website must use HTTPS")
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
+
+	fyne.DoAndWait(func() { website.SetText("https://url-user:synthetic-url-password@example.org") })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	require.Contains(t, test.WindowText(t, window), "website must not contain a username or password")
 	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
 
 	fyne.DoAndWait(func() { website.SetText("%") })
@@ -207,13 +213,15 @@ func functionalWebsiteEntries(t *testing.T, window fyne.Window) []*LoginURLEntry
 	return entries
 }
 
+// TestLoginMultipleWebsitesEditAndReload checks occurrence validation and retention in the editor.
 func TestLoginMultipleWebsitesEditAndReload(t *testing.T) {
+	const imported = "HTTPS://url-user:url-password@IMPORTED.example:443/Login"
 	item := loginEditorFixture(t)
-	item.Scope.URLs = []string{"http://imported.example/path", "https://second.example"}
+	item.Scope.URLs = []string{"http://imported.example/path", "https://second.example", imported}
 	originalCredentials := item.Credentials
 	_, store, vault, window := openFunctionalEditor(t, item)
 	entries := functionalWebsiteEntries(t, window)
-	require.Len(t, entries, 2)
+	require.Len(t, entries, 3)
 	var values []string
 	fyne.DoAndWait(func() {
 		for _, entry := range entries {
@@ -223,19 +231,24 @@ func TestLoginMultipleWebsitesEditAndReload(t *testing.T) {
 	require.Equal(t, item.Scope.URLs, values)
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Add website"))
 	entries = functionalWebsiteEntries(t, window)
-	require.Len(t, entries, 3)
-	fyne.DoAndWait(func() { entries[2].SetText("https://second.example") })
+	require.Len(t, entries, 4)
+	fyne.DoAndWait(func() { entries[3].SetText("https://second.example") })
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
 	require.Contains(t, test.WindowText(t, window), "duplicate website address")
 	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
+	fyne.DoAndWait(func() { entries[3].SetText(imported) })
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	require.Contains(t, test.WindowText(t, window), "website must not contain a username or password")
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, store, vault, item.ID).Scope.URLs)
 	fyne.DoAndWait(func() {
-		entries[1].SetText("changed.example/path")
-		entries[2].SetText("third.example")
+		entries[1].SetText(imported)
+		entries[2].SetText("changed.example/path")
+		entries[3].SetText("third.example")
 	})
 	require.NotContains(t, test.WindowText(t, window), "duplicate website address")
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
 	loaded := loadFunctionalItem(t, store, vault, item.ID)
-	require.Equal(t, []string{"http://imported.example/path", "https://changed.example/path", "https://third.example"}, loaded.Scope.URLs)
+	require.Equal(t, []string{"http://imported.example/path", imported, "https://changed.example/path", "https://third.example"}, loaded.Scope.URLs)
 	require.Len(t, loaded.Credentials, len(originalCredentials))
 	for index := range originalCredentials {
 		require.JSONEq(t, string(originalCredentials[index]), string(loaded.Credentials[index]))
@@ -245,8 +258,10 @@ func TestLoginMultipleWebsitesEditAndReload(t *testing.T) {
 	require.Len(t, history.Entries, 1)
 }
 
+// TestLoginUnusedWebsiteRowNoOpSave checks that saving retained websites leaves history intact.
 func TestLoginUnusedWebsiteRowNoOpSave(t *testing.T) {
 	item := loginEditorFixture(t)
+	item.Scope.URLs = append(item.Scope.URLs, "https://user@imported.example")
 	_, store, vault, window := openFunctionalEditor(t, item)
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Add website"))
 	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
@@ -257,9 +272,10 @@ func TestLoginUnusedWebsiteRowNoOpSave(t *testing.T) {
 	require.Empty(t, history.Entries)
 }
 
+// TestLoginRemoveAllWebsitesAndReload checks that imported websites can be removed.
 func TestLoginRemoveAllWebsitesAndReload(t *testing.T) {
 	item := loginEditorFixture(t)
-	item.Scope.URLs = []string{"https://first.example", "https://second.example"}
+	item.Scope.URLs = []string{"http://first.example", "https://@second.example"}
 	_, store, vault, window := openFunctionalEditor(t, item)
 	for range 2 {
 		var remove *iconButton

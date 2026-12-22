@@ -14,6 +14,7 @@ import (
 	test "go.lucor.dev/paw/internal/test"
 )
 
+// TestSeedCreatesSyntheticData checks the persisted browser integration fixtures.
 func TestSeedCreatesSyntheticData(t *testing.T) {
 	home := filepath.Join(test.TempDir(t), "paw-e2e")
 	require.NoError(t, seed(home))
@@ -49,6 +50,7 @@ func TestSeedCreatesSyntheticData(t *testing.T) {
 	require.Equal(t, "Synthetic login", item.Title)
 	require.Equal(t, []string{
 		"https://example.invalid/login",
+		"https://127.0.0.1:8787/login?source=paw#form",
 		"http://127.0.0.1:8787/login",
 	}, item.Scope.URLs)
 	auth, _, err := item.BasicAuth()

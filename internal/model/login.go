@@ -16,11 +16,14 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 )
 
-// ParseLoginWebsite validates and normalizes an optional login website.
+// ParseLoginWebsite validates and normalizes an optional HTTPS website without userinfo.
 func ParseLoginWebsite(value string) (*paw.LoginURL, error) {
 	website := paw.NewLoginURL()
 	if err := website.Set(value); err != nil {
 		return nil, fmt.Errorf("enter a valid website address")
+	}
+	if website.URL().User != nil {
+		return nil, fmt.Errorf("website must not contain a username or password")
 	}
 	if value != "" && (website.URL().Scheme != "https" || website.URL().Opaque != "" || website.URL().Hostname() == "") {
 		return nil, fmt.Errorf("website must use HTTPS")

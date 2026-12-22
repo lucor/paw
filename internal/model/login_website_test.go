@@ -31,11 +31,13 @@ func TestSetLoginWebsites(t *testing.T) {
 	require.Empty(t, item.Scope.URLs)
 }
 
+// TestSetLoginWebsitesPreservesExistingData checks that edits preserve retained imported data.
 func TestSetLoginWebsitesPreservesExistingData(t *testing.T) {
+	const imported = "HTTPS://user:url-password@EXAMPLE.com:443/Login"
 	item, err := NewLogin("Example", "user", "secret", PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	item.Scope = &cxf.CredentialScope{
-		URLs:        []string{"http://example.com/login", "https://example.com/a b"},
+		URLs:        []string{"http://example.com/login", imported, "https://example.com/a b"},
 		AndroidApps: []cxf.AndroidAppID{{BundleID: "com.example.app"}},
 	}
 	item.Credentials = append(item.Credentials, jsontext.Value(`{"type":"example.com/unknown","future":{"value":42}}`))
@@ -44,9 +46,11 @@ func TestSetLoginWebsitesPreservesExistingData(t *testing.T) {
 	require.NoError(t, err)
 	var expected Item
 	require.NoError(t, json.Unmarshal(before, &expected))
+	require.NoError(t, item.SetLoginWebsites(slices.Clone(item.Scope.URLs)))
+	require.Equal(t, &expected, item)
 
-	require.NoError(t, item.SetLoginWebsites([]string{"https://example.com/a b", "http://example.com/login", "new.example/path", ""}))
-	require.Equal(t, []string{"https://example.com/a b", "http://example.com/login", "https://new.example/path"}, item.Scope.URLs)
+	require.NoError(t, item.SetLoginWebsites([]string{imported, "https://example.com/a b", "http://example.com/login", "new.example/path", ""}))
+	require.Equal(t, []string{imported, "https://example.com/a b", "http://example.com/login", "https://new.example/path"}, item.Scope.URLs)
 	expected.Scope.URLs = append([]string(nil), item.Scope.URLs...)
 	require.Equal(t, &expected, item)
 
@@ -62,6 +66,12 @@ func TestSetLoginWebsitesPreservesExistingData(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 	}
+	require.EqualError(t, item.SetLoginWebsites([]string{"new.example/replacement", imported, imported}), "website must not contain a username or password")
+	after, err := json.Marshal(item, json.Deterministic(true))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.NoError(t, item.SetLoginWebsites([]string{"example.com/replacement", "http://example.com/login"}))
+	require.Equal(t, []string{"https://example.com/replacement", "http://example.com/login"}, item.Scope.URLs)
 	require.NoError(t, item.SetLoginWebsites(nil))
 	require.Empty(t, item.Scope.URLs)
 	require.Equal(t, expected.Scope.AndroidApps, item.Scope.AndroidApps)
@@ -195,7 +205,9 @@ func TestSetLoginWebsitesHistory(t *testing.T) {
 	require.Equal(t, []string{"http://example.com", "https://added.example"}, updated.Scope.URLs)
 }
 
+// TestParseLoginWebsite checks normalization and errors that omit the input.
 func TestParseLoginWebsite(t *testing.T) {
+	const userinfoError = "website must not contain a username or password"
 	for _, testCase := range []struct {
 		value string
 		want  string
@@ -204,6 +216,16 @@ func TestParseLoginWebsite(t *testing.T) {
 		{value: "", want: ""},
 		{value: "example.com", want: "https://example.com"},
 		{value: "https://example.com/login", want: "https://example.com/login"},
+		{
+			value: "https://example.com/login%20page?next=%2Fhome#form",
+			want:  "https://example.com/login%20page?next=%2Fhome#form",
+		},
+		{value: "https://user@example.com", err: userinfoError},
+		{value: "https://user:synthetic-password@example.com", err: userinfoError},
+		{value: "https://:synthetic-password@example.com", err: userinfoError},
+		{value: "https://@example.com", err: userinfoError},
+		{value: "user@example.com/login", err: userinfoError},
+		{value: "@example.com/login", err: userinfoError},
 		{value: "http://example.com", err: "website must use HTTPS"},
 		{value: "https://", err: "website must use HTTPS"},
 		{value: "https:///login", err: "website must use HTTPS"},
@@ -387,6 +409,7 @@ func TestLoginWebsitesMatchOrigin(t *testing.T) {
 	}
 }
 
+// TestLoginWebsitesMatchOriginRejectsInvalidURLs checks rejection for matching and export.
 func TestLoginWebsitesMatchOriginRejectsInvalidURLs(t *testing.T) {
 	const valid = "https://example.com"
 	for _, tt := range []struct {
@@ -450,6 +473,7 @@ func TestLoginWebsitesMatchOriginRejectsInvalidURLs(t *testing.T) {
 			require.False(t, LoginWebsitesMatchOrigin([]string{tt.url}, tt.url))
 			require.False(t, LoginWebsitesMatchOrigin([]string{tt.url}, valid))
 			require.False(t, LoginWebsitesMatchOrigin([]string{valid}, tt.url))
+			require.False(t, LoginWebsiteCanExport(tt.url))
 		})
 	}
 }
