@@ -100,10 +100,11 @@ export class AuthorizationSession {
   // filling covers page verification before and after the native fill request.
   private filling?: AbortSignal;
 
-  // constructor accepts the best-effort label source for new authorization requests.
+  // constructor accepts a browser label and optional delivery to open popups.
   constructor(
     private readonly createClient: () => NativeMessagingClient,
     private readonly browserIdentification?: BrowserIdentification,
+    private readonly notifyDisconnect?: () => Promise<unknown>,
   ) {}
 
   /**
@@ -441,6 +442,19 @@ export class AuthorizationSession {
       this.state = {
         status: "authorized",
       };
+      // Abort precedes request rejection. Leave reconciliation to the request or the next status read.
+      client.signal.addEventListener(
+        "abort",
+        () => {
+          if (this.client === client) {
+            // There may be no open popup.
+            void this.notifyDisconnect?.().catch(() => undefined);
+          }
+        },
+        {
+          once: true,
+        },
+      );
       return this.state;
     } catch (error) {
       const code: NativeMessagingErrorCode =

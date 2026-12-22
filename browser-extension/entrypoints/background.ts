@@ -14,6 +14,7 @@ export default defineBackground(() => {
   const session = new AuthorizationSession(
     () => new NativeMessagingClient(browser.runtime.connectNative("paw")),
     identifyBrowser(browser.runtime, navigator),
+    () => browser.runtime.sendMessage("session.disconnected"),
   );
   const handleMessage = createSessionMessageHandler(
     session,

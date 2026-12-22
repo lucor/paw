@@ -17,6 +17,7 @@ export async function finishCopy(
     if (response.kind === "failure") {
       switch (response.code) {
         case "login_unavailable":
+          return "login_unavailable";
         case "credential_unavailable":
           return "Credential unavailable";
         case "request_in_progress":

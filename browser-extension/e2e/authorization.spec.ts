@@ -821,6 +821,29 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     }
     markProgress("authorized-popup-interactions-verified");
 
+    // Locking the last vault invalidates consent on the next native search.
+    lockActiveVault();
+    await search.fill("synthetic login");
+    await expect(results).toBeEmpty();
+    await expect(popup.locator("#connect-button")).toBeVisible();
+    await expect(popup.getByRole("alert")).toHaveText(
+      "Paw needs you to connect again before searching logins.",
+    );
+    // Reselect the locked vault so Paw updates its title before the asynchronous unlock.
+    execFileSync("xdotool", [
+      "key",
+      "ctrl+1",
+    ]);
+    await expect.poll(pawWindowTitle).toBe("Paw");
+    unlockSyntheticVault("synthetic-e2e-master-password");
+    await expect.poll(pawWindowTitle).toBe("E2E - Paw");
+    hidePaw();
+    await popup.locator("#connect-button").click();
+    await expect.poll(pawHasFocus).toBe(true);
+    activateAuthorizationButton("Allow");
+    await expect(login).toBeVisible();
+    await expect(search).toHaveValue("");
+
     // Use a separate popup so successful navigation can close its own page.
     const navigation = await context.newPage();
     await navigation.goto(popup.url());
@@ -1072,6 +1095,13 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Credential unavailable",
     );
     await checkClipboard(stale, "sentinel");
+    await expect(stale.locator(".login-title")).toHaveText([
+      "Synthetic login",
+    ]);
+    await expect(stale.locator("#locked-notice")).toBeVisible();
+    await expect(stale.locator("#search-input")).toBeFocused();
+    await stale.keyboard.press("ArrowDown");
+    await expect(stale.locator(".login-actions")).toBeFocused();
 
     await stale
       .getByRole("button", {
@@ -1091,13 +1121,16 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     ).toBeVisible();
     markProgress("extension-disconnected");
     await stale.bringToFront();
-    await stale
-      .getByRole("menuitem", {
-        name: "Copy password",
-      })
-      .click();
-    await expect(stale.locator("#copy-feedback")).toHaveText(
-      "Connection to Paw lost",
+    await expect(stale.locator("#connect-button")).toBeVisible();
+    await expect(stale.locator("#copy-menu")).toBeEmpty();
+    await expect(stale.locator("#vault-menu")).toBeEmpty();
+    await expect(stale.locator(".vault-badge")).toHaveCount(0);
+    await expect(stale.locator("#locked-notice")).toBeHidden();
+    await expect(stale.locator("#search-input")).toHaveValue("");
+    await expect(stale.locator("#vault-trigger")).not.toHaveAttribute("title");
+    await expect(stale.locator("#vault-trigger")).not.toHaveAttribute("value");
+    await expect(stale.locator("#vault-trigger")).not.toHaveAttribute(
+      "aria-label",
     );
     await expect(stale.locator("#results")).toBeEmpty();
     await checkClipboard(stale, "sentinel");

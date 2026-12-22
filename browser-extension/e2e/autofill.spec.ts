@@ -66,6 +66,19 @@ declare global {
         type: string;
       }[];
       didClose?: boolean;
+      disconnected?: boolean;
+      listener?: (
+        message: unknown,
+        sender: {
+          id: string;
+          tab?: object;
+        },
+      ) => void;
+      pauseSearch?: boolean;
+      resumeSearch?: () => void;
+      pauseFill?: boolean;
+      resumeFill?: () => void;
+      fillError?: "malformed" | "rejected";
       success?: boolean;
       copied?: string;
       truncated?: boolean;
@@ -365,8 +378,10 @@ async function openProductionPopup(
           // getURL resolves extension assets against the routed popup page.
           getURL: (path: string) => path,
           onMessage: {
-            // addListener accepts subscriptions because the test sends no UI events.
-            addListener() {},
+            // addListener exposes background notifications to the popup tests.
+            addListener(listener: Window["popupState"]["listener"]) {
+              window.popupState.listener = listener;
+            },
           },
           // sendMessage records commands and provides the simulated background replies.
           sendMessage: async (
@@ -392,7 +407,31 @@ async function openProductionPopup(
             }
             if (message.type === "session.status")
               return {
-                status: "authorized",
+                status: window.popupState.disconnected
+                  ? "disconnected"
+                  : "authorized",
+              };
+            if (
+              message.type === "login.search" &&
+              window.popupState.pauseSearch
+            ) {
+              await new Promise<void>((resolve) => {
+                window.popupState.resumeSearch = resolve;
+              });
+            }
+            if (
+              message.type === "login.search" &&
+              window.popupState.disconnected
+            )
+              return {
+                kind: "unavailable",
+                state: {
+                  status: "disconnected",
+                  failure: {
+                    kind: "backend",
+                    code: "authorization_required",
+                  },
+                },
               };
             if (message.type === "login.search")
               return {
@@ -484,8 +523,16 @@ async function openProductionPopup(
                   theme: "system",
                 },
               };
-            if (message.type === "login.fill")
+            if (message.type === "login.fill") {
+              if (window.popupState.pauseFill) {
+                await new Promise<void>((resolve) => {
+                  window.popupState.resumeFill = resolve;
+                });
+              }
+              if (window.popupState.fillError === "rejected") throw Error();
+              if (window.popupState.fillError === "malformed") return null;
               return window.popupState.success === true;
+            }
             if (message.type === "login.copy") {
               const { fields, item_id } = message.params;
               if (item_id === "j" && fields[0] === "password") {
@@ -696,6 +743,9 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   ]);
   await expect(label).toHaveText("Vault");
   await expect(selector).toBeHidden();
+  await expect(selector).not.toHaveAttribute("title");
+  await expect(selector).not.toHaveAttribute("value");
+  await expect(selector).not.toHaveAttribute("aria-label");
   await refresh(both, [], "m", [
     "Match",
   ]);
@@ -954,6 +1004,161 @@ test("production popup scrolls long vault menus inside the viewport", async ({
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(360);
 });
 
+test("production popup discards pending searches when the background disconnects", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  await expect(page.locator(".login-title")).toHaveCount(3);
+  await page.evaluate(() => {
+    const state = window.popupState;
+    state.listener?.("session.disconnected", {
+      id: "other",
+    });
+    state.listener?.("session.disconnected", {
+      id: "paw",
+      tab: {},
+    });
+    state.listener?.(
+      {
+        type: "session.disconnected",
+      },
+      {
+        id: "paw",
+      },
+    );
+    state.pauseSearch = true;
+  });
+  await expect(page.locator(".login-title")).toHaveCount(3);
+  await page.locator("#search-input").fill("match");
+  await page.waitForFunction(() => !!window.popupState.resumeSearch);
+  await page.evaluate(() => {
+    window.popupState.disconnected = true;
+    window.popupState.listener?.("session.disconnected", {
+      id: "paw",
+    });
+    window.popupState.resumeSearch?.();
+  });
+  await expect(page.locator("#connect-button")).toBeVisible();
+  await expect(page.locator("#results")).toBeEmpty();
+  await expect(page.locator("#search-input")).toHaveValue("");
+  await expect(page.locator("#single-vault")).toBeEmpty();
+});
+
+test("failed fill refreshes the query and drops a newly locked vault", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  await expect(page.locator(".login-title")).toHaveCount(3);
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs.push("work");
+  });
+  const search = page.locator("#search-input");
+  await search.fill("match");
+  const selector = page.locator("#vault-trigger");
+  await selector.click();
+  await page.locator('#vault-menu button[value="work"]').click();
+  await expect(page.locator(".login-title")).toHaveText([
+    "Work match",
+  ]);
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs = [
+      "v",
+    ];
+    window.popupState.lockedVaultIDs = [
+      "work",
+    ];
+    window.popupState.pauseSearch = true;
+  });
+  await page.locator(".login-fill").click();
+  await page.waitForFunction(() => !!window.popupState.resumeSearch);
+  await expect(page.locator("#results")).toBeEmpty();
+  expect(
+    await page.evaluate(() => window.popupState.commands.at(-1)),
+  ).toMatchObject({
+    type: "login.search",
+    params: {
+      query: "match",
+      vault_id: "work",
+    },
+  });
+  await page.evaluate(() => {
+    window.popupState.pauseSearch = false;
+    window.popupState.resumeSearch?.();
+  });
+  await expect(page.locator(".login-title")).toHaveText([
+    "Match",
+  ]);
+  await expect(search).toHaveValue("match");
+  await expect(selector).toHaveJSProperty("value", "");
+  await expect(page.locator("#locked-notice")).toBeVisible();
+});
+
+test("failed fill supersedes a pending search without moving focus from another control", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  await page.evaluate(() => {
+    window.popupState.pauseFill = true;
+    window.popupState.pauseSearch = true;
+  });
+  await page.locator(".login-fill").first().click();
+  await page.waitForFunction(() => !!window.popupState.resumeFill);
+  await page.locator("#search-input").fill("match");
+  await page.waitForFunction(() => !!window.popupState.resumeSearch);
+  const disconnect = page.locator("#disconnect-button");
+  await disconnect.focus();
+  await page.evaluate(() => window.popupState.resumeFill?.());
+  await expect(page.locator("#copy-feedback")).toHaveText(
+    "Fill failed. Check the page before retrying.",
+  );
+  await page.evaluate(() => {
+    window.popupState.resumeSearch?.();
+    delete window.popupState.resumeSearch;
+  });
+  await page.waitForFunction(() => !!window.popupState.resumeSearch);
+  await expect(page.locator("#results")).toBeEmpty();
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs = [
+      "work",
+    ];
+    window.popupState.resumeSearch?.();
+  });
+  await expect(page.locator(".login-title")).toHaveText([
+    "Work match",
+  ]);
+  await expect(disconnect).toBeFocused();
+});
+
+test("production popup distinguishes lost authorization from broken fill replies", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  await expect(page.locator(".login-fill").first()).toBeVisible();
+  await page.evaluate(() => {
+    window.popupState.disconnected = true;
+  });
+  await page.locator(".login-fill").first().click();
+  await expect(page.locator("#connect-button")).toBeVisible();
+  await expect(page.locator("#connection-error")).toHaveText(
+    "Paw needs you to connect again before searching logins.",
+  );
+  await expect(page.locator("#results")).toBeEmpty();
+  for (const error of [
+    "rejected",
+    "malformed",
+  ] as const) {
+    await page.reload();
+    await page.evaluate((error) => {
+      window.popupState.fillError = error;
+    }, error);
+    await page.locator(".login-fill").first().click();
+    await expect(page.locator("#connection-heading")).toHaveText(
+      "Connection status unavailable",
+    );
+    await expect(page.locator("#results")).toBeEmpty();
+  }
+});
+
 test("production popup offers explicit fill and copy actions for the selected login", async ({
   page,
 }) => {
@@ -1038,12 +1243,20 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await page.keyboard.press("End");
   await expect(items.last()).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(
-    page.getByText("Could not fill the selected input."),
-  ).toBeVisible();
-  await expect(codeActions).toBeFocused();
+  const warning = page.getByText(
+    "Fill failed. Check the page before retrying.",
+  );
+  await expect(warning).toBeVisible();
+  await expect(page.locator("#search-input")).toBeFocused();
+  expect(
+    await warning.evaluate(
+      (node) =>
+        node.scrollWidth <= node.clientWidth &&
+        node.getBoundingClientRect().left >= 0,
+    ),
+  ).toBe(true);
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
-  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+  expect(await page.evaluate(() => window.popupState.commands.at(-2))).toEqual({
     type: "login.fill",
     tabId: 1,
     windowId: 2,
@@ -1053,12 +1266,13 @@ test("production popup offers explicit fill and copy actions for the selected lo
     field: "totp",
   });
   await fill.click();
-  await expect(page.getByText("Could not fill this page.")).toBeVisible({
+  await expect(page.locator("#search-input")).toBeFocused();
+  await expect(warning).toBeVisible({
     timeout: 3000,
   });
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
   expect(
-    await page.evaluate(() => window.popupState.commands.at(-1)),
+    await page.evaluate(() => window.popupState.commands.at(-2)),
   ).toStrictEqual({
     type: "login.fill",
     tabId: 1,
@@ -1067,6 +1281,16 @@ test("production popup offers explicit fill and copy actions for the selected lo
     vault_id: "v",
     item_id: "i",
   });
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.slice(-4).map(({ type }) => type),
+    ),
+  ).toEqual([
+    "login.fill",
+    "login.search",
+    "login.fill",
+    "login.search",
+  ]);
   await page.evaluate(() => {
     window.popupState.success = true;
   });

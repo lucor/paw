@@ -92,6 +92,8 @@ let lifecycle = 0;
 let copying = false;
 
 let commandInFlight = false;
+// statusInvalidated prevents an older command reply from restoring a closed connection.
+let statusInvalidated = false;
 let authorizedViewActive = false;
 let currentQuery = "";
 let currentVaults: SearchVault[] = [];
@@ -125,23 +127,31 @@ const pageOriginPromise = Promise.resolve()
   })
   .catch(() => undefined);
 
-// On macOS Chrome moves focus from the browser window to its toolbar popup.
+// Only the extension background can report connection loss or query popup focus.
 browser.runtime.onMessage.addListener((message, sender, respond) => {
-  if (
-    sender.id === browser.runtime.id &&
-    message === "fill.focus" &&
-    !sender.tab
-  ) {
+  if (sender.id !== browser.runtime.id || sender.tab) return;
+  if (message === "session.disconnected") {
+    if (commandInFlight) {
+      statusInvalidated = true;
+    } else if (authorizedViewActive) {
+      leaveAuthorizedView();
+      void runCommand({
+        type: "session.status",
+      });
+    }
+  } else if (message === "fill.focus") {
     respond(document.hasFocus() ? pageTarget?.windowId : null);
   }
 });
 
+// clearSearchData removes actionable rows and their associated notices.
 function clearSearchData(): void {
   closeMenu(false);
   results.replaceChildren();
   lockedNotice.hidden = true;
   truncatedNotice.hidden = true;
   searchError.hidden = true;
+  searchError.textContent = "";
   retryButton.hidden = true;
 }
 
@@ -338,6 +348,9 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   unlockButton.hidden = vaults.length !== 1 || !header?.locked;
   singleVault.replaceChildren();
   vaultTrigger.replaceChildren();
+  vaultTrigger.removeAttribute("title");
+  vaultTrigger.removeAttribute("value");
+  vaultTrigger.removeAttribute("aria-label");
   vaultMenu.replaceChildren();
   if (!header) return rows;
   if (vaultTrigger.hidden) {
@@ -451,6 +464,22 @@ const fieldLabels = {
   totp: "TOTP",
 };
 
+// refreshLogins keeps keyboard navigation available when replacing login controls.
+function refreshLogins(): void {
+  const focus = document.activeElement;
+  // Disabling the automatic Fill button can already have moved focus to the body.
+  if (
+    focus === document.body ||
+    results.contains(focus) ||
+    copyMenu.contains(focus)
+  ) {
+    searchInput.focus();
+  }
+  clearSearchData();
+  searchController.retry();
+}
+
+// copyField refreshes missing logins without retrying the credential request.
 async function copyField(
   login: LoginSummary,
   field: CredentialField,
@@ -488,6 +517,11 @@ async function copyField(
       await runCommand({
         type: "session.status",
       });
+      return;
+    }
+    if (status === "login_unavailable") {
+      refreshLogins();
+      notify("Credential unavailable");
       return;
     }
     notify(status === "copied" ? `${fieldLabels[field]} copied` : status);
@@ -653,15 +687,18 @@ async function fillLogin(login: LoginSummary, field?: CredentialField) {
           }
         : {}),
     } satisfies FillCommand)
-    .catch(() => false);
+    .catch(() => undefined);
   if (generation !== lifecycle) return;
-  if (success === true) window.close();
-  else
-    notify(
-      field
-        ? "Could not fill the selected input."
-        : "Could not fill this page.",
-    );
+  if (success === true) {
+    window.close();
+    return;
+  }
+  if (success !== false) {
+    renderCommunicationFailure();
+    return;
+  }
+  refreshLogins();
+  notify("Fill failed. Check the page before retrying.");
 }
 
 // createLoginRow presents a login with its actions and a main Fill button for matching pages.
@@ -952,6 +989,7 @@ const searchController = new PopupSearchController(
   renderCommunicationFailure,
 );
 
+// runCommand serializes explicit commands and rechecks replies overtaken by a disconnect.
 async function runCommand(
   message: SessionCommand,
   initialStatusRead = false,
@@ -987,7 +1025,15 @@ async function runCommand(
     disconnectButton.hidden = true;
   }
   try {
-    renderSessionState(await sendCommand(message), false);
+    statusInvalidated = false;
+    let state = await sendCommand(message);
+    while (statusInvalidated && state.status === "authorized") {
+      statusInvalidated = false;
+      state = await sendCommand({
+        type: "session.status",
+      });
+    }
+    renderSessionState(state, false);
   } catch {
     renderCommunicationFailure();
   } finally {

@@ -24,16 +24,23 @@ const authorizedResponse = {
 };
 
 // sessionWithPorts supplies one fake port per connection attempt.
-function sessionWithPorts(ports: FakePort[] = []) {
+function sessionWithPorts(
+  ports: FakePort[] = [],
+  notify?: () => Promise<unknown>,
+) {
   let created = 0;
-  const session = new AuthorizationSession(() => {
-    const port = ports[created];
-    created += 1;
-    if (!port) {
-      throw new Error("test port unavailable");
-    }
-    return new NativeMessagingClient(port.asPort());
-  });
+  const session = new AuthorizationSession(
+    () => {
+      const port = ports[created];
+      created += 1;
+      if (!port) {
+        throw new Error("test port unavailable");
+      }
+      return new NativeMessagingClient(port.asPort());
+    },
+    undefined,
+    notify,
+  );
   return {
     session,
     // created reports how many connections the session attempted.
@@ -43,6 +50,57 @@ function sessionWithPorts(ports: FakePort[] = []) {
 
 afterEach(() => {
   jest.useRealTimers();
+});
+
+test("only authorized connections notify on closure even without a popup", async () => {
+  const rejected = new FakePort();
+  const old = new FakePort();
+  const current = new FakePort();
+  const notify = jest.fn(async () => {
+    throw new Error("no receiver");
+  });
+  const { session } = sessionWithPorts(
+    [
+      rejected,
+      old,
+      current,
+    ],
+    notify,
+  );
+  const denied = session.authorize();
+  rejected.receive({
+    error: {
+      code: "authorization_denied",
+    },
+  });
+  expect(await denied).toMatchObject({
+    failure: {
+      code: "authorization_denied",
+    },
+  });
+  expect(notify).not.toHaveBeenCalled();
+  const first = session.authorize();
+  old.receive(authorizedResponse);
+  await first;
+  const search = session.search({});
+  old.remoteDisconnect();
+  expect(await search).toMatchObject({
+    kind: "unavailable",
+    state: {
+      failure: {
+        code: "disconnected",
+      },
+    },
+  });
+  expect(notify).toHaveBeenCalledTimes(1);
+  const second = session.authorize();
+  current.receive(authorizedResponse);
+  await second;
+  old.remoteDisconnect();
+  expect(session.getState().status).toBe("authorized");
+  expect(notify).toHaveBeenCalledTimes(1);
+  session.disconnect();
+  expect(notify).toHaveBeenCalledTimes(2);
 });
 
 describe("vault navigation", () => {

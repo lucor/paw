@@ -483,6 +483,9 @@ button:disabled {
 }
 
 #copy-feedback:not(:empty) {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 1rem);
   position: absolute;
   z-index: 3;
   bottom: 0.5rem;
@@ -493,7 +496,7 @@ button:disabled {
   background: var(--foreground);
   color: var(--background);
   pointer-events: none;
-  white-space: nowrap;
+  text-align: center;
 }
 
 .login-actions,
