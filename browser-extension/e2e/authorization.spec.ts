@@ -821,13 +821,19 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     }
     markProgress("authorized-popup-interactions-verified");
 
-    // Locking the last vault invalidates consent on the next native search.
+    // A fresh search clears stale logins while retaining the locked catalog.
+    await expect(login).toBeVisible();
     lockActiveVault();
     await search.fill("synthetic login");
     await expect(results).toBeEmpty();
-    await expect(popup.locator("#connect-button")).toBeVisible();
-    await expect(popup.getByRole("alert")).toHaveText(
-      "Paw needs you to connect again before searching logins.",
+    await expect(indicator).toBeVisible();
+    await expect(popup.locator("#connect-button")).toBeHidden();
+    await expect(popup.locator("#locked-notice")).toBeVisible();
+    await expect(popup.locator('#vault-menu [role="group"] button')).toHaveText(
+      [
+        "E2E",
+        "Work",
+      ],
     );
     // Reselect the locked vault so Paw updates its title before the asynchronous unlock.
     execFileSync("xdotool", [
@@ -838,31 +844,27 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     unlockSyntheticVault("synthetic-e2e-master-password");
     await expect.poll(pawWindowTitle).toBe("E2E - Paw");
     hidePaw();
-    await popup.locator("#connect-button").click();
-    await expect.poll(pawHasFocus).toBe(true);
-    activateAuthorizationButton("Allow");
+    await search.fill("");
     await expect(login).toBeVisible();
     await expect(search).toHaveValue("");
 
-    // Use a separate popup so successful navigation can close its own page.
-    const navigation = await context.newPage();
-    await navigation.goto(popup.url());
-    hidePaw();
-    await Promise.all([
-      navigation.waitForEvent("close", {
-        timeout: 8000,
-      }),
-      chooseVault(navigation, "Work"),
-    ]);
-    await expect.poll(pawWindowTitle).toBe("Paw");
-    await expect.poll(pawHasFocus).toBe(true);
-    // A second navigation must leave the active unlock screen alone.
+    // Both opening and refocusing Work close the requesting popup.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const navigation = await context.newPage();
+      await navigation.goto(popup.url());
+      hidePaw();
+      await Promise.all([
+        navigation.waitForEvent("close", {
+          timeout: 8000,
+        }),
+        chooseVault(navigation, "Work"),
+      ]);
+      await expect.poll(pawWindowTitle).toBe("Paw");
+      await expect.poll(pawHasFocus).toBe(true);
+    }
     await chooseVault(popup, "E2E");
     await expect(label).toHaveText("E2E");
     await expect(login).toBeVisible();
-    await chooseVault(popup, "Work");
-    await expect(feedback).toHaveText("Paw is busy. Try again.");
-    await expect(label).toHaveText("E2E");
     unlockSyntheticVault("synthetic-e2e-master-password");
     await expect.poll(pawWindowTitle).toBe("Work - Paw");
     markProgress("work-vault-unlocked");

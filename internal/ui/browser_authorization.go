@@ -73,12 +73,11 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 	}
 	eligible, code := a.browserVaultEligibility()
 	switch {
-	case code != "" && code != browser.CodeNoEligibleVault:
+	case code != "":
 		request.done <- browserConsentResult{code: code}
 		return
-	case code == "" && generation != 0 && generation == a.browserGeneration:
-		// Each login search must read the saved preference and current unlocked
-		// vaults again. Earlier consent does not replace these checks.
+	case generation != 0 && generation == a.browserGeneration:
+		// Only new consent requires an enabled, unlocked vault.
 		request.done <- browserConsentResult{generation: generation}
 		return
 	}
@@ -91,7 +90,11 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 		return
 	}
 
-	message := newText(browserName+" wants to connect to Paw.\n\nAllow access to the names of browser-enabled vaults and to login data from those that are unlocked?", bodyStyle)
+	requestText := browserName + " wants to connect to Paw."
+	if browserName == browser.DefaultBrowserName {
+		requestText = "A browser wants to connect to Paw."
+	}
+	message := newText(requestText+"\n\nWhile connected, it can see the names of browser-enabled vaults and access their logins, including passwords and OTP codes, whenever those vaults are unlocked.\n\nOnly allow requests you initiated.", bodyStyle)
 	// Resize the label first so its minimum height accounts for line wrapping.
 	message.Resize(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height))
 	content := container.NewGridWrap(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height), message)
@@ -148,13 +151,7 @@ func (a *app) browserRequestState(ctx context.Context, generation uint64) ([]mod
 		a.invalidateBrowserAuthorization()
 		return nil, browser.CodeIntegrationUnavailable
 	}
-	available, _ := a.browserVaultAvailability(vaults)
-	if available {
-		return vaults, ""
-	}
-	// Consent is useful only while a current catalog vault remains unlocked.
-	a.invalidateBrowserAuthorization()
-	return nil, browser.CodeAuthorizationRequired
+	return vaults, ""
 }
 
 // resolveBrowserConsent checks vault access again on the Fyne thread before
@@ -213,8 +210,7 @@ func (a *app) cancelBrowserConsent() {
 	}
 }
 
-// invalidateBrowserAuthorization changes the GUI generation when unlocked
-// vaults disappear.
+// invalidateBrowserAuthorization revokes all GUI grants and cancels pending consent.
 func (a *app) invalidateBrowserAuthorization() {
 	a.browserGeneration++
 	a.cancelBrowserConsent()
@@ -228,43 +224,26 @@ func (a *app) stopBrowserAuthorization() {
 	}
 }
 
-// browserVaultAvailability checks unlocked vaults in the current catalog.
-// Any unlocked vault keeps existing consent valid. Initial consent also needs
-// one unlocked vault with browser integration enabled.
-func (a *app) browserVaultAvailability(vaults []model.VaultInfo) (available, eligible bool) {
-	for _, info := range vaults {
-		if a.unlockedVault[info.ID] != nil {
-			available = true
-			eligible = eligible || info.BrowserIntegrationEnabled
-		}
-	}
-	return available, eligible
-}
-
-// browserVaultEligibility checks whether initial consent can start.
-// It needs an unlocked vault with browser integration enabled. A catalog read
-// error or no unlocked vaults clears consent; a preference change alone does not.
+// browserVaultEligibility checks for an enabled, unlocked vault before showing
+// or accepting a new consent dialog. Catalog errors invalidate existing grants.
 func (a *app) browserVaultEligibility() (bool, string) {
 	vaults, err := a.storage.Vaults()
 	if err != nil {
 		a.invalidateBrowserAuthorization()
 		return false, browser.CodeIntegrationUnavailable
 	}
-	available, eligible := a.browserVaultAvailability(vaults)
-	if !available {
-		a.invalidateBrowserAuthorization()
-		return false, browser.CodeNoEligibleVault
+	for _, info := range vaults {
+		if info.BrowserIntegrationEnabled && a.unlockedVault[info.ID] != nil {
+			return true, ""
+		}
 	}
-	return eligible, ""
+	return false, ""
 }
 
-// removeUnlockedVault keeps consent while another vault stays unlocked, even
-// if browser integration is disabled for that vault.
+// removeUnlockedVault cancels pending consent when the last vault locks.
 func (a *app) removeUnlockedVault(vaultID string) {
 	delete(a.unlockedVault, vaultID)
 	if len(a.unlockedVault) == 0 {
-		a.invalidateBrowserAuthorization()
-	} else if a.browserConsent != nil || a.browserGeneration != 0 {
-		a.browserVaultEligibility()
+		a.cancelBrowserConsent()
 	}
 }

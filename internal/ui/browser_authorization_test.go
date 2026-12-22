@@ -98,9 +98,13 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 					}
 				})
 				require.NoError(t, gallery.err)
+				expectedRequest := name + " wants to connect to Paw."
+				if name == browser.DefaultBrowserName {
+					expectedRequest = "A browser wants to connect to Paw."
+				}
 				require.ElementsMatch(t, []string{
 					"Browser authorization",
-					name + " wants to connect to Paw.\n\nAllow access to the names of browser-enabled vaults and to login data from those that are unlocked?",
+					expectedRequest + "\n\nWhile connected, it can see the names of browser-enabled vaults and access their logins, including passwords and OTP codes, whenever those vaults are unlocked.\n\nOnly allow requests you initiated.",
 				}, labels)
 				require.Len(t, buttons, 2)
 				require.NotNil(t, buttons["Allow"])

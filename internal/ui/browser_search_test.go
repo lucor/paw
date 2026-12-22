@@ -119,8 +119,17 @@ func TestBrowserSearchSurvivesEligibleVaultLock(t *testing.T) {
 	fyne.DoAndWait(func() { application.removeUnlockedVault(firstID) })
 	fyne.DoAndWait(func() { application.removeUnlockedVault(secondID) })
 	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
-	require.Equal(t, browser.CodeAuthorizationRequired, code)
-	require.Empty(t, result.Vaults)
+	require.Empty(t, code)
+	require.Empty(t, result.Logins)
+	require.Len(t, result.Vaults, 2)
+	for _, vault := range result.Vaults {
+		require.True(t, vault.Locked)
+	}
+	fyne.DoAndWait(func() { application.unlockedVault[secondID] = second })
+	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
+	require.Empty(t, code)
+	require.Len(t, result.Logins, 1)
+	require.Equal(t, item.ID, result.Logins[0].ItemID)
 }
 
 // TestBrowserSearchLeavesVaultFilesUntouched checks that search does not clean up vault files.
@@ -261,6 +270,10 @@ func TestBrowserSearchFailsClosedOnStorageErrors(t *testing.T) {
 			result, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
 			require.Equal(t, browser.CodeIntegrationUnavailable, code)
 			require.Empty(t, result.Logins)
+			if target == "metadata.json" {
+				_, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
+				require.Equal(t, browser.CodeAuthorizationRequired, code)
+			}
 		})
 	}
 }

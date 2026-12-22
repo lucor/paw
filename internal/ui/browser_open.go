@@ -24,8 +24,8 @@ func (a *app) openVaultForAgent(ctx context.Context, generation uint64, params b
 	}
 }
 
-// openBrowserVault checks consent, availability and navigation safety together
-// on the Fyne thread. A rejected request must never queue a later transition.
+// openBrowserVault navigates to an eligible vault or refocuses its existing
+// unlock form on the Fyne thread. Rejected requests never queue navigation.
 func (a *app) openBrowserVault(ctx context.Context, generation uint64, id string) string {
 	vaults, code := a.browserRequestState(ctx, generation)
 	if code != "" {
@@ -36,7 +36,9 @@ func (a *app) openBrowserVault(ctx context.Context, generation uint64, id string
 	if a.main == nil || a.win.Content() != a.main || a.settingsVaultID != "" {
 		return browser.CodeApplicationBusy
 	}
-	if _, unlocking := a.main.Content.(*UnlockVault); unlocking {
+	unlock, unlocking := a.main.Content.(*UnlockVault)
+	// The password field is disabled while Paw is checking the password.
+	if unlocking && (unlock.info.ID != id || unlock.password.Disabled()) {
 		return browser.CodeApplicationBusy
 	}
 	for _, info := range vaults {
@@ -46,9 +48,11 @@ func (a *app) openBrowserVault(ctx context.Context, generation uint64, id string
 		if ctx.Err() != nil {
 			return browserRequestContextCode(ctx)
 		}
-		// Always land on the item list. Restoring Codes would load secrets.
-		a.vaultSection = 0
-		a.setVaultViewByInfo(info, nil, nil)
+		if !unlocking {
+			// Start new navigation on the item list. Restoring Codes would load secrets.
+			a.vaultSection = 0
+			a.setVaultViewByInfo(info, nil, nil)
+		}
 		a.win.Show()
 		a.win.RequestFocus()
 		return ""

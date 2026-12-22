@@ -44,14 +44,15 @@ func TestBrowserVaultOpen(t *testing.T) {
 	require.Equal(t, []string{"show", "focus"}, events)
 }
 
-// TestBrowserVaultOpenLocked checks that the normal password form remains under user control.
+// TestBrowserVaultOpenLocked checks that refocusing the same vault preserves the password form.
 func TestBrowserVaultOpenLocked(t *testing.T) {
 	a, current, target, window := newAgentUnlockTestApp(t)
 	id := target.Accounts[0].ID
 	require.NoError(t, a.storage.SetVaultBrowserIntegration(id, true))
 	require.NoError(t, a.storage.SetVaultBrowserIntegration(current.Accounts[0].ID, true))
 	fyne.DoAndWait(func() { a.browserGeneration = 1 })
-	require.Empty(t, a.openVaultForAgent(t.Context(), 1, browser.VaultOpenParams{VaultID: id}))
+	params := browser.VaultOpenParams{VaultID: id}
+	require.Empty(t, a.openVaultForAgent(t.Context(), 1, params))
 	var unlock *UnlockVault
 	var displayed bool
 	fyne.DoAndWait(func() {
@@ -59,16 +60,35 @@ func TestBrowserVaultOpenLocked(t *testing.T) {
 		displayed = unlock != nil && unlock.info.ID == id && window.Content() == a.main && a.unlockedVault[id] == nil
 		if displayed {
 			unlock.password.SetText("unfinished")
+			a.win.(*agentUnlockTestWindow).events = nil
 		}
 	})
 	require.True(t, displayed)
+	require.Empty(t, a.openVaultForAgent(t.Context(), 1, params))
+	var events []string
+	fyne.DoAndWait(func() {
+		events = a.win.(*agentUnlockTestWindow).events
+		a.win.(*agentUnlockTestWindow).events = nil
+		displayed = a.main.Content == unlock && unlock.password.Text == "unfinished" && unlock.unlockDone == nil
+	})
+	require.True(t, displayed)
+	require.Equal(t, []string{"show", "focus"}, events)
 	require.Equal(t, browser.CodeApplicationBusy, a.openVaultForAgent(t.Context(), 1, browser.VaultOpenParams{VaultID: current.Accounts[0].ID}))
+	fyne.DoAndWait(func() { unlock.password.Disable() })
+	require.Equal(t, browser.CodeApplicationBusy, a.openVaultForAgent(t.Context(), 1, params))
+	fyne.DoAndWait(func() { unlock.password.Enable() })
+	require.NoError(t, a.storage.SetVaultBrowserIntegration(id, false))
+	require.Equal(t, browser.CodeVaultUnavailable, a.openVaultForAgent(t.Context(), 1, params))
+	require.NoError(t, a.storage.DeleteVault(id))
+	require.Equal(t, browser.CodeVaultUnavailable, a.openVaultForAgent(t.Context(), 1, params))
 	var intact bool
 	fyne.DoAndWait(func() {
+		events = a.win.(*agentUnlockTestWindow).events
 		intact = a.main.Content == unlock && unlock.password.Text == "unfinished" &&
 			a.unlockedVault[current.Accounts[0].ID] == current && a.browserGeneration == 1
 	})
 	require.True(t, intact)
+	require.Empty(t, events)
 }
 
 // TestBrowserVaultOpenRejected checks that rejected requests never replace active work.

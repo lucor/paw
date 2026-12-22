@@ -515,7 +515,7 @@ func (a *app) configureAutoLock(key string) {
 	}
 }
 
-// lockAllVaults locks every open vault and invalidates browser consent.
+// lockAllVaults locks every open vault and cancels pending prompts.
 func (a *app) lockAllVaults() {
 	if a.attachmentBusy {
 		a.pendingLock = true
@@ -541,7 +541,7 @@ func (a *app) lockAllVaults() {
 	a.closePasswordAudit()
 	a.closeCodesView()
 	a.unlockedVault = make(map[string]*model.Vault)
-	a.invalidateBrowserAuthorization()
+	a.cancelBrowserConsent()
 	a.vault = nil
 	a.vaultID = ""
 	a.main.Content = a.makeApp().Content

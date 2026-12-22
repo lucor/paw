@@ -258,13 +258,11 @@ func TestBrowserGetHandlesInvalidTOTP(t *testing.T) {
 	require.Equal(t, browser.CodeCredentialUnavailable, code)
 }
 
-// TestBrowserGetHidesUnavailableTargets checks target privacy while other vaults stay unlocked.
+// TestBrowserGetHidesUnavailableTargets checks credential access across lock and preference changes.
 func TestBrowserGetHidesUnavailableTargets(t *testing.T) {
 	application, vault, locked, _ := newAgentUnlockTestApp(t)
 	vaultID := vault.Accounts[0].ID
 	lockedID := locked.Accounts[0].ID
-	other := test.CreateVault(t, application.storage, "Other")
-	otherID := other.Accounts[0].ID
 	item, err := model.NewLogin("Empty", "", "present", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	require.NoError(t, item.SetLoginWebsites([]string{"https://example.com/login"}))
@@ -274,10 +272,7 @@ func TestBrowserGetHidesUnavailableTargets(t *testing.T) {
 	require.NoError(t, application.storage.StoreItem(vault, note))
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(vaultID, true))
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(lockedID, true))
-	fyne.DoAndWait(func() {
-		application.browserGeneration = 1
-		application.unlockedVault[otherID] = other
-	})
+	fyne.DoAndWait(func() { application.browserGeneration = 1 })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	params := browser.LoginGetParams{
@@ -291,8 +286,20 @@ func TestBrowserGetHidesUnavailableTargets(t *testing.T) {
 	require.Empty(t, code)
 	require.Empty(t, result.Username)
 	require.Equal(t, "present", result.Password)
+	fyne.DoAndWait(func() { application.removeUnlockedVault(vaultID) })
+	result, code = application.getLoginForAgent(ctx, 1, params)
+	require.Equal(t, browser.CodeLoginUnavailable, code)
+	require.Empty(t, result)
 	params.Mode = browser.LoginModeCopy
 	params.URL = ""
+	params.Fields = []string{browser.LoginFieldPassword}
+	result, code = application.getLoginForAgent(ctx, 1, params)
+	require.Equal(t, browser.CodeLoginUnavailable, code)
+	require.Empty(t, result)
+	fyne.DoAndWait(func() { application.unlockedVault[vaultID] = vault })
+	result, code = application.getLoginForAgent(ctx, 1, params)
+	require.Empty(t, code)
+	require.Equal(t, "present", result.Password)
 	params.Fields = []string{browser.LoginFieldUsername}
 	_, code = application.getLoginForAgent(ctx, 1, params)
 	require.Equal(t, browser.CodeCredentialUnavailable, code)
@@ -313,15 +320,16 @@ func TestBrowserGetHidesUnavailableTargets(t *testing.T) {
 	require.Equal(t, browser.CodeLoginUnavailable, code)
 	fyne.DoAndWait(func() { application.removeUnlockedVault(vaultID) })
 	_, code = application.getLoginForAgent(ctx, 1, params)
-	require.Equal(t, browser.CodeLoginUnavailable, code, "another unlocked vault keeps consent valid")
-	require.NoError(t, application.storage.SetVaultBrowserIntegration(lockedID, true))
+	require.Equal(t, browser.CodeLoginUnavailable, code)
 	search, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
 	require.Empty(t, code)
+	require.Len(t, search.Vaults, 1)
+	require.Equal(t, lockedID, search.Vaults[0].ID)
 	require.Empty(t, search.Logins)
 }
 
-// TestBrowserGetInvalidatesConsentAfterExternalVaultRemoval checks current catalog state.
-func TestBrowserGetInvalidatesConsentAfterExternalVaultRemoval(t *testing.T) {
+// TestBrowserGetAfterExternalVaultRemoval checks that deletion only removes access to the target.
+func TestBrowserGetAfterExternalVaultRemoval(t *testing.T) {
 	application, vault, _, _ := newAgentUnlockTestApp(t)
 	vaultID := vault.Accounts[0].ID
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(vaultID, true))
@@ -338,11 +346,9 @@ func TestBrowserGetInvalidatesConsentAfterExternalVaultRemoval(t *testing.T) {
 		Mode:    browser.LoginModeCopy,
 		Fields:  []string{browser.LoginFieldPassword},
 	})
-	require.Equal(t, browser.CodeAuthorizationRequired, code)
-	var generation uint64
-	fyne.DoAndWait(func() { generation = application.browserGeneration })
-	require.Equal(t, uint64(2), generation)
-	fyne.DoAndWait(func() { application.browserGeneration = generation })
-	_, code = application.searchBrowserForAgent(ctx, generation, browser.SearchParams{})
-	require.Equal(t, browser.CodeAuthorizationRequired, code)
+	require.Equal(t, browser.CodeLoginUnavailable, code)
+	search, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
+	require.Empty(t, code)
+	require.Empty(t, search.Vaults)
+	require.Empty(t, search.Logins)
 }

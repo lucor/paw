@@ -106,8 +106,8 @@ type Agent struct {
 	// callbacks supplies optional GUI operations to the agent.
 	callbacks GUICallbacks
 	// The agent owns the epoch under mu. Close cancels it, and each connection
-	// retains only the epoch in which it was authorized. GUI generations track
-	// vault locks separately from agent lifecycle events.
+	// retains only the epoch in which it was authorized. The GUI can revoke
+	// consent independently by changing its generation.
 	browserEpoch       context.Context
 	cancelBrowserEpoch context.CancelFunc
 	browserShutdown    bool
