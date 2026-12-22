@@ -4,12 +4,13 @@
 package ui
 
 import (
+	"fmt"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
@@ -17,12 +18,13 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// TestVaultAppearanceIsShownInVaultHeaderAndUnlock checks the vault appearance in both views.
 func TestVaultAppearanceIsShownInVaultHeaderAndUnlock(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	appearance := model.VaultAppearance{Icon: "briefcase-business", Color: "green"}
 	options := entryListFixture()
 	options.VaultAppearance = appearance
-	window := test.NewTempWindow(t, NewEntryList(options))
+	window := fynetest.NewTempWindow(t, NewEntryList(options))
 	window.Resize(fyne.NewSize(440, 650))
 	require.True(t, hasVaultAppearance(window.Content(), appearance))
 
@@ -34,14 +36,15 @@ func TestVaultAppearanceIsShownInVaultHeaderAndUnlock(t *testing.T) {
 	require.True(t, hasVaultAppearance(window.Content(), appearance))
 }
 
+// TestVaultSelectorUsesStandardNavigationRows checks that the selector uses the shared navigation row.
 func TestVaultSelectorUsesStandardNavigationRows(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	view := NewSelectVault([]VaultChoice{{Name: "Personal", Open: func() {}}}, func() {})
-	window := test.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(440, 650))
 
 	var list *widget.List
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if candidate, ok := object.(*widget.List); ok {
 			list = candidate
 			break
@@ -53,8 +56,9 @@ func TestVaultSelectorUsesStandardNavigationRows(t *testing.T) {
 	require.True(t, ok, "the vault list should use the shared navigation row layout")
 }
 
+// TestVaultAppearanceCanSelectNoColor checks that the preview can return to the default color.
 func TestVaultAppearanceCanSelectNoColor(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	var selected model.VaultAppearance
 	view := newVaultAppearanceView(vaultAppearanceOptions{
 		Name: "Work",
@@ -68,14 +72,14 @@ func TestVaultAppearanceCanSelectNoColor(t *testing.T) {
 		Back: func() {},
 	})
 	var noColor *widget.Button
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if button, ok := object.(*widget.Button); ok && button.Icon == nil && button.Text == "" {
 			noColor = button
 			break
 		}
 	}
 	require.NotNil(t, noColor, "the first color option should be the no-color choice")
-	test.Tap(noColor)
+	fynetest.Tap(noColor)
 	require.Equal(t, model.VaultAppearance{Icon: "paw", Color: "none"}, selected)
 	require.Equal(t, "none", model.DefaultVaultAppearance().Color)
 	require.Equal(t, "paw", model.DefaultVaultAppearance().Icon)
@@ -84,8 +88,9 @@ func TestVaultAppearanceCanSelectNoColor(t *testing.T) {
 	require.Same(t, icons.Paw, vaultIcons[0].resource)
 }
 
+// TestVaultAppearanceSwatchesMatchPreviewColors checks that swatches match the vault icon palette.
 func TestVaultAppearanceSwatchesMatchPreviewColors(t *testing.T) {
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 		view := newVaultAppearanceView(vaultAppearanceOptions{
@@ -98,7 +103,7 @@ func TestVaultAppearanceSwatchesMatchPreviewColors(t *testing.T) {
 		})
 		want := vaultIconPalette("blue", variant, app.Settings().Theme()).background
 		var found bool
-		for _, object := range test.LaidOutObjects(view) {
+		for _, object := range fynetest.LaidOutObjects(view) {
 			circle, ok := object.(*canvas.Circle)
 			if ok && circle.FillColor == want {
 				found = true
@@ -108,45 +113,112 @@ func TestVaultAppearanceSwatchesMatchPreviewColors(t *testing.T) {
 		require.True(t, found, "%s selector swatch should use the preview background color", variant)
 
 		preview := newVaultIcon(model.VaultAppearance{Icon: "paw", Color: "blue"}, vaultIconMedium)
-		renderer := test.WidgetRenderer(preview).(*vaultIconRenderer)
+		renderer := fynetest.WidgetRenderer(preview).(*vaultIconRenderer)
 		require.Equal(t, want, renderer.background.FillColor)
 	}
 }
 
+// TestVaultAppearancePreviewHasCompactGapOnNarrowWindow checks preview spacing and alignment as its content and appearance change.
 func TestVaultAppearancePreviewHasCompactGapOnNarrowWindow(t *testing.T) {
-	test.NewTempApp(t)
-	view := newVaultAppearanceView(vaultAppearanceOptions{
-		Name:       "Personal",
-		Appearance: model.DefaultVaultAppearance(),
-		Back:       func() {},
-	})
-	window := test.NewTempWindow(t, view)
-	window.Resize(fyne.NewSize(320, 540))
-	var previewIcon *vaultIcon
-	var previewName *widget.Label
-	for _, object := range test.LaidOutObjects(view) {
-		switch object := object.(type) {
-		case *vaultIcon:
-			if object.size == vaultIconMedium {
-				previewIcon = object
-			}
-		case *widget.Label:
-			if object.Text == "Personal" {
-				previewName = object
+	app := fynetest.NewTempApp(t)
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
+		for _, width := range []float32{320, 440} {
+			for _, name := range []string{"", "a", "Personal", "A very long vault name that should be truncated to fit the available preview width"} {
+				t.Run(fmt.Sprintf("%v/%.0f/%q", variant, width, name), func(t *testing.T) {
+					var selected model.VaultAppearance
+					view := newVaultAppearanceView(vaultAppearanceOptions{
+						Name:       name,
+						Appearance: model.DefaultVaultAppearance(),
+						Changed:    func(appearance model.VaultAppearance) { selected = appearance },
+						Back:       func() {},
+					})
+					window := fynetest.NewTempWindow(t, view)
+					window.Resize(fyne.NewSize(width, 540))
+					for step := 0; step < 3; step++ {
+						var previewIcon *vaultIcon
+						var previewName, caption *widget.Label
+						var iconButton, colorButton *widget.Button
+						colorCount := 0
+						for _, object := range renderedObjects(view) {
+							switch object := object.(type) {
+							case *vaultIcon:
+								if object.size == vaultIconMedium {
+									previewIcon = object
+								}
+							case *widget.Label:
+								if object.Text == name && name != "" {
+									previewName = object
+								}
+								if object.Text == "Vault preview" {
+									if name == "" && object.Visible() {
+										previewName = object
+									} else {
+										caption = object
+									}
+								}
+							case *widget.Button:
+								if object.Icon == icons.BriefcaseBusiness {
+									iconButton = object
+								}
+								if object.Icon == nil && object.Text == "" {
+									colorCount++
+									if colorCount == 2 {
+										colorButton = object
+									}
+								}
+							}
+						}
+						require.NotNil(t, previewIcon)
+						require.NotNil(t, previewName)
+						if step > 0 {
+							require.Equal(t, selected, previewIcon.appearance)
+						}
+						size, _ := vaultIconMedium.dimensions()
+						require.Equal(t, fyne.NewSquareSize(size), previewIcon.Size())
+						require.Equal(t, fyne.TextTruncateEllipsis, previewName.Truncation)
+						iconPosition := app.Driver().AbsolutePositionForObject(previewIcon)
+						namePosition := app.Driver().AbsolutePositionForObject(previewName)
+						gap := namePosition.X - (iconPosition.X + previewIcon.Size().Width)
+						require.InDelta(t, theme.Padding()+theme.InnerPadding(), gap, 0.5, "the preview should retain its horizontal text inset")
+						require.Greater(t, previewName.Size().Width, width/2)
+						require.LessOrEqual(t, namePosition.X+previewName.Size().Width, width)
+						require.GreaterOrEqual(t, iconPosition.X, float32(0))
+						textBottom := namePosition.Y + previewName.Size().Height
+						if name != "" {
+							require.NotNil(t, caption)
+							require.True(t, caption.Visible())
+							require.GreaterOrEqual(t, caption.Size().Width, caption.MinSize().Width)
+							lineSize := fyne.MeasureText(caption.Text, caption.Theme().Size(caption.SizeName), caption.TextStyle)
+							require.InDelta(t, lineSize.Height, caption.Size().Height, 0.5, "the caption should occupy one unpadded line")
+							captionPosition := app.Driver().AbsolutePositionForObject(caption)
+							require.InDelta(t, textBottom, captionPosition.Y, 0.5, "the preview labels should sit together")
+							require.LessOrEqual(t, captionPosition.X+caption.Size().Width, width)
+							textBottom = captionPosition.Y + caption.Size().Height
+						}
+						require.LessOrEqual(t, textBottom, float32(540))
+						require.InDelta(t, iconPosition.Y+previewIcon.Size().Height/2, (namePosition.Y+textBottom)/2, 0.5, "the text block should align with the icon center")
+						if step == 0 {
+							require.NotNil(t, iconButton)
+							fynetest.Tap(iconButton)
+							require.Equal(t, "briefcase-business", selected.Icon)
+						}
+						if step == 1 {
+							require.NotNil(t, colorButton)
+							fynetest.Tap(colorButton)
+							require.NotEqual(t, "none", selected.Color)
+						}
+					}
+				})
 			}
 		}
 	}
-	require.NotNil(t, previewIcon)
-	require.NotNil(t, previewName)
-	iconPosition := fyne.CurrentApp().Driver().AbsolutePositionForObject(previewIcon)
-	namePosition := fyne.CurrentApp().Driver().AbsolutePositionForObject(previewName)
-	require.LessOrEqual(t, namePosition.X-(iconPosition.X+previewIcon.Size().Width), float32(4))
-	require.LessOrEqual(t, namePosition.X+previewName.Size().Width, float32(296))
 }
 
+// TestSecondaryViewsShareHeaderPosition checks header alignment across secondary views.
 func TestSecondaryViewsShareHeaderPosition(t *testing.T) {
-	test.NewTempApp(t)
-	window := test.NewTempWindow(t, nil)
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
 	loginEditor := newTestLoginEditor(t, loginEditorFixture(t), false)
 	widths := []float32{320, 440}
 	views := []struct {
@@ -194,7 +266,7 @@ func TestSecondaryViewsShareHeaderPosition(t *testing.T) {
 			window.SetContent(page.view)
 			var backPosition, titlePosition fyne.Position
 			var foundBack, foundTitle bool
-			for _, object := range test.LaidOutObjects(page.view) {
+			for _, object := range fynetest.LaidOutObjects(page.view) {
 				switch object := object.(type) {
 				case *widget.Button:
 					if object.Icon == icons.Back {
@@ -225,12 +297,13 @@ func TestSecondaryViewsShareHeaderPosition(t *testing.T) {
 	}
 }
 
+// TestDefaultVaultAppearanceUsesPawIconAndThemeSurface checks the default icon and theme surface.
 func TestDefaultVaultAppearanceUsesPawIconAndThemeSurface(t *testing.T) {
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 		view := newVaultIcon(model.DefaultVaultAppearance(), vaultIconLarge)
-		renderer := test.WidgetRenderer(view).(*vaultIconRenderer)
+		renderer := fynetest.WidgetRenderer(view).(*vaultIconRenderer)
 		renderer.Layout(view.MinSize())
 		palette := vaultIconPalette("none", variant, view.Theme())
 		require.Equal(t, palette.background, renderer.background.FillColor)
@@ -245,8 +318,9 @@ func TestDefaultVaultAppearanceUsesPawIconAndThemeSurface(t *testing.T) {
 	}
 }
 
+// TestVaultIconVariantsUsePastelThemePalette checks the vault icon palette across sizes and themes.
 func TestVaultIconVariantsUsePastelThemePalette(t *testing.T) {
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	variants := []struct {
 		size      vaultIconSize
 		container float32
@@ -260,7 +334,7 @@ func TestVaultIconVariantsUsePastelThemePalette(t *testing.T) {
 		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: themeVariant})
 		for _, sizes := range variants {
 			icon := newVaultIcon(model.VaultAppearance{Icon: "briefcase-business", Color: "blue"}, sizes.size)
-			renderer := test.WidgetRenderer(icon).(*vaultIconRenderer)
+			renderer := fynetest.WidgetRenderer(icon).(*vaultIconRenderer)
 			renderer.Layout(icon.MinSize())
 			palette := vaultIconPalette("blue", themeVariant, icon.Theme())
 			require.Equal(t, fyne.NewSquareSize(sizes.container), renderer.MinSize())
@@ -272,8 +346,9 @@ func TestVaultIconVariantsUsePastelThemePalette(t *testing.T) {
 	}
 }
 
+// hasVaultAppearance reports whether the view displays the expected vault appearance.
 func hasVaultAppearance(view fyne.CanvasObject, want model.VaultAppearance) bool {
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if icon, ok := object.(*vaultIcon); ok && icon.appearance == want {
 			return true
 		}
@@ -289,16 +364,17 @@ func TestVaultSelectorGolden(t *testing.T) {
 	}
 }
 
+// TestVaultSelectorInteractions checks that selecting a vault invokes its open action.
 func TestVaultSelectorInteractions(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	opened := ""
-	window := test.NewTempWindow(t, NewSelectVault([]VaultChoice{
+	window := fynetest.NewTempWindow(t, NewSelectVault([]VaultChoice{
 		{Name: "Personal", Open: func() { opened = "Personal" }},
 		{Name: "Work", Open: func() { opened = "Work" }},
 		{Name: "Archive", Unlocked: true, Open: func() { opened = "Archive" }},
 	}, func() {}))
 	window.Resize(fyne.NewSize(440, 650))
-	for _, object := range test.LaidOutObjects(window.Content()) {
+	for _, object := range fynetest.LaidOutObjects(window.Content()) {
 		if list, ok := object.(*widget.List); ok {
 			list.Select(1)
 			require.Equal(t, "Work", opened)
@@ -318,13 +394,14 @@ func selectorPreview() fyne.CanvasObject {
 	}, func() {})
 }
 
+// assertViewGolden compares a themed view at the requested size with its reference image.
 func assertViewGolden(t *testing.T, golden string, variant fyne.ThemeVariant, size fyne.Size, view func() fyne.CanvasObject) {
 	t.Helper()
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
-	window := test.NewTempWindow(t, view())
+	window := fynetest.NewTempWindow(t, view())
 	window.Resize(size)
-	test.AssertImageMatches(t, golden, window.Canvas().Capture())
+	fynetest.AssertImageMatches(t, golden, window.Canvas().Capture())
 }
 
 func variantName(variant fyne.ThemeVariant) string {

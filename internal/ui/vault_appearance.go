@@ -49,20 +49,26 @@ type vaultAppearanceOptions struct {
 	Back       func()
 }
 
+// newVaultAppearanceView shows and updates the vault's icon and color preview.
 func newVaultAppearanceView(options vaultAppearanceOptions) fyne.CanvasObject {
 	name := options.Name
 	appearance := model.NormalizeVaultAppearance(options.Appearance)
 	previewIcon := newVaultIcon(appearance, vaultIconMedium)
 	previewName := newText(name, titleStyle)
+	previewName.Truncation = fyne.TextTruncateEllipsis
 	previewCaption := newText("Vault preview", captionStyle)
 	if previewName.Text == "" {
 		previewName.SetText("Vault preview")
 		previewCaption.Hide()
 	}
-	preview := func() *fyne.Container {
-		return container.New(layout.NewCustomPaddedHBoxLayout(0), previewIcon, container.NewVBox(previewName, previewCaption))
-	}
-	previewRow := preview()
+	previewLeading := container.NewCenter(previewIcon)
+	previewText := container.New(layout.NewCustomPaddedVBoxLayout(0), previewName, previewCaption)
+	compactText := container.NewThemeOverride(previewText, compactTextTheme{})
+	// Keep the labels' original horizontal inset when removing their inner padding.
+	inset := theme.InnerPadding()
+	insetText := container.New(layout.NewCustomPaddedLayout(0, 0, inset, inset), compactText)
+	previewMiddle := container.NewVBox(layout.NewSpacer(), insetText, layout.NewSpacer())
+	previewRow := container.NewBorder(nil, nil, previewLeading, nil, previewMiddle)
 
 	iconButtons := make([]fyne.CanvasObject, 0, len(vaultIcons))
 	var refreshPreview func()
@@ -123,19 +129,13 @@ func newVaultAppearanceView(options vaultAppearanceOptions) fyne.CanvasObject {
 	refreshPreview = func() {
 		appearance = model.NormalizeVaultAppearance(appearance)
 		previewIcon = newVaultIcon(appearance, vaultIconMedium)
-		previewRow.Objects[0] = previewIcon
-		previewName.SetText(name)
-		if name == "" {
-			previewName.SetText("Vault preview")
-			previewCaption.Hide()
-		} else {
-			previewCaption.Show()
-		}
+		previewLeading.Objects[0] = previewIcon
 		refreshIcons()
 		refreshColors()
 		iconGrid.Objects = iconButtons
 		colorRow.Objects = colorButtons
-		previewRow.Refresh()
+		// Refresh the replaced icon without rebuilding the compact text layout.
+		previewLeading.Refresh()
 		iconGrid.Refresh()
 		colorRow.Refresh()
 		if options.Changed != nil {
