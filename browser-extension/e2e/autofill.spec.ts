@@ -126,6 +126,13 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
       onMessage,
       // connectNative returns the simulated Native Messaging transport.
       connectNative: () => port,
+      // getBrowserInfo supplies the runtime browser name on Firefox.
+      getBrowserInfo:
+        build === "firefox"
+          ? async () => ({
+              name: "Firefox",
+            })
+          : undefined,
     },
     tabs: {
       // sendMessage forwards background messages to the injected document.
@@ -210,10 +217,24 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
   );
   compileFunction(background, [
     "globalThis",
-  ])({
-    browser: api,
-    chrome: api,
-  });
+    "navigator",
+  ])(
+    {
+      browser: api,
+      chrome: api,
+    },
+    {
+      userAgentData: {
+        brands: [
+          {
+            brand: "Chromium",
+          },
+        ],
+      },
+    },
+  );
+  // Let the simulated runtime lookup finish before exercising the recognized label.
+  await new Promise<void>((resolve) => setImmediate(resolve));
   const auth = new Promise<unknown>((resolve) =>
     onMessage.emit(
       {
@@ -223,6 +244,15 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
       resolve,
     ),
   );
+  await expect
+    .poll(() => port.sent[0])
+    .toEqual({
+      action: "session.authorize",
+      params: {
+        browser_name:
+          build === "firefox" ? "Firefox" : "Chromium-based browser",
+      },
+    });
   port.receive({
     result: {
       authorized: true,

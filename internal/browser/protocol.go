@@ -162,6 +162,24 @@ func (e *ProtocolError) Error() string { return e.Code }
 
 var ErrInvalidRequest = errors.New("invalid browser request")
 
+// DefaultBrowserName labels a request that does not identify a browser.
+const DefaultBrowserName = "Browser"
+
+// validBrowserName matches the display labels allowed by the extension protocol.
+func validBrowserName(name string) bool {
+	switch name {
+	case "Firefox", "Google Chrome", "Microsoft Edge", "Chromium-based browser", DefaultBrowserName:
+		return true
+	default:
+		return false
+	}
+}
+
+// AuthorizeParams carries a self-reported browser label for the consent dialog.
+type AuthorizeParams struct {
+	BrowserName string `json:"browser_name"`
+}
+
 // errResponseTooLarge distinguishes response size errors from JSON encoding errors.
 var errResponseTooLarge = errors.New("browser response exceeds size limit")
 
@@ -175,8 +193,7 @@ func Decode(data []byte) (Request, error) {
 		return request, ErrInvalidRequest
 	}
 	if request.Action == ActionAuthorize {
-		var params struct{}
-		if json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil {
+		if _, err := DecodeAuthorizeParams(request); err != nil {
 			return request, ErrInvalidRequest
 		}
 	}
@@ -191,6 +208,22 @@ func Decode(data []byte) (Request, error) {
 		}
 	}
 	return request, nil
+}
+
+// DecodeAuthorizeParams validates display metadata and accepts older requests without a name.
+func DecodeAuthorizeParams(request Request) (AuthorizeParams, error) {
+	var params AuthorizeParams
+	var fields map[string]jsontext.Value
+	if request.Action != ActionAuthorize || request.Params.Kind() != '{' || json.Unmarshal(request.Params, &fields) != nil || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil {
+		return AuthorizeParams{}, ErrInvalidRequest
+	}
+	value, present := fields["browser_name"]
+	if !present {
+		params.BrowserName = DefaultBrowserName
+	} else if value.Kind() != '"' || !validBrowserName(params.BrowserName) {
+		return AuthorizeParams{}, ErrInvalidRequest
+	}
+	return params, nil
 }
 
 // DecodeLoginGetParams validates typed login.get parameters and their field list.

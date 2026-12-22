@@ -17,7 +17,7 @@ import (
 func TestBrowserGetRequiresConnectionConsent(t *testing.T) {
 	var getCalls atomic.Int32
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" },
 		GetLogin: func(_ context.Context, _ uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 			getCalls.Add(1)
 			return browser.LoginGetResult{Password: "secret"}, ""
@@ -60,7 +60,7 @@ func TestBrowserGetRequiresConnectionConsent(t *testing.T) {
 func TestBrowserGetStopsWhenAgentCloses(t *testing.T) {
 	started := make(chan struct{}, 1)
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" },
 		GetLogin: func(ctx context.Context, _ uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 			started <- struct{}{}
 			<-ctx.Done()
@@ -95,7 +95,7 @@ func TestBrowserGetStopsWhenAgentCloses(t *testing.T) {
 // TestBrowserGetReportsRequestTimeout separates a request deadline from lost consent.
 func TestBrowserGetReportsRequestTimeout(t *testing.T) {
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" },
 		GetLogin: func(ctx context.Context, _ uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 			<-ctx.Done()
 			return browser.LoginGetResult{}, browser.CodeRequestTimeout

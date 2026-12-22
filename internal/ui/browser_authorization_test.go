@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package ui
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"fyne.io/fyne/v2"
+	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/agent"
+	"go.lucor.dev/paw/internal/browser"
+	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/storage"
+	test "go.lucor.dev/paw/internal/test"
+)
+
+// TestBrowserAuthorizationDialog exercises the production GUI callback and both visible actions.
+func TestBrowserAuthorizationDialog(t *testing.T) {
+	for _, themeName := range []string{model.ThemeLight, model.ThemeDark} {
+		t.Run(themeName, func(t *testing.T) {
+			driver := fynetest.NewApp()
+			t.Cleanup(driver.Quit)
+			store, err := storage.NewFileStorage(test.TempDir(t))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			vault := test.CreateVaultWithPassword(t, store, "Personal", "test password")
+			require.NoError(t, store.SetVaultBrowserIntegration(vault.Accounts[0].ID, true))
+			require.NoError(t, store.UpdateSettings(func(settings *model.Settings) error {
+				settings.Theme = themeName
+				return nil
+			}))
+
+			var window fyne.Window
+			var authorize agent.BrowserAuthorize
+			var unlock *UnlockVault
+			fyne.DoAndWait(func() {
+				window = driver.NewWindow("Paw")
+				content, callbacks := MakeApp(store, window)
+				authorize = callbacks.AuthorizeBrowser
+				window.SetContent(content)
+				window.Resize(fyne.NewSize(440, 500))
+				window.Show()
+				for _, object := range fynetest.LaidOutObjects(content) {
+					if view, ok := object.(*UnlockVault); ok {
+						unlock = view
+						break
+					}
+				}
+			})
+			t.Cleanup(func() { fyne.DoAndWait(window.Close) })
+			require.NotNil(t, unlock)
+			var unlocked <-chan struct{}
+			fyne.DoAndWait(func() {
+				unlock.password.SetText("test password")
+				fynetest.Tap(unlock.button)
+				unlocked = unlock.unlockDone
+			})
+			select {
+			case <-unlocked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("vault did not unlock")
+			}
+
+			for _, name := range []string{"Firefox", browser.DefaultBrowserName} {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				t.Cleanup(cancel)
+				result := make(chan browserConsentResult, 1)
+				go func() {
+					generation, code := authorize(ctx, 0, name)
+					result <- browserConsentResult{generation: generation, code: code}
+				}()
+				var overlay fyne.CanvasObject
+				require.Eventually(t, func() bool {
+					fyne.DoAndWait(func() { overlay = window.Canvas().Overlays().Top() })
+					return overlay != nil
+				}, 5*time.Second, 10*time.Millisecond)
+				var labels []string
+				buttons := make(map[string]*widget.Button)
+				gallery := screenshotGallery{outputDir: os.Getenv("PAW_BROWSER_AUTH_SCREENSHOTS")}
+				fyne.DoAndWait(func() {
+					for _, object := range fynetest.LaidOutObjects(overlay) {
+						switch widget := object.(type) {
+						case *widget.Label:
+							labels = append(labels, widget.Text)
+						case *widget.Button:
+							buttons[widget.Text] = widget
+						}
+					}
+					if gallery.outputDir != "" && name == "Firefox" {
+						gallery.capture(window, "browser-authorization-"+themeName+".png")
+					}
+				})
+				require.NoError(t, gallery.err)
+				require.ElementsMatch(t, []string{
+					"Browser authorization",
+					name + " wants to connect to Paw.\n\nAllow access to logins in unlocked vaults with browser integration enabled?",
+				}, labels)
+				require.Len(t, buttons, 2)
+				require.NotNil(t, buttons["Allow"])
+				require.NotNil(t, buttons["Deny"])
+				action := "Deny"
+				if themeName == model.ThemeLight && name == "Firefox" {
+					action = "Allow"
+				}
+				fyne.DoAndWait(func() { fynetest.Tap(buttons[action]) })
+				response := <-result
+				cancel()
+				if action == "Allow" {
+					require.NotZero(t, response.generation)
+					require.Empty(t, response.code)
+				} else {
+					require.Zero(t, response.generation)
+					require.Equal(t, browser.CodeAuthorizationDenied, response.code)
+				}
+			}
+		})
+	}
+}

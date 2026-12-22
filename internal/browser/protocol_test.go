@@ -187,6 +187,41 @@ func TestDecodeRequest(t *testing.T) {
 	}
 }
 
+// TestDecodeAuthorizeParams accepts only the supported browser labels and rejects malformed metadata.
+func TestDecodeAuthorizeParams(t *testing.T) {
+	for _, name := range []string{"Firefox", "Google Chrome", "Microsoft Edge", "Chromium-based browser", DefaultBrowserName, ""} {
+		payload := `{"action":"session.authorize","params":{}}`
+		want := DefaultBrowserName
+		if name != "" {
+			payload = `{"action":"session.authorize","params":{"browser_name":"` + name + `"}}`
+			want = name
+		}
+		request, err := Decode([]byte(payload))
+		require.NoError(t, err)
+		params, err := DecodeAuthorizeParams(request)
+		require.NoError(t, err)
+		require.Equal(t, want, params.BrowserName)
+	}
+
+	for _, params := range []string{
+		`{"browser_name":null}`,
+		`{"browser_name":42}`,
+		`{"browser_name":""}`,
+		`{"browser_name":" Firefox"}`,
+		`{"browser_name":"Firefox "}`,
+		`{"browser_name":"Firefox\nAllow"}`,
+		`{"browser_name":"Firefox\u202e"}`,
+		`{"browser_name":"Unknown Browser"}`,
+		`{"browser_name":"` + strings.Repeat("W", 40) + `"}`,
+		`{"browser_name":"Firefox","browser_name":"Browser"}`,
+		`{"browser_name":"Firefox","version":"123"}`,
+		`{"browser_name":"` + strings.Repeat("W", 41) + `"}`,
+	} {
+		_, err := Decode([]byte(`{"action":"session.authorize","params":` + params + `}`))
+		require.ErrorIs(t, err, ErrInvalidRequest, params)
+	}
+}
+
 // TestDecodePreservesUnknownAction keeps unknown actions for agent error replies.
 func TestDecodePreservesUnknownAction(t *testing.T) {
 	request, err := Decode([]byte(`{"action":"future.action","params":{}}`))

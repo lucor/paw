@@ -4,14 +4,16 @@
 import { browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import { Autofill } from "../utils/autofill.ts";
+import { identifyBrowser } from "../utils/browser-name.ts";
 import { NativeMessagingClient } from "../utils/native-messaging.ts";
 import { AuthorizationSession } from "../utils/session.ts";
 import { createSessionMessageHandler } from "../utils/session-messages.ts";
 
-// defineBackground registers both fill entry points against one authorized session.
+// defineBackground registers the browser session and both fill entry points.
 export default defineBackground(() => {
   const session = new AuthorizationSession(
     () => new NativeMessagingClient(browser.runtime.connectNative("paw")),
+    identifyBrowser(browser.runtime, navigator),
   );
   const handleMessage = createSessionMessageHandler(
     session,

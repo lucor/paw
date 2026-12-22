@@ -60,7 +60,7 @@ func TestGUIAuthorizationIsRevokedWhenAgentConnectionCloses(t *testing.T) {
 // belongs to one connection and Close requires fresh consent.
 func TestBrowserAuthorizationBelongsToOneControlConnection(t *testing.T) {
 	var consents atomic.Int32
-	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64) (uint64, string) {
+	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64, _ string) (uint64, string) {
 		if previous == 0 {
 			consents.Add(1)
 		}
@@ -122,7 +122,7 @@ func TestBrowserSearchRequiresConnectionConsent(t *testing.T) {
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) {
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) {
 			consents.Add(1)
 			return 1, ""
 		},
@@ -180,7 +180,7 @@ func TestBrowserSearchRequiresConnectionConsent(t *testing.T) {
 // after a slow search.
 func TestBrowserSearchReportsRequestTimeout(t *testing.T) {
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" },
 		SearchBrowser: func(ctx context.Context, _ uint64, _ browser.SearchParams) (browser.SearchResult, string) {
 			<-ctx.Done()
 			return browser.SearchResult{}, browser.CodeRequestTimeout
@@ -203,7 +203,7 @@ func TestBrowserSearchReportsRequestTimeout(t *testing.T) {
 // TestBrowserRequestErrorKeepsAuthorizationPrecedence checks timeout ordering.
 func TestBrowserRequestErrorKeepsAuthorizationPrecedence(t *testing.T) {
 	server := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" },
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" },
 	})
 	connection := &connectionAgent{Agent: server, owner: "owner"}
 	_, err := connection.browserExtension(mustBrowserRequest(t))
@@ -223,7 +223,7 @@ func TestBrowserRequestErrorKeepsAuthorizationPrecedence(t *testing.T) {
 // connection needs its own consent.
 func TestBrowserAuthorizationRequiresConsentAfterReconnect(t *testing.T) {
 	var consents atomic.Int32
-	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64) (uint64, string) {
+	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64, _ string) (uint64, string) {
 		if previous == 0 {
 			consents.Add(1)
 		}
@@ -304,11 +304,11 @@ func TestBrowserAuthorizationRejectsCLIAndUnownedCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, browser.CodeIntegrationUnavailable, decoded.Error.Code)
 
-	gui := NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" }})
+	gui := NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" }})
 	_, err = gui.Extension(browser.Extension, request)
 	require.Error(t, err, "direct agent extension has no connection owner")
 
-	gui = NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" }})
+	gui = NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" }})
 	unsupported := []byte(`{"action":"future.action","params":{}}`)
 	response, err = (&connectionAgent{Agent: gui, owner: "owner"}).Extension(browser.Extension, unsupported)
 	require.NoError(t, err)
@@ -321,7 +321,7 @@ func TestBrowserAuthorizationRejectsCLIAndUnownedCalls(t *testing.T) {
 func TestBrowserProtocolErrorsDoNotReflectRequestContents(t *testing.T) {
 	const secretMarker = "private-request-marker"
 	request := []byte(`{"action":"session.authorize","params":{"value":"` + secretMarker + `"}}`)
-	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64) (uint64, string) { return 1, "" }})
+	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 1, "" }})
 	connection := &connectionAgent{Agent: server, owner: "connection"}
 	response, err := connection.Extension(browser.Extension, request)
 	require.NoError(t, err)
@@ -334,7 +334,7 @@ func TestBrowserProtocolErrorsDoNotReflectRequestContents(t *testing.T) {
 // TestAgentCloseCancelsPendingBrowserAuthorization checks cancellation of a pending callback.
 func TestAgentCloseCancelsPendingBrowserAuthorization(t *testing.T) {
 	started := make(chan struct{})
-	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64) (uint64, string) {
+	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64, _ string) (uint64, string) {
 		close(started)
 		<-ctx.Done()
 		return 0, browser.CodeAuthorizationCancelled
@@ -386,7 +386,7 @@ func TestAgentCloseRejectsLateConsentAndRequiresFreshConsent(t *testing.T) {
 	started := make(chan uint64, 1)
 	allow := make(chan struct{})
 	var calls atomic.Int32
-	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64) (uint64, string) {
+	server := NewGUI(GUICallbacks{AuthorizeBrowser: func(_ context.Context, previous uint64, _ string) (uint64, string) {
 		if calls.Add(1) == 1 {
 			started <- previous
 			<-allow

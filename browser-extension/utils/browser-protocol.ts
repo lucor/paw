@@ -98,12 +98,42 @@ export const PROTOCOL_ERROR_CODES = [
 export type ProtocolErrorCode = (typeof PROTOCOL_ERROR_CODES)[number];
 
 /**
- * AuthorizeRequest represents an authorization request with no parameters.
+ * AuthorizeRequest carries only the optional browser label for the consent dialog.
  */
 export type AuthorizeRequest = {
   action: typeof ACTION_AUTHORIZE;
-  params: Record<string, never>;
+  params: {
+    browser_name?: BrowserName;
+  };
 };
+
+// DEFAULT_BROWSER_NAME labels requests where browser identification is unavailable.
+export const DEFAULT_BROWSER_NAME = "Browser";
+
+// CHROMIUM_BROWSER_NAME labels requests that identify only the Chromium family.
+export const CHROMIUM_BROWSER_NAME = "Chromium-based browser";
+
+// BROWSER_PRODUCT_NAMES lists the recognized products in client hint priority order.
+export const BROWSER_PRODUCT_NAMES = [
+  "Microsoft Edge",
+  "Google Chrome",
+  "Firefox",
+] as const;
+
+// BrowserName is a display label accepted by Paw's Go protocol.
+export type BrowserName =
+  | (typeof BROWSER_PRODUCT_NAMES)[number]
+  | typeof CHROMIUM_BROWSER_NAME
+  | typeof DEFAULT_BROWSER_NAME;
+
+// isBrowserName checks the display labels accepted by Paw's Go protocol.
+export function isBrowserName(value: unknown): value is BrowserName {
+  return (
+    BROWSER_PRODUCT_NAMES.some((name) => name === value) ||
+    value === CHROMIUM_BROWSER_NAME ||
+    value === DEFAULT_BROWSER_NAME
+  );
+}
 
 /**
  * SearchRequest represents a search request with optional text and page URL
@@ -485,7 +515,13 @@ export function validateRequest(value: unknown): value is BrowserRequest {
     return false;
   }
   if (value.action === ACTION_AUTHORIZE) {
-    return Object.keys(value.params).length === 0;
+    return (
+      hasOnlyKeys(value.params, [
+        "browser_name",
+      ]) &&
+      (!("browser_name" in value.params) ||
+        isBrowserName(value.params.browser_name))
+    );
   }
   if (value.action === ACTION_LOGIN_SEARCH) {
     return (

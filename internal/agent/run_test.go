@@ -115,10 +115,12 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	store := newAgentTestStorage(t)
 	var consents atomic.Int32
+	names := make(chan string, 2)
 	var guiGeneration atomic.Uint64
 	guiGeneration.Store(1)
 	serverAgent := NewGUI(GUICallbacks{
-		AuthorizeBrowser: func(_ context.Context, previous uint64) (uint64, string) {
+		AuthorizeBrowser: func(_ context.Context, previous uint64, name string) (uint64, string) {
+			names <- name
 			if previous == 0 {
 				consents.Add(1)
 			}
@@ -171,13 +173,22 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	browserClient, err := NewBrowserClient(store.SocketPawPath())
 	require.NoError(t, err)
 	defer browserClient.Close()
-	for range 2 {
-		payload, err := browserClient.BrowserRequest(mustBrowserRequest(t))
+	invalid, err := browserClient.BrowserRequest([]byte(`{"action":"session.authorize","params":{"browser_name":"Unknown Browser"}}`))
+	require.NoError(t, err)
+	invalidResponse, err := browser.DecodeResponse(invalid)
+	require.NoError(t, err)
+	require.Equal(t, browser.CodeInvalidRequest, invalidResponse.Error.Code)
+	require.Empty(t, names)
+	require.Zero(t, consents.Load())
+	for _, name := range []string{"Firefox", "Microsoft Edge"} {
+		request := []byte(`{"action":"session.authorize","params":{"browser_name":"` + name + `"}}`)
+		payload, err := browserClient.BrowserRequest(request)
 		require.NoError(t, err)
 		response, err := browser.DecodeResponse(payload)
 		require.NoError(t, err)
 		require.Nil(t, response.Error)
 		require.True(t, response.Result.Authorized)
+		require.Equal(t, name, <-names)
 	}
 	require.EqualValues(t, 1, consents.Load())
 
@@ -194,6 +205,7 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	require.EqualValues(t, 1, consents.Load())
 	_, err = control.Extension(browser.Extension, mustBrowserRequest(t))
 	require.NoError(t, err)
+	require.Equal(t, browser.DefaultBrowserName, <-names)
 	payload, err = control.Extension(browser.Extension, search)
 	require.NoError(t, err)
 	response, err = browser.DecodeResponse(payload)
@@ -236,7 +248,7 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 	store := newAgentTestStorage(t)
 	callbackStarted := make(chan struct{}, 1)
 	var callbackCalls atomic.Int32
-	serverAgent := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64) (uint64, string) {
+	serverAgent := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64, _ string) (uint64, string) {
 		callbackCalls.Add(1)
 		callbackStarted <- struct{}{}
 		<-ctx.Done()

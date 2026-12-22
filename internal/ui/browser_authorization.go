@@ -8,11 +8,15 @@ import (
 	"errors"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/model"
 )
+
+// browserConsentMessageWidth gives the consent copy room to wrap in a compact dialog.
+const browserConsentMessageWidth = 316
 
 // browserConsent holds one dialog and a buffered result channel. The buffer lets
 // the Fyne thread send a result without waiting for the agent.
@@ -31,9 +35,9 @@ type browserConsentResult struct {
 // authorizeBrowserForAgent sends the synchronous agent request to the Fyne
 // thread and waits for a result. The context limits how long the agent waits
 // for the GUI.
-func (a *app) authorizeBrowserForAgent(ctx context.Context, generation uint64) (uint64, string) {
+func (a *app) authorizeBrowserForAgent(ctx context.Context, generation uint64, browserName string) (uint64, string) {
 	request := &browserConsent{done: make(chan browserConsentResult, 1)}
-	fyne.Do(func() { a.beginBrowserConsent(ctx, request, generation) })
+	fyne.Do(func() { a.beginBrowserConsent(ctx, request, generation, browserName) })
 	select {
 	case result := <-request.done:
 		return result.generation, result.code
@@ -54,7 +58,7 @@ func browserContextCode(ctx context.Context) string {
 }
 
 // beginBrowserConsent runs on the Fyne thread and checks current vault state.
-func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, generation uint64) {
+func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, generation uint64, browserName string) {
 	if ctx.Err() != nil {
 		request.done <- browserConsentResult{code: browserContextCode(ctx)}
 		return
@@ -87,14 +91,18 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 		return
 	}
 
-	request.dialog = dialog.NewConfirm(
-		"Browser integration",
-		"Allow this browser connection to access logins in unlocked vaults with browser integration enabled?",
+	message := newText(browserName+" wants to connect to Paw.\n\nAllow access to logins in unlocked vaults with browser integration enabled?", bodyStyle)
+	// Resize the label first so its minimum height accounts for line wrapping.
+	message.Resize(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height))
+	content := container.NewGridWrap(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height), message)
+	request.dialog = dialog.NewCustomConfirm(
+		"Browser authorization",
+		"Allow",
+		"Deny",
+		content,
 		func(allowed bool) { a.resolveBrowserConsent(ctx, request, allowed) },
 		a.win,
 	)
-	request.dialog.SetConfirmText("Allow")
-	request.dialog.SetDismissText("Deny")
 	a.browserConsent = request
 	request.escape = &desktop.CustomShortcut{KeyName: fyne.KeyEscape}
 	a.win.Canvas().AddShortcut(request.escape, func(fyne.Shortcut) {

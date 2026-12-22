@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type { BrowserIdentification } from "./browser-name.ts";
 import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
@@ -91,7 +92,11 @@ export class AuthorizationSession {
   private attempt = 0;
   private pending = new Map<string, Promise<void>>();
 
-  constructor(private readonly createClient: () => NativeMessagingClient) {}
+  // constructor accepts the best-effort label source for new authorization requests.
+  constructor(
+    private readonly createClient: () => NativeMessagingClient,
+    private readonly browserIdentification?: BrowserIdentification,
+  ) {}
 
   /**
    * getState returns the current session state and reconciles remote closure.
@@ -352,7 +357,9 @@ export class AuthorizationSession {
     };
   }
 
+  // runAuthorization opens a native connection and asks Paw for consent.
   private async runAuthorization(attempt: number): Promise<SessionState> {
+    const browserName = this.browserIdentification?.name;
     let client: NativeMessagingClient;
     try {
       client = this.createClient();
@@ -367,7 +374,12 @@ export class AuthorizationSession {
     try {
       const response = await client.request({
         action: ACTION_AUTHORIZE,
-        params: {},
+        params:
+          browserName === undefined
+            ? {}
+            : {
+                browser_name: browserName,
+              },
       });
       if (this.attempt !== attempt) {
         return this.state;

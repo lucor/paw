@@ -416,7 +416,7 @@ func TestBrowserAuthorizationPromptsAndDenyCompletesRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		generation, code := application.authorizeBrowserForAgent(ctx, 0, browser.DefaultBrowserName)
 		result <- browserConsentResult{generation: generation, code: code}
 	}()
 	fyne.DoAndWait(func() {})
@@ -454,7 +454,7 @@ func TestBrowserAuthorizationIgnoresLateAllowAfterDenial(t *testing.T) {
 	defer cancel()
 	result := make(chan browserConsentResult, 1)
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		generation, code := application.authorizeBrowserForAgent(ctx, 0, browser.DefaultBrowserName)
 		result <- browserConsentResult{generation: generation, code: code}
 	}()
 	waitForBrowserConsent(t, application)
@@ -624,7 +624,7 @@ func TestBrowserAuthorizationSurvivesLockingOneOfTwoUnlockedVaults(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(ctx, authorized.generation)
+		generation, code := application.authorizeBrowserForAgent(ctx, authorized.generation, browser.DefaultBrowserName)
 		reused <- browserConsentResult{generation: generation, code: code}
 	}()
 	response := <-reused
@@ -641,7 +641,7 @@ func TestBrowserAuthorizationCancellationTimeoutAndOverlap(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancelled := make(chan browserConsentResult, 1)
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(cancelCtx, 0)
+		generation, code := application.authorizeBrowserForAgent(cancelCtx, 0, browser.DefaultBrowserName)
 		cancelled <- browserConsentResult{generation: generation, code: code}
 	}()
 	waitForBrowserConsent(t, application)
@@ -658,7 +658,7 @@ func TestBrowserAuthorizationCancellationTimeoutAndOverlap(t *testing.T) {
 	timeoutCtx := newBrowserDeadlineContext()
 	timedOut := make(chan browserConsentResult, 1)
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(timeoutCtx, 0)
+		generation, code := application.authorizeBrowserForAgent(timeoutCtx, 0, browser.DefaultBrowserName)
 		timedOut <- browserConsentResult{generation: generation, code: code}
 	}()
 	waitForBrowserConsent(t, application)
@@ -691,7 +691,7 @@ func TestBrowserAuthorizationIgnoresLateAllowAfterGenerationInvalidation(t *test
 	defer cancel()
 	result := make(chan browserConsentResult, 1)
 	go func() {
-		generation, code := application.authorizeBrowserForAgent(ctx, 0)
+		generation, code := application.authorizeBrowserForAgent(ctx, 0, browser.DefaultBrowserName)
 		result <- browserConsentResult{generation: generation, code: code}
 	}()
 	waitForBrowserConsent(t, application)
@@ -784,7 +784,7 @@ func startBrowserAuthorizationGeneration(t *testing.T, application *app, generat
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	t.Cleanup(cancel)
 	go func() {
-		resultGeneration, code := application.authorizeBrowserForAgent(ctx, generation)
+		resultGeneration, code := application.authorizeBrowserForAgent(ctx, generation, browser.DefaultBrowserName)
 		result <- browserConsentResult{generation: resultGeneration, code: code}
 	}()
 	fyne.DoAndWait(func() {})

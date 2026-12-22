@@ -517,7 +517,7 @@ func TestMakeAppWindowCloseStopsBrowserAuthorization(t *testing.T) {
 		window.Close()
 	})
 
-	generation, code := authorizeBrowser(context.Background(), 0)
+	generation, code := authorizeBrowser(context.Background(), 0, browser.DefaultBrowserName)
 	require.Zero(t, generation)
 	require.Equal(t, browser.CodeIntegrationUnavailable, code)
 }

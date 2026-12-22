@@ -13,8 +13,8 @@ import (
 
 // BrowserAuthorize checks an existing GUI generation or asks for consent.
 // A zero generation requires consent. The callback runs without the agent lock
-// and must run GUI reads and dialogs on the Fyne thread.
-type BrowserAuthorize func(ctx context.Context, generation uint64) (uint64, string)
+// and must run GUI reads and dialogs on the Fyne thread. The name is display only.
+type BrowserAuthorize func(ctx context.Context, generation uint64, browserName string) (uint64, string)
 
 // BrowserSearch checks the GUI generation and searches on the Fyne thread.
 // It does not ask for consent.
@@ -34,7 +34,8 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
 	case request.Action == browser.ActionAuthorize && c.callbacks.AuthorizeBrowser != nil:
-		code = c.authorizeBrowserConnection()
+		params, _ := browser.DecodeAuthorizeParams(request)
+		code = c.authorizeBrowserConnection(params.BrowserName)
 	case request.Action == browser.ActionLoginSearch && c.callbacks.SearchBrowser != nil:
 		params, _ := browser.DecodeSearchParams(request)
 		result, searchCode, searchErr := c.searchBrowserConnection(params)
@@ -131,7 +132,7 @@ func (c *connectionAgent) browserRequestCurrent(epoch context.Context) bool {
 // authorizeBrowserConnection reads consent and its epoch under the mutex. The
 // GUI callback runs without the mutex so a dialog cannot block agent cleanup.
 // It checks cancellation before recording a successful result.
-func (c *connectionAgent) authorizeBrowserConnection() string {
+func (c *connectionAgent) authorizeBrowserConnection(browserName string) string {
 	c.mu.Lock()
 	if c.browserShutdown {
 		c.mu.Unlock()
@@ -152,7 +153,7 @@ func (c *connectionAgent) authorizeBrowserConnection() string {
 	// reply from authorizing another connection.
 	ctx, cancel := context.WithTimeout(epoch, browser.ConfirmationTimeout)
 	defer cancel()
-	guiGeneration, code := c.callbacks.AuthorizeBrowser(ctx, previous)
+	guiGeneration, code := c.callbacks.AuthorizeBrowser(ctx, previous, browserName)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

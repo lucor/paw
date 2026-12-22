@@ -50,7 +50,8 @@ func TestCLIProcessHelper(t *testing.T) {
 				os.Exit(cli.ExitCodeApplicationError)
 			}
 			serverAgent := agent.NewGUI(agent.GUICallbacks{
-				AuthorizeBrowser: func(_ context.Context, _ uint64) (uint64, string) {
+				// AuthorizeBrowser grants consent for the native host fixture.
+				AuthorizeBrowser: func(_ context.Context, _ uint64, _ string) (uint64, string) {
 					return 1, ""
 				},
 				SearchBrowser: func(_ context.Context, _ uint64, params browser.SearchParams) (browser.SearchResult, string) {
