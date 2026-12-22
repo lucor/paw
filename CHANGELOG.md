@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- ui: refine the light and dark themes for controls, status colors, and password strength.
+
 ### Fixed
 
 - fix(ui): show website favicons at a consistent size in lists and login details.

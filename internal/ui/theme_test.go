@@ -4,7 +4,9 @@
 package ui
 
 import (
+	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"testing"
 
@@ -20,6 +22,7 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// TestPawThemeSemanticColors checks the light and dark palette roles.
 func TestPawThemeSemanticColors(t *testing.T) {
 	cases := []struct {
 		name  fyne.ThemeColorName
@@ -28,10 +31,47 @@ func TestPawThemeSemanticColors(t *testing.T) {
 	}{
 		{theme.ColorNameForeground, color.NRGBA{R: 0x25, G: 0x28, B: 0x2E, A: 0xFF}, color.NRGBA{R: 0xF1, G: 0xF2, B: 0xF4, A: 0xFF}},
 		{theme.ColorNameDisabled, color.NRGBA{R: 0x68, G: 0x70, B: 0x7A, A: 0xFF}, color.NRGBA{R: 0xA9, G: 0xAD, B: 0xB5, A: 0xFF}},
-		{theme.ColorNamePlaceHolder, color.NRGBA{R: 0x73, G: 0x7A, B: 0x84, A: 0xFF}, color.NRGBA{R: 0x92, G: 0x98, B: 0xA3, A: 0xFF}},
+		{
+			name:  theme.ColorNamePlaceHolder,
+			light: pawTint(0x6B, 0x72, 0x7D, 0xFF),
+			dark:  pawTint(0x92, 0x98, 0xA3, 0xFF),
+		},
 		{theme.ColorNameInputBorder, color.NRGBA{R: 0x85, G: 0x8B, B: 0x95, A: 0xFF}, color.NRGBA{R: 0x76, G: 0x7D, B: 0x89, A: 0xFF}},
-		{theme.ColorNameDisabledButton, color.NRGBA{R: 0xE6, G: 0xE9, B: 0xED, A: 0xFF}, color.NRGBA{R: 0x33, G: 0x36, B: 0x3D, A: 0xFF}},
-		{theme.ColorNameError, color.NRGBA{R: 0xB4, G: 0x23, B: 0x18, A: 0xFF}, color.NRGBA{R: 0xFF, G: 0x85, B: 0x85, A: 0xFF}},
+		{
+			name:  theme.ColorNameBackground,
+			light: pawTint(0xFF, 0xFF, 0xFF, 0xFF),
+			dark:  pawTint(0x10, 0x12, 0x16, 0xFF),
+		},
+		{
+			name:  theme.ColorNameDisabledButton,
+			light: pawTint(0xF0, 0xF4, 0xF9, 0xFF),
+			dark:  pawTint(0x29, 0x2D, 0x34, 0xFF),
+		},
+		{
+			name:  theme.ColorNamePrimary,
+			light: pawTint(0x5A, 0x99, 0xD4, 0xFF),
+			dark:  pawTint(0xB4, 0xDA, 0xFE, 0xFF),
+		},
+		{
+			name:  theme.ColorNameError,
+			light: pawTint(0xC6, 0x28, 0x28, 0xFF),
+			dark:  pawTint(0xEF, 0x53, 0x50, 0xFF),
+		},
+		{
+			name:  theme.ColorNameWarning,
+			light: pawTint(0xCB, 0x4B, 0x00, 0xFF),
+			dark:  pawTint(0xFF, 0xA7, 0x26, 0xFF),
+		},
+		{
+			name:  theme.ColorNameSuccess,
+			light: pawTint(0x29, 0x7A, 0x2D, 0xFF),
+			dark:  pawTint(0x81, 0xC7, 0x84, 0xFF),
+		},
+		{
+			name:  theme.ColorNameHyperlink,
+			light: pawTint(0x32, 0x66, 0x9F, 0xFF),
+			dark:  pawTint(0x9A, 0xCB, 0xFF, 0xFF),
+		},
 	}
 	pawTheme := newPawTheme()
 	for _, item := range cases {
@@ -61,11 +101,12 @@ func TestPawThemeSharedSizes(t *testing.T) {
 	require.Equal(t, pawTheme.Theme.Size(theme.SizeNameInputBorder), pawTheme.Size(theme.SizeNameInputBorder))
 }
 
+// TestPawThemeDelegatesUnspecifiedColors checks roles supplied by Fyne.
 func TestPawThemeDelegatesUnspecifiedColors(t *testing.T) {
 	base := theme.DefaultTheme()
 	pawTheme := newPawTheme()
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		for _, name := range []fyne.ThemeColorName{theme.ColorNameBackground, theme.ColorNamePrimary, theme.ColorNameSeparator} {
+		for _, name := range []fyne.ThemeColorName{theme.ColorNameShadow, theme.ColorNameSeparator} {
 			require.Equal(t, base.Color(name, variant), pawTheme.Color(name, variant), string(name))
 		}
 	}
@@ -90,18 +131,178 @@ func TestPawThemeInstallationAndAppearanceChanges(t *testing.T) {
 	require.Equal(t, color.NRGBA{R: 0xF1, G: 0xF2, B: 0xF4, A: 0xFF}, app.Settings().Theme().Color(theme.ColorNameForeground, theme.VariantDark))
 }
 
+// TestPawThemeTextAndControlContrast checks text and border contrast on Paw surfaces.
 func TestPawThemeTextAndControlContrast(t *testing.T) {
 	pawTheme := newPawTheme()
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		background := pawTheme.Theme.Color(theme.ColorNameBackground, variant)
-		inputBackground := pawTheme.Theme.Color(theme.ColorNameInputBackground, variant)
+		background := pawTheme.Color(theme.ColorNameBackground, variant)
+		inputBackground := pawTheme.Color(theme.ColorNameInputBackground, variant)
 		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameForeground, variant), background), 4.5, "foreground on background")
 		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameDisabled, variant), background), 4.5, "secondary text on background")
-		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameError, variant), background), 4.5, "error on background")
+		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameHyperlink, variant), background), 4.5, "link on background")
 		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameInputBorder, variant), inputBackground), 3.0, "input border")
-		// The approved light placeholder color is below 4.5:1 on Fyne's input surface.
-		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNamePlaceHolder, variant), inputBackground), 3.0, "placeholder on input background")
+		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNamePlaceHolder, variant), inputBackground), 4.5, "placeholder on input background")
+		disabledButton := pawTheme.Color(theme.ColorNameDisabledButton, variant)
+		require.GreaterOrEqual(t, contrastRatio(pawTheme.Color(theme.ColorNameDisabled, variant), disabledButton), 4.5, "disabled button text")
 	}
+}
+
+// TestPawThemeFocusContrast checks text readability on the shared focus overlay.
+func TestPawThemeFocusContrast(t *testing.T) {
+	test.NewTempApp(t)
+	pawTheme := newPawTheme()
+	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+		focus := pawTheme.Color(theme.ColorNameFocus, variant)
+		primary := pawTheme.Color(theme.ColorNamePrimary, variant)
+		focusedPrimary := compositeThemeColor(primary, focus)
+		hoveredPrimary := compositeThemeColor(primary, pawTheme.Color(theme.ColorNameHover, variant))
+		primaryText := pawTheme.Color(theme.ColorNameForegroundOnPrimary, variant)
+		require.Less(t, relativeLuminance(focusedPrimary), relativeLuminance(primary))
+		require.GreaterOrEqual(t, contrastRatio(primary, primaryText), 4.5, "primary text")
+		require.GreaterOrEqual(t, contrastRatio(hoveredPrimary, primaryText), 4.5, "hovered primary text")
+		require.GreaterOrEqual(t, contrastRatio(primary, hoveredPrimary), 1.05, "hover must change the fill")
+		require.GreaterOrEqual(t, contrastRatio(hoveredPrimary, focusedPrimary), 1.2, "hover and focus must be distinct")
+		require.GreaterOrEqual(t, contrastRatio(primary, pawTheme.Color(theme.ColorNameInputBackground, variant)), 3.0, "focused entry border")
+		require.GreaterOrEqual(t, contrastRatio(primary, focusedPrimary), 1.35, "focus must darken the primary fill")
+		require.GreaterOrEqual(t, contrastRatio(focusedPrimary, primaryText), 4.5, "focused primary text")
+
+		pressed := pawTheme.Color(theme.ColorNamePressed, variant)
+		require.GreaterOrEqual(t, contrastRatio(compositeThemeColor(focusedPrimary, pressed), primaryText), 4.5, "activated primary text")
+		badge := pawTheme.Color(pawColorNameSuccessBadgeForeground, variant)
+		require.Equal(t, pawTheme.Color(theme.ColorNameSuccess, variant), badge)
+		require.GreaterOrEqual(t, contrastRatio(badge, pawTheme.Color(pawColorNameSuccessBadgeBackground, variant)), 4.5, "success badge")
+		foreground := pawTheme.Color(theme.ColorNameForeground, variant)
+		selection := pawTheme.Color(theme.ColorNameSelection, variant)
+		for _, surface := range []fyne.ThemeColorName{theme.ColorNameButton, theme.ColorNameBackground, theme.ColorNameMenuBackground, theme.ColorNameInputBackground} {
+			base := pawTheme.Color(surface, variant)
+			require.GreaterOrEqual(t, contrastRatio(foreground, base), 4.5, "%s text", surface)
+			focused := compositeThemeColor(base, focus)
+			require.GreaterOrEqual(t, contrastRatio(foreground, compositeThemeColor(base, selection)), 4.5, "selected %s text", surface)
+			require.GreaterOrEqual(t, contrastRatio(foreground, focused), 4.5, "focused %s text", surface)
+		}
+	}
+}
+
+// TestPawThemeStatusContrast checks native message text and the matching button colors.
+func TestPawThemeStatusContrast(t *testing.T) {
+	fynetest.NewTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	for _, mode := range []string{model.ThemeLight, model.ThemeDark} {
+		for _, status := range []struct {
+			importance widget.Importance
+			fill       fyne.ThemeColorName
+			text       fyne.ThemeColorName
+		}{
+			{
+				importance: widget.DangerImportance,
+				fill:       theme.ColorNameError,
+				text:       theme.ColorNameForegroundOnError,
+			},
+			{
+				importance: widget.WarningImportance,
+				fill:       theme.ColorNameWarning,
+				text:       theme.ColorNameForegroundOnWarning,
+			},
+			{
+				importance: widget.SuccessImportance,
+				fill:       theme.ColorNameSuccess,
+				text:       theme.ColorNameForegroundOnSuccess,
+			},
+		} {
+			var message, background, fill, text, hover, focus, pressed color.Color
+			fyne.DoAndWait(func() {
+				installPawTheme(mode)
+				label := newText("Status", captionStyle)
+				label.Importance = status.importance
+				window.SetContent(label)
+				window.Resize(fyne.NewSize(180, 50))
+				for _, obj := range test.LaidOutObjects(label) {
+					if rendered, ok := obj.(*canvas.Text); ok && rendered.Text == label.Text {
+						message = rendered.Color
+						break
+					}
+				}
+				background = theme.Color(theme.ColorNameBackground)
+				fill = theme.Color(status.fill)
+				text = theme.Color(status.text)
+				hover = theme.Color(theme.ColorNameHover)
+				focus = theme.Color(theme.ColorNameFocus)
+				pressed = theme.Color(theme.ColorNamePressed)
+			})
+			for _, base := range []color.Color{fill, compositeThemeColor(fill, hover), compositeThemeColor(fill, focus)} {
+				require.GreaterOrEqual(t, contrastRatio(text, compositeThemeColor(base, pressed)), 4.5, "%s %s pressed", mode, status.fill)
+			}
+			require.Equal(t, fill, message, "%s %s label", mode, status.fill)
+			require.GreaterOrEqual(t, contrastRatio(message, background), 4.5, "%s %s message", mode, status.fill)
+			require.GreaterOrEqual(t, contrastRatio(text, fill), 4.5, "%s %s button", mode, status.fill)
+			require.GreaterOrEqual(t, contrastRatio(text, compositeThemeColor(fill, hover)), 4.5, "%s %s hover", mode, status.fill)
+			require.GreaterOrEqual(t, contrastRatio(text, compositeThemeColor(fill, focus)), 4.5, "%s %s focus", mode, status.fill)
+		}
+	}
+}
+
+// TestNoteEditorKeyboardFocusMakesSaveVisible checks the rendered Save button and its keyboard action.
+func TestNoteEditorKeyboardFocusMakesSaveVisible(t *testing.T) {
+	for _, appearance := range []string{model.ThemeLight, model.ThemeDark} {
+		t.Run(appearance, func(t *testing.T) {
+			item, err := model.NewNote("Example note", "Example content")
+			require.NoError(t, err)
+			_, store, vault, window := openFunctionalEditor(t, item)
+			fyne.DoAndWait(func() { installPawTheme(appearance) })
+			view := test.WindowContent(t, window)
+			save := test.FindButton(t, view, "Save")
+			var title *widget.Entry
+			fyne.DoAndWait(func() {
+				for _, object := range test.LaidOutObjects(view) {
+					if entry, ok := object.(*widget.Entry); ok && entry.Text == item.Title {
+						title = entry
+						break
+					}
+				}
+			})
+			require.NotNil(t, title)
+
+			var unfocused, forward, reverse, primary, label color.Color
+			var before, afterShiftTab, afterTab fyne.Focusable
+			fyne.DoAndWait(func() {
+				window.Resize(fyne.NewSize(520, 400))
+				title.SetText("Renamed example note")
+				c := window.Canvas()
+				c.Focus(title)
+				pos := fyne.CurrentApp().Driver().AbsolutePositionForObject(save)
+				// Sample the fill just inside the leading edge, away from the label.
+				x, y := int(pos.X+5), int(pos.Y+save.Size().Height/2)
+				unfocused = c.Capture().At(x, y)
+				c.FocusPrevious()
+				afterShiftTab = c.Focused()
+				reverse = c.Capture().At(x, y)
+				c.FocusPrevious()
+				before = c.Focused()
+				c.FocusNext()
+				afterTab = c.Focused()
+				forward = c.Capture().At(x, y)
+				primary = theme.Color(theme.ColorNamePrimary)
+				label = theme.Color(theme.ColorNameForegroundOnPrimary)
+			})
+			require.Same(t, save, afterShiftTab)
+			require.NotSame(t, save, before)
+			require.Same(t, save, afterTab)
+			require.Equal(t, color.NRGBAModel.Convert(primary), color.NRGBAModel.Convert(unfocused), "unfocused Save retains its primary fill")
+			require.Equal(t, reverse, forward, "both directions render the same focus state")
+			require.GreaterOrEqual(t, contrastRatio(unfocused, forward), 1.35, "focus must visibly change the rendered fill")
+			require.GreaterOrEqual(t, contrastRatio(label, forward), 4.5, "Save text remains readable")
+			fyne.DoAndWait(func() { window.Canvas().Focused().TypedKey(&fyne.KeyEvent{Name: fyne.KeySpace}) })
+			require.Equal(t, "Renamed example note", loadFunctionalItem(t, store, vault, item.ID).Title)
+		})
+	}
+}
+
+// compositeThemeColor applies a translucent theme color to the surface underneath it.
+func compositeThemeColor(surface, overlay color.Color) color.Color {
+	pixel := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	pixel.Set(0, 0, surface)
+	draw.Draw(pixel, pixel.Bounds(), image.NewUniform(overlay), image.Point{}, draw.Over)
+	return pixel.At(0, 0)
 }
 
 func contrastRatio(first, second color.Color) float64 {

@@ -12,6 +12,11 @@ import (
 )
 
 const (
+	// pawColorNameFair marks the yellow midpoint of the password scale.
+	pawColorNameFair fyne.ThemeColorName = "pawFair"
+	// pawColorNameVeryStrong distinguishes the highest score from ordinary success.
+	pawColorNameVeryStrong fyne.ThemeColorName = "pawVeryStrong"
+
 	pawColorNameFaviconBackground      fyne.ThemeColorName = "pawFaviconBackground"
 	pawColorNameSuccessBadgeBackground fyne.ThemeColorName = "pawSuccessBadgeBackground"
 	pawColorNameSuccessBadgeForeground fyne.ThemeColorName = "pawSuccessBadgeForeground"
@@ -29,14 +34,14 @@ const (
 	pawSizeNameDetailIconArea fyne.ThemeSizeName = "pawDetailIconArea"
 )
 
-// pawTheme preserves Fyne defaults and overrides Paw's shared semantic colors.
+// pawTheme applies Paw's pastel palette and shared sizes to native Fyne controls.
 type pawTheme struct {
 	fyne.Theme
 	variant       fyne.ThemeVariant
 	variantPinned bool
 }
 
-// newPawTheme returns Paw's minimal semantic color theme.
+// newPawTheme inherits Fyne defaults for roles outside Paw's palette.
 func newPawTheme() *pawTheme {
 	return &pawTheme{Theme: theme.DefaultTheme()}
 }
@@ -59,14 +64,9 @@ func (t *pawTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) co
 	switch name {
 	case pawColorNameSuccessBadgeBackground:
 		if dark {
-			return color.NRGBA{R: 0x17, G: 0x3A, B: 0x28, A: 0xFF}
+			return pawTint(0x1C, 0x37, 0x20, 0xFF)
 		}
-		return color.NRGBA{R: 0xDC, G: 0xFC, B: 0xE7, A: 0xFF}
-	case pawColorNameSuccessBadgeForeground:
-		if dark {
-			return color.NRGBA{R: 0x86, G: 0xEF, B: 0xAC, A: 0xFF}
-		}
-		return color.NRGBA{R: 0x15, G: 0x80, B: 0x3D, A: 0xFF}
+		return pawTint(0xE4, 0xF6, 0xE5, 0xFF)
 	case pawColorNameInfoBadgeBackground:
 		if dark {
 			return color.NRGBA{R: 0x1E, G: 0x35, B: 0x5B, A: 0xFF}
@@ -89,6 +89,54 @@ func (t *pawTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) co
 		return color.NRGBA{R: 0x37, G: 0x41, B: 0x51, A: 0xFF}
 	}
 	switch name {
+	case theme.ColorNameBackground:
+		if dark {
+			return pawTint(0x10, 0x12, 0x16, 0xFF)
+		}
+		return pawTint(0xFF, 0xFF, 0xFF, 0xFF)
+	case theme.ColorNameInputBackground, theme.ColorNameMenuBackground:
+		if dark {
+			return pawTint(0x20, 0x23, 0x29, 0xFF)
+		}
+		return pawTint(0xFF, 0xFF, 0xFF, 0xFF)
+	case theme.ColorNameButton:
+		if dark {
+			return pawTint(0x30, 0x36, 0x40, 0xFF)
+		}
+		return pawTint(0xE7, 0xEF, 0xFA, 0xFF)
+	case theme.ColorNamePrimary:
+		// Fyne also uses primary for focused entry borders, which need contrast on white.
+		if dark {
+			return pawTint(0xB4, 0xDA, 0xFE, 0xFF)
+		}
+		return pawTint(0x5A, 0x99, 0xD4, 0xFF)
+	case theme.ColorNameForegroundOnPrimary:
+		if dark {
+			return pawTint(0x09, 0x20, 0x39, 0xFF)
+		}
+		return pawTint(0x01, 0x09, 0x13, 0xFF)
+	case theme.ColorNameFocus:
+		// A neutral overlay preserves status hues because Fyne shares it across buttons.
+		if dark {
+			return pawTint(0x77, 0x77, 0x77, 0x76)
+		}
+		return pawTint(0x00, 0x00, 0x00, 0x2B)
+	case theme.ColorNameSelection:
+		if dark {
+			return pawTint(0x7A, 0xB7, 0xFF, 0x55)
+		}
+		return pawTint(0x6B, 0xAF, 0xFD, 0x55)
+	case theme.ColorNameHover:
+		if dark {
+			return pawTint(0xFF, 0xFF, 0xFF, 0x24)
+		}
+		return pawTint(0x00, 0x00, 0x00, 0x11)
+	case theme.ColorNamePressed:
+		if dark {
+			return pawTint(0xFF, 0xFF, 0xFF, 0x40)
+		}
+		// Avoid darkening the already focused primary below readable contrast.
+		return pawTint(0x79, 0x79, 0x79, 0x30)
 	case theme.ColorNameForeground:
 		if dark {
 			return color.NRGBA{R: 0xF1, G: 0xF2, B: 0xF4, A: 0xFF}
@@ -103,7 +151,7 @@ func (t *pawTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) co
 		if dark {
 			return color.NRGBA{R: 0x92, G: 0x98, B: 0xA3, A: 0xFF}
 		}
-		return color.NRGBA{R: 0x73, G: 0x7A, B: 0x84, A: 0xFF}
+		return pawTint(0x6B, 0x72, 0x7D, 0xFF)
 	case theme.ColorNameInputBorder:
 		if dark {
 			return color.NRGBA{R: 0x76, G: 0x7D, B: 0x89, A: 0xFF}
@@ -111,16 +159,58 @@ func (t *pawTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) co
 		return color.NRGBA{R: 0x85, G: 0x8B, B: 0x95, A: 0xFF}
 	case theme.ColorNameDisabledButton:
 		if dark {
-			return color.NRGBA{R: 0x33, G: 0x36, B: 0x3D, A: 0xFF}
+			return pawTint(0x29, 0x2D, 0x34, 0xFF)
 		}
-		return color.NRGBA{R: 0xE6, G: 0xE9, B: 0xED, A: 0xFF}
+		return pawTint(0xF0, 0xF4, 0xF9, 0xFF)
+	// Fyne uses status colors for both label text and button fills.
 	case theme.ColorNameError:
 		if dark {
-			return color.NRGBA{R: 0xFF, G: 0x85, B: 0x85, A: 0xFF}
+			return pawTint(0xEF, 0x53, 0x50, 0xFF)
 		}
-		return color.NRGBA{R: 0xB4, G: 0x23, B: 0x18, A: 0xFF}
+		return pawTint(0xC6, 0x28, 0x28, 0xFF)
+	case theme.ColorNameForegroundOnError:
+		if dark {
+			// The dark theme's red needs darker lettering under the focus overlay.
+			return pawTint(0x09, 0x09, 0x09, 0xFF)
+		}
+		return t.Theme.Color(name, variant)
+	case theme.ColorNameWarning:
+		if dark {
+			return pawTint(0xFF, 0xA7, 0x26, 0xFF)
+		}
+		return pawTint(0xCB, 0x4B, 0x00, 0xFF)
+	case theme.ColorNameSuccess, pawColorNameSuccessBadgeForeground:
+		if dark {
+			return pawTint(0x81, 0xC7, 0x84, 0xFF)
+		}
+		return pawTint(0x29, 0x7A, 0x2D, 0xFF)
+	case pawColorNameFair:
+		if dark {
+			return pawTint(0xFF, 0xD5, 0x4F, 0xFF)
+		}
+		return pawTint(0xAB, 0x90, 0x00, 0xFF)
+	case pawColorNameVeryStrong:
+		if dark {
+			return pawTint(0x4C, 0xAF, 0x50, 0xFF)
+		}
+		return pawTint(0x1B, 0x5E, 0x20, 0xFF)
+	case theme.ColorNameHyperlink:
+		if dark {
+			return pawTint(0x9A, 0xCB, 0xFF, 0xFF)
+		}
+		return pawTint(0x32, 0x66, 0x9F, 0xFF)
 	default:
 		return t.Theme.Color(name, variant)
+	}
+}
+
+// pawTint builds a palette color with unpremultiplied channels for Fyne's overlays.
+func pawTint(red, green, blue, alpha uint8) color.NRGBA {
+	return color.NRGBA{
+		R: red,
+		G: green,
+		B: blue,
+		A: alpha,
 	}
 }
 
@@ -168,14 +258,16 @@ func pawColor(name fyne.ThemeColorName) color.Color {
 	return newPawTheme().Color(name, theme.VariantLight)
 }
 
-// passwordStrengthColor returns the fixed color for a score in the active theme.
-func passwordStrengthColor(score int, variant fyne.ThemeVariant) color.Color {
-	light := [...]color.NRGBA{{R: 198, G: 40, B: 40, A: 255}, {R: 217, G: 95, B: 2, A: 255}, {R: 184, G: 134, B: 0, A: 255}, {R: 56, G: 142, B: 60, A: 255}, {R: 27, G: 94, B: 32, A: 255}}
-	dark := [...]color.NRGBA{{R: 239, G: 83, B: 80, A: 255}, {R: 255, G: 167, B: 38, A: 255}, {R: 255, G: 213, B: 79, A: 255}, {R: 129, G: 199, B: 132, A: 255}, {R: 76, G: 175, B: 80, A: 255}}
-	if variant != theme.VariantLight {
-		return dark[score]
+// passwordStrengthColor uses Paw's selected appearance even when it differs from the system.
+func passwordStrengthColor(score int) color.Color {
+	roles := [...]fyne.ThemeColorName{
+		theme.ColorNameError,
+		theme.ColorNameWarning,
+		pawColorNameFair,
+		theme.ColorNameSuccess,
+		pawColorNameVeryStrong,
 	}
-	return light[score]
+	return pawColor(roles[score])
 }
 
 // textStyle defines one typography role using native Fyne theme values.

@@ -113,7 +113,7 @@ func (r *passwordStrengthRenderer) Refresh() {
 	for index, segment := range i.segments {
 		segment.FillColor = inactive
 		if i.set && index <= i.score {
-			segment.FillColor = passwordStrengthColor(i.score, variant)
+			segment.FillColor = passwordStrengthColor(i.score)
 		}
 		segment.Refresh()
 	}

@@ -4,76 +4,117 @@
 package ui
 
 import (
+	"image/color"
 	"testing"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
 )
 
+// TestPasswordStrengthSegmentsAndTheme checks score colors and geometry across appearance changes.
 func TestPasswordStrengthSegmentsAndTheme(t *testing.T) {
-	app := test.NewTempApp(t)
-	i := NewPasswordStrengthIndicator()
-	require.False(t, i.Visible())
-	window := test.NewTempWindow(t, i)
-	window.Resize(fyne.NewSize(320, 40))
-	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	var indicator *PasswordStrengthIndicator
+	var visible bool
+	fyne.DoAndWait(func() {
+		indicator = NewPasswordStrengthIndicator()
+		visible = indicator.Visible()
+		window.SetContent(indicator)
+		window.Resize(fyne.NewSize(320, 40))
+	})
+	require.False(t, visible)
+	roles := [...]fyne.ThemeColorName{
+		theme.ColorNameError,
+		theme.ColorNameWarning,
+		pawColorNameFair,
+		theme.ColorNameSuccess,
+		pawColorNameVeryStrong,
+	}
+	for _, mode := range []string{model.ThemeLight, model.ThemeDark} {
+		fyne.DoAndWait(func() { installPawTheme(mode) })
 		var segmentSize fyne.Size
 		var labelPosition fyne.Position
 		for score, label := range []string{"Very weak", "Weak", "Fair", "Strong", "Very strong"} {
-			i.SetScore(score)
-			i.Refresh()
-			require.True(t, i.Visible())
-			require.Equal(t, label, i.label.Text)
+			var actual string
+			var position fyne.Position
+			var sizes [5]fyne.Size
+			var fills [5]color.Color
+			var active, inactive, background color.Color
+			fyne.DoAndWait(func() {
+				indicator.SetScore(score)
+				indicator.Refresh()
+				visible = indicator.Visible()
+				actual = indicator.label.Text
+				position = indicator.label.Position()
+				active = theme.Color(roles[score])
+				inactive = theme.Color(theme.ColorNameInputBorder)
+				background = theme.Color(theme.ColorNameBackground)
+				for index, segment := range indicator.segments {
+					sizes[index] = segment.Size()
+					fills[index] = segment.FillColor
+				}
+			})
+			require.True(t, visible)
+			require.Equal(t, label, actual)
+			require.GreaterOrEqual(t, contrastRatio(active, background), 3.0, label)
 			if score == 0 {
-				segmentSize = i.segments[0].Size()
-				labelPosition = i.label.Position()
-			} else {
-				require.Equal(t, segmentSize, i.segments[0].Size(), "label length must not resize the bar")
-				require.Equal(t, labelPosition, i.label.Position(), "label length must not move the text")
+				segmentSize = sizes[0]
+				labelPosition = position
 			}
-			for index, segment := range i.segments {
-				require.Greater(t, segment.Size().Width, float32(20), "segments must expand to fill the row")
-				require.Equal(t, float32(6), segment.Size().Height)
+			require.Equal(t, segmentSize, sizes[0], "label length must not resize the bar")
+			require.Equal(t, labelPosition, position, "label length must not move the text")
+			for index, size := range sizes {
+				require.Greater(t, size.Width, float32(20))
+				require.Equal(t, float32(6), size.Height)
 				if index <= score {
-					require.Equal(t, passwordStrengthColor(score, app.Settings().ThemeVariant()), segment.FillColor)
+					require.Equal(t, active, fills[index])
 				} else {
-					require.Equal(t, i.Theme().Color(theme.ColorNameInputBorder, variant), segment.FillColor)
+					require.Equal(t, inactive, fills[index])
 				}
 			}
 		}
 	}
-	i.Clear()
-	require.False(t, i.Visible())
-	require.Empty(t, i.label.Text)
-	i.SetScore(0)
-	require.True(t, i.Visible())
+	var cleared string
+	var hidden bool
+	fyne.DoAndWait(func() {
+		indicator.Clear()
+		hidden = !indicator.Visible()
+		cleared = indicator.label.Text
+		indicator.SetScore(0)
+		visible = indicator.Visible()
+	})
+	require.True(t, hidden)
+	require.Empty(t, cleared)
+	require.True(t, visible)
 }
 
+// TestPasswordFieldHidesStrengthWhenEstimatorDisabled checks the disabled estimator setting.
 func TestPasswordFieldHidesStrengthWhenEstimatorDisabled(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	field := NewPasswordField(true)
-	test.NewTempWindow(t, field)
+	fynetest.NewTempWindow(t, field)
 	field.Entry.SetText("password")
 	require.False(t, field.strength.Visible())
 	require.Equal(t, "password", field.Entry.Text)
 }
 
+// TestCreateVaultUpdatesPasswordStrength checks feedback while creating a vault.
 func TestCreateVaultUpdatesPasswordStrength(t *testing.T) {
-	test.NewTempApp(t)
+	fynetest.NewTempApp(t)
 	view := NewCreateVault(CreateVaultOptions{
 		Back:   func() {},
 		Create: func(string, string, model.VaultAppearance, int) error { return nil },
 	})
-	window := test.NewTempWindow(t, view)
+	window := fynetest.NewTempWindow(t, view)
 	window.Resize(fyne.NewSize(440, 650))
 	// The hidden indicator remains accessible through the form's items.
 	var indicator *PasswordStrengthIndicator
-	for _, object := range test.LaidOutObjects(view) {
+	for _, object := range fynetest.LaidOutObjects(view) {
 		if form, ok := object.(*widget.Form); ok {
 			field := form.Items[1].Widget.(*PasswordField)
 			indicator = field.strength
