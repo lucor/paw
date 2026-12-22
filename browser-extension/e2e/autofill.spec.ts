@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FillStart } from "../utils/autofill-messages.ts";
 import type {
   CredentialField,
@@ -68,6 +68,9 @@ declare global {
       didClose?: boolean;
       success?: boolean;
       copied?: string;
+      truncated?: boolean;
+      lockedVaultIDs: string[];
+      unlockedVaultIDs: string[];
     };
     finish: (instanceId: string) => Promise<{
       status: boolean;
@@ -324,6 +327,10 @@ async function openProductionPopup(
     window.popupState = {
       commands: [],
       openedTabs: [],
+      lockedVaultIDs: [],
+      unlockedVaultIDs: [
+        "v",
+      ],
     };
     Object.defineProperty(navigator, "clipboard", {
       value: {
@@ -370,6 +377,19 @@ async function openProductionPopup(
                 },
           ) => {
             window.popupState.commands.push(message);
+            if (message.type === "vault.open") {
+              return window.popupState.success
+                ? {
+                    kind: "success",
+                    result: {
+                      opened: true,
+                    },
+                  }
+                : {
+                    kind: "failure",
+                    code: "application_busy",
+                  };
+            }
             if (message.type === "session.status")
               return {
                 status: "authorized",
@@ -385,9 +405,44 @@ async function openProductionPopup(
                       color: "none",
                       name: "Vault",
                     },
-                  ],
+                    {
+                      id: "work",
+                      icon: "vault",
+                      color: "none",
+                      name: "Work",
+                    },
+                    {
+                      id: "shared",
+                      icon: "vault",
+                      color: "none",
+                      name: "Shared",
+                    },
+                    {
+                      id: "long",
+                      icon: "house",
+                      color: "none",
+                      name: "Shared infrastructure accounts for the engineering department",
+                    },
+                  ]
+                    .filter(
+                      (vault) =>
+                        window.popupState.unlockedVaultIDs.includes(vault.id) ||
+                        window.popupState.lockedVaultIDs.includes(vault.id),
+                    )
+                    .map((vault) => ({
+                      ...vault,
+                      locked: window.popupState.lockedVaultIDs.includes(
+                        vault.id,
+                      ),
+                    })),
                   logins: [
                     login,
+                    {
+                      ...login,
+                      vault_id: "work",
+                      item_id: "work-match",
+                      title: "Work match",
+                    },
                     {
                       ...login,
                       item_id: "j",
@@ -413,13 +468,18 @@ async function openProductionPopup(
                           ]
                         : login.urls,
                     },
-                  ].filter((login) =>
-                    login.title
-                      .toLowerCase()
-                      .includes(message.params.query ?? ""),
+                  ].filter(
+                    (login) =>
+                      window.popupState.unlockedVaultIDs.includes(
+                        login.vault_id,
+                      ) &&
+                      (!message.params.vault_id ||
+                        login.vault_id === message.params.vault_id) &&
+                      login.title
+                        .toLowerCase()
+                        .includes(message.params.query ?? ""),
                   ),
-                  has_locked_vaults: false,
-                  truncated: false,
+                  truncated: window.popupState.truncated ?? false,
                   theme: "system",
                 },
               };
@@ -452,6 +512,446 @@ async function openProductionPopup(
   }, fixture);
   await page.goto("https://popup.example/popup.html");
 }
+
+test("production popup lists vault lock states and preserves an unlocked selection", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  const notice = page.locator("#locked-notice");
+  const selector = page.locator("#vault-trigger");
+  const menu = page.locator("#vault-menu");
+  const options = menu.locator("button");
+  const regularOptions = menu.locator(":scope > button");
+  const lockedGroup = menu.locator('[role="group"]');
+  const lockedOptions = lockedGroup.locator("button");
+  const personalOption = menu.locator('button[value="v"]');
+  const workOption = menu.locator('button[value="work"]');
+  const label = page.locator("#vault-label");
+  const search = page.locator("#search-input");
+  const logins = page.locator(".login-title");
+  const status = page.locator("#search-status");
+
+  // refresh supplies the current enabled vaults and waits for the new results.
+  async function refresh(
+    unlockedVaultIDs: string[],
+    lockedVaultIDs: string[],
+    query: string,
+    titles: string[],
+    emptyMessage = "No matching logins.",
+  ): Promise<void> {
+    await page.evaluate(
+      ({ unlockedVaultIDs, lockedVaultIDs }) => {
+        window.popupState.unlockedVaultIDs = unlockedVaultIDs;
+        window.popupState.lockedVaultIDs = lockedVaultIDs;
+      },
+      {
+        unlockedVaultIDs,
+        lockedVaultIDs,
+      },
+    );
+    await search.fill(query);
+    if (titles.length === 0) await expect(status).toHaveText(emptyMessage);
+    await expect(logins).toHaveText(titles);
+  }
+
+  await expect(label).toHaveText("Vault");
+  await expect(selector).toBeHidden();
+  await expect(lockedGroup).toHaveCount(0);
+  await expect(notice).toBeHidden();
+
+  const personal = [
+    "v",
+  ];
+  const work = [
+    "work",
+  ];
+  const both = [
+    ...personal,
+    ...work,
+  ];
+  await refresh(personal, work, "match", [
+    "Match",
+  ]);
+  await expect(label).toHaveText("All vaults");
+  await expect(selector).toBeVisible();
+  await expect(selector).toHaveJSProperty("value", "");
+  const before = await search.boundingBox();
+  await selector.press("Enter");
+  await expect(selector).toHaveAttribute("aria-expanded", "true");
+  await expect(regularOptions.first()).toBeFocused();
+  await expect(regularOptions.first()).toHaveAttribute("aria-checked", "true");
+  await expect(workOption.locator(".vault-lock")).toBeVisible();
+  expect(await search.boundingBox()).toEqual(before);
+  await expect(options).toHaveText([
+    "All vaults",
+    "Vault",
+    "Work",
+  ]);
+  await expect(regularOptions).toHaveText([
+    "All vaults",
+    "Vault",
+  ]);
+  await expect(lockedGroup).toHaveAccessibleName("Locked vaults");
+  await expect(lockedOptions).toHaveText([
+    "Work",
+  ]);
+  await expect(personalOption).toBeEnabled();
+  await expect(workOption).toBeEnabled();
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveText("Some vaults are locked.");
+
+  await page.keyboard.press("ArrowUp");
+  await expect(workOption).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(regularOptions.first()).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(workOption).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(selector).toBeFocused();
+  await expect(menu).toBeHidden();
+  await selector.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(personalOption).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(selector).toBeFocused();
+  await expect(menu).toBeHidden();
+  await expect(logins).toHaveText([
+    "Match",
+  ]);
+  await expect(selector).toHaveJSProperty("value", "v");
+  await expect(label).toHaveText("Vault");
+  await expect(label.locator("img:visible")).toHaveAttribute(
+    "src",
+    /\/paw\.png$/,
+  );
+  await expect(notice).toBeHidden();
+  await selector.click();
+  await expect(personalOption).toHaveAttribute("aria-checked", "true");
+  await workOption.click();
+  await expect(selector).toBeFocused();
+  await expect(page.locator("#copy-feedback")).toHaveText(
+    "Paw is busy. Try again.",
+  );
+  await expect(selector).toHaveJSProperty("value", "v");
+  await expect(search).toHaveValue("match");
+  await expect(logins).toHaveText([
+    "Match",
+  ]);
+  expect(await page.evaluate(() => window.popupState.didClose)).toBeFalsy();
+  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+    type: "vault.open",
+    params: {
+      vault_id: "work",
+    },
+  });
+  await refresh(
+    both,
+    [
+      "shared",
+    ],
+    "mat",
+    [
+      "Match",
+    ],
+  );
+  await expect(selector).toHaveJSProperty("value", "v");
+  await expect(options).toHaveText([
+    "All vaults",
+    "Vault",
+    "Work",
+    "Shared",
+  ]);
+  await expect(regularOptions).toHaveText([
+    "All vaults",
+    "Vault",
+    "Work",
+  ]);
+  await expect(lockedOptions).toHaveText([
+    "Shared",
+  ]);
+  await expect(workOption).toBeEnabled();
+  await expect(menu.locator('button[value="shared"]')).toBeEnabled();
+  await expect(notice).toBeHidden();
+  await selector.click();
+  await regularOptions.first().click();
+  await expect(logins).toHaveText([
+    "Match",
+    "Work match",
+  ]);
+  await expect(notice).toBeVisible();
+  await selector.click();
+  await personalOption.click();
+  await refresh(personal, work, "matc", [
+    "Match",
+  ]);
+  await expect(selector).toHaveJSProperty("value", "v");
+  await expect(lockedOptions).toHaveText([
+    "Work",
+  ]);
+  await expect(workOption).toBeEnabled();
+  await expect(notice).toBeHidden();
+  await refresh(personal, [], "ma", [
+    "Match",
+  ]);
+  await expect(label).toHaveText("Vault");
+  await expect(selector).toBeHidden();
+  await refresh(both, [], "m", [
+    "Match",
+  ]);
+  await expect(selector).toHaveJSProperty("value", "v");
+  await expect(notice).toBeHidden();
+
+  await refresh(
+    work,
+    [
+      ...personal,
+      "shared",
+    ],
+    "match",
+    [
+      "Work match",
+    ],
+  );
+  await expect(label).toHaveText("All vaults");
+  await expect(selector).toHaveJSProperty("value", "");
+  await expect(options).toHaveText([
+    "All vaults",
+    "Work",
+    "Vault",
+    "Shared",
+  ]);
+  await expect(lockedOptions).toHaveText([
+    "Vault",
+    "Shared",
+  ]);
+  await expect(personalOption).toBeEnabled();
+  await expect(workOption).toBeEnabled();
+  await expect(notice).toBeVisible();
+
+  await refresh(both, [], "mat", [
+    "Match",
+    "Work match",
+  ]);
+  await expect(selector).toHaveJSProperty("value", "");
+  await expect(lockedGroup).toHaveCount(0);
+  await expect(regularOptions).toHaveText([
+    "All vaults",
+    "Vault",
+    "Work",
+  ]);
+  await expect(personalOption).toBeEnabled();
+  await expect(notice).toBeHidden();
+  await refresh([], both, "match", []);
+  await expect(label).toHaveText("All vaults");
+  await expect(selector).toBeVisible();
+  await expect(selector).toHaveJSProperty("value", "");
+  await expect(options).toHaveText([
+    "All vaults",
+    "Vault",
+    "Work",
+  ]);
+  await expect(regularOptions).toHaveText([
+    "All vaults",
+  ]);
+  await expect(lockedOptions).toHaveText([
+    "Vault",
+    "Work",
+  ]);
+  await expect(personalOption).toBeEnabled();
+  await expect(workOption).toBeEnabled();
+  await expect(notice).toBeVisible();
+
+  await refresh(
+    [],
+    personal,
+    "mat",
+    [],
+    "This vault is locked. Unlock it in Paw.",
+  );
+  await expect(label).toHaveText("Vault");
+  await expect(label.locator("img:visible")).toHaveAttribute(
+    "src",
+    /\/paw\.png$/,
+  );
+  await expect(selector).toBeHidden();
+  await expect(lockedGroup).toHaveCount(0);
+  await expect(notice).toBeHidden();
+
+  const unlock = page.getByRole("button", {
+    name: "Unlock in Paw",
+  });
+  await page.evaluate(() => {
+    window.popupState.success = true;
+  });
+  await unlock.click();
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose))
+    .toBe(true);
+  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+    type: "vault.open",
+    params: {
+      vault_id: "v",
+    },
+  });
+  await refresh(personal, [], "match", [
+    "Match",
+  ]);
+  await expect(unlock).toBeHidden();
+  await expect(label).toHaveText("Vault");
+  await expect(selector).toBeHidden();
+  await expect(status).toBeEmpty();
+
+  await refresh(both, [], "mat", [
+    "Match",
+    "Work match",
+  ]);
+  await selector.click();
+  await personalOption.click();
+  await expect(logins).toHaveText([
+    "Match",
+  ]);
+  await refresh(
+    work,
+    [
+      "shared",
+    ],
+    "match",
+    [
+      "Work match",
+    ],
+  );
+  await expect(selector).toHaveJSProperty("value", "");
+  await expect(label).toHaveText("All vaults");
+  await expect(options).toHaveText([
+    "All vaults",
+    "Work",
+    "Shared",
+  ]);
+  await expect(notice).toBeVisible();
+});
+
+test("production popup anchors the vault menu and dismisses competing actions", async ({
+  page,
+}, testInfo) => {
+  await openProductionPopup(page);
+  const search = page.locator("#search-input");
+  await expect(page.locator(".login-title").first()).toHaveText("Match");
+  const truncated = page.locator("#truncated-notice");
+  await expect(truncated).toBeHidden();
+  await page.evaluate(() => {
+    window.popupState.truncated = true;
+    window.popupState.unlockedVaultIDs.push("work");
+    window.popupState.lockedVaultIDs.push("shared");
+  });
+  await search.fill("mat");
+  const trigger = page.getByRole("button", {
+    name: "Vault: All vaults",
+  });
+  const actions = page.locator(".login-actions").first();
+  const copy = page.locator("#copy-menu");
+  const vaults = page.locator("#vault-menu");
+  await expect(trigger).toBeVisible();
+  await expect(truncated).toBeVisible();
+  await expect(truncated).toHaveText(
+    "Showing some results. Refine your search.",
+  );
+  await actions.click();
+  await expect(copy).toBeVisible();
+  await trigger.click();
+  await expect(copy).toBeHidden();
+  await expect(vaults).toBeVisible();
+  const header = await trigger.boundingBox();
+  const box = await vaults.boundingBox();
+  if (!header || !box) throw new Error("missing vault menu geometry");
+  expect(box.x).toBeCloseTo(header.x);
+  expect(box.y).toBeCloseTo(header.y + header.height);
+  // checkHighlights distinguishes hover from keyboard focus in both themes.
+  async function checkHighlights(menu: Locator, name: string): Promise<void> {
+    const items = menu.locator("button");
+    const hovered = items.nth(1);
+    const focused = items.nth(2);
+    await hovered.hover();
+    await expect(items.first()).toBeFocused();
+    await expect(items.first()).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(focused).toBeFocused();
+    for (const colorScheme of [
+      "light",
+      "dark",
+    ] as const) {
+      await page.emulateMedia({
+        colorScheme,
+      });
+      await expect(hovered).not.toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+      );
+      await expect(focused).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(focused).toHaveCSS("outline-style", "solid");
+      await page.locator(".popup").screenshot({
+        path: testInfo.outputPath(`${name}-${colorScheme}.png`),
+      });
+    }
+  }
+
+  await checkHighlights(vaults, "vault");
+  await actions.click();
+  await expect(vaults).toBeHidden();
+  await expect(copy).toBeVisible();
+  await checkHighlights(copy, "copy-fill");
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await trigger.click();
+  await search.click({
+    position: {
+      x: 310,
+      y: 12,
+    },
+  });
+  await expect(vaults).toBeHidden();
+  await expect(search).toBeFocused();
+});
+
+test("production popup scrolls long vault menus inside the viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({
+    width: 360,
+    height: 160,
+  });
+  await openProductionPopup(page);
+  await expect(page.locator("#vault-label")).toHaveText("Vault");
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs.push("work", "shared", "long");
+  });
+  await page.locator("#search-input").fill("mat");
+  const trigger = page.locator("#vault-trigger");
+  await expect(trigger).toBeVisible();
+  await trigger.press("ArrowUp");
+  const menu = page.locator("#vault-menu");
+  const last = menu.locator("button").last();
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({
+    ratio: 1,
+  });
+  expect(await menu.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  expect(
+    await menu.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  expect(
+    await last
+      .locator(".vault-name")
+      .evaluate((name) => name.scrollWidth > name.clientWidth),
+  ).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(trigger).toHaveJSProperty("value", "long");
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(360);
+});
 
 test("production popup offers explicit fill and copy actions for the selected login", async ({
   page,
@@ -876,6 +1376,7 @@ for (const build of [
               name: "Test",
               icon: "vault",
               color: "none",
+              locked: false,
             },
           ],
           logins: [
@@ -890,7 +1391,6 @@ for (const build of [
               has_totp: true,
             },
           ],
-          has_locked_vaults: false,
           truncated: ambiguous,
           theme: "system",
         },

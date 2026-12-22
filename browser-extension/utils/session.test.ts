@@ -45,6 +45,175 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+describe("vault navigation", () => {
+  // target contains only the catalog ID.
+  const target = {
+    vault_id: "work",
+  };
+  // busy represents a local rejection before dispatch.
+  const busy = {
+    kind: "failure",
+    code: "request_in_progress",
+  } as const;
+
+  test("only the authorized popup can navigate over the existing port", async () => {
+    const port = new FakePort();
+    const { session, created } = sessionWithPorts([
+      port,
+    ]);
+    const sender = {
+      id: "paw",
+      url: "chrome-extension://paw/popup.html",
+    };
+    const handler = createSessionMessageHandler(session, sender.id, sender.url);
+    const command = {
+      type: "vault.open",
+      params: target,
+    };
+    expect((await session.openVault(target)).kind).toBe("unavailable");
+    expect(created()).toBe(0);
+    const auth = session.authorize();
+    expect((await session.openVault(target)).kind).toBe("unavailable");
+    port.receive(authorizedResponse);
+    await auth;
+    const reply = Promise.withResolvers();
+    for (const invalid of [
+      {
+        ...sender,
+        id: "other",
+      },
+      {
+        ...sender,
+        url: "https://example.test/",
+      },
+      {
+        ...sender,
+        url: "chrome-extension://paw/other.html",
+      },
+    ]) {
+      expect(handler(command, invalid, reply.resolve)).toBeUndefined();
+    }
+    expect(
+      isSessionMessage({
+        ...command,
+        extra: true,
+      }),
+    ).toBe(false);
+    expect(
+      isSessionMessage({
+        ...command,
+        params: {
+          ...target,
+          fields: [],
+        },
+      }),
+    ).toBe(false);
+    expect(port.sent).toHaveLength(1);
+    expect(handler(command, sender, reply.resolve)).toBe(true);
+    expect(port.sent[1]).toEqual({
+      action: "vault.open",
+      params: target,
+    });
+    const result = {
+      opened: true,
+    };
+    port.receive({
+      result,
+    });
+    expect(await reply.promise).toEqual({
+      kind: "success",
+      result,
+    });
+    expect(created()).toBe(1);
+  });
+
+  test("rejects overlaps both ways and never replays navigation", async () => {
+    const port = new FakePort();
+    const { session } = sessionWithPorts([
+      port,
+    ]);
+    const auth = session.authorize();
+    port.receive(authorizedResponse);
+    await auth;
+    const copy: CopyRequest["params"] = {
+      ...target,
+      item_id: "item",
+      mode: "copy",
+      fields: [
+        "username",
+      ],
+    };
+    const search = session.search({});
+    const queued = session.copy(copy);
+    expect(await session.openVault(target)).toEqual(busy);
+    port.receive({
+      error: {
+        code: "application_busy",
+      },
+    });
+    await search;
+    expect(await session.openVault(target)).toEqual(busy);
+    port.receive({
+      error: {
+        code: "login_unavailable",
+      },
+    });
+    await queued;
+    const opening = session.openVault(target);
+    expect(await session.search({})).toEqual(busy);
+    expect(await session.copy(copy)).toEqual(busy);
+    expect(await session.openVault(target)).toEqual(busy);
+    port.receive({
+      error: {
+        code: "application_busy",
+      },
+    });
+    expect(await opening).toEqual({
+      kind: "failure",
+      code: "application_busy",
+    });
+    expect(session.getState().status).toBe("authorized");
+    expect(port.sent.map((request) => request.action)).toEqual([
+      "session.authorize",
+      "login.search",
+      "login.get",
+      "vault.open",
+    ]);
+  });
+
+  test("revocation and disconnect suppress stale navigation success", async () => {
+    const first = new FakePort();
+    const second = new FakePort();
+    const { session } = sessionWithPorts([
+      first,
+      second,
+    ]);
+    const auth = session.authorize();
+    first.receive(authorizedResponse);
+    await auth;
+    const lost = session.openVault(target);
+    first.receive({
+      error: {
+        code: "authorization_required",
+      },
+    });
+    expect((await lost).kind).toBe("unavailable");
+    expect(session.getState().status).toBe("disconnected");
+    const reconnect = session.authorize();
+    second.receive(authorizedResponse);
+    await reconnect;
+    const pending = session.openVault(target);
+    second.receive({
+      result: {
+        opened: true,
+      },
+    });
+    session.disconnect();
+    expect((await pending).kind).toBe("superseded");
+    expect(second.sent).toHaveLength(2);
+  });
+});
+
 describe("credential copy", () => {
   const params: CopyRequest["params"] = {
     vault_id: "vault-2",
@@ -62,7 +231,6 @@ describe("credential copy", () => {
     result: {
       vaults: [],
       logins: [],
-      has_locked_vaults: false,
       theme: "system",
       truncated: false,
     },
@@ -826,6 +994,14 @@ describe("AuthorizationSession", () => {
           name: "Personal",
           icon: "paw",
           color: "none",
+          locked: false,
+        },
+        {
+          id: "vault-2",
+          name: "Work",
+          icon: "paw",
+          color: "none",
+          locked: true,
         },
       ],
       logins: [
@@ -845,7 +1021,6 @@ describe("AuthorizationSession", () => {
           },
         },
       ],
-      has_locked_vaults: true,
       theme: "future-theme",
       truncated: true,
     };
@@ -872,12 +1047,20 @@ describe("AuthorizationSession", () => {
     port.receive(authorizedResponse);
     await authorization;
 
+    const lockedVault = {
+      id: "vault-1",
+      name: "Personal",
+      icon: "paw",
+      color: "none",
+      locked: true,
+    };
     const empty = session.search({});
     port.receive({
       result: {
-        vaults: [],
+        vaults: [
+          lockedVault,
+        ],
         logins: [],
-        has_locked_vaults: true,
         theme: "system",
         truncated: false,
       },
@@ -885,11 +1068,38 @@ describe("AuthorizationSession", () => {
     await expect(empty).resolves.toMatchObject({
       kind: "success",
       result: {
-        vaults: [],
+        vaults: [
+          lockedVault,
+        ],
         logins: [],
-        has_locked_vaults: true,
       },
     });
+
+    for (const vaults of [
+      [
+        {
+          ...lockedVault,
+          locked: false,
+        },
+      ],
+      [],
+    ]) {
+      const pending = session.search({});
+      port.receive({
+        result: {
+          vaults,
+          logins: [],
+          theme: "system",
+          truncated: false,
+        },
+      });
+      await expect(pending).resolves.toMatchObject({
+        kind: "success",
+        result: {
+          vaults,
+        },
+      });
+    }
 
     const backendFailure = session.search({});
     port.receive({
@@ -975,7 +1185,6 @@ describe("AuthorizationSession", () => {
       result: {
         vaults: [],
         logins: [],
-        has_locked_vaults: false,
         theme: "system",
         truncated: false,
       },
@@ -1115,6 +1324,7 @@ describe("AuthorizationSession", () => {
             name: "Personal",
             icon: "paw",
             color: "none",
+            locked: false,
           },
         ],
         logins: [
@@ -1129,7 +1339,6 @@ describe("AuthorizationSession", () => {
             has_totp: false,
           },
         ],
-        has_locked_vaults: false,
         theme: "system",
         truncated: false,
       },
@@ -1355,7 +1564,6 @@ describe("internal session messages", () => {
       result: {
         vaults: [],
         logins: [],
-        has_locked_vaults: false,
         theme: "system",
         truncated: false,
       },
@@ -1366,7 +1574,6 @@ describe("internal session messages", () => {
       result: {
         vaults: [],
         logins: [],
-        has_locked_vaults: false,
         theme: "system",
         truncated: false,
       },
@@ -1435,7 +1642,6 @@ describe("internal session messages", () => {
         result: {
           vaults: [],
           logins: [],
-          has_locked_vaults: false,
           theme: "system",
           truncated: false,
         },

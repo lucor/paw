@@ -110,29 +110,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// allVaults represents the aggregate option in the vault selector.
 const allVaults: SearchVault = {
   id: "",
   name: "All vaults",
   icon: "vault",
   color: "none",
+  locked: false,
 };
 
 /**
- * vaultPresentation resolves the header and row metadata by ID, since
- * different vaults can share a display name.
+ * vaultPresentation orders selector options by lock state and resolves the
+ * header for the active filter. Only unlocked vaults can label login rows.
  */
-export function vaultPresentation(vaults: SearchVault[], selected: string) {
-  const options =
-    vaults.length > 1
-      ? [
-          allVaults,
-          ...vaults,
-        ]
-      : [];
-  const header =
-    options.find((vault) => vault.id === selected) ?? options[0] ?? vaults[0];
+export function vaultPresentation(catalog: SearchVault[], selected: string) {
+  const vaults = catalog.filter((vault) => !vault.locked);
+  const showAllVaults = catalog.length > 1;
+  const options = showAllVaults
+    ? [
+        allVaults,
+        ...vaults,
+        ...catalog.filter((vault) => vault.locked),
+      ]
+    : [];
+  const header = showAllVaults
+    ? (vaults.find((vault) => vault.id === selected) ?? allVaults)
+    : catalog[0];
   const rows = new Map<string, SearchVault>();
-  if (header === allVaults) {
+  if (header === allVaults && vaults.length > 1) {
     for (const vault of vaults) rows.set(vault.id, vault);
   }
   return {
@@ -194,7 +199,8 @@ export function faviconDataURL(
 }
 
 /**
- * searchEmptyMessage returns the appropriate copy for an empty result.
+ * searchEmptyMessage returns empty-result guidance, including how to access a
+ * sole locked vault.
  */
 export function searchEmptyMessage(
   query: string,
@@ -202,6 +208,9 @@ export function searchEmptyMessage(
 ): string | undefined {
   if (result.logins.length > 0) {
     return undefined;
+  }
+  if (result.vaults.length === 1 && result.vaults[0]?.locked) {
+    return "This vault is locked. Unlock it in Paw.";
   }
   return query.length > 0 ? "No matching logins." : "No logins available.";
 }

@@ -20,7 +20,7 @@ import (
 	test "go.lucor.dev/paw/internal/test"
 )
 
-// TestBrowserAuthorizationDialog exercises the production GUI callback and both visible actions.
+// TestBrowserAuthorizationDialog exercises consent and navigation through MakeApp.
 func TestBrowserAuthorizationDialog(t *testing.T) {
 	for _, themeName := range []string{model.ThemeLight, model.ThemeDark} {
 		t.Run(themeName, func(t *testing.T) {
@@ -37,12 +37,12 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 			}))
 
 			var window fyne.Window
-			var authorize agent.BrowserAuthorize
+			var gui agent.GUICallbacks
 			var unlock *UnlockVault
 			fyne.DoAndWait(func() {
 				window = driver.NewWindow("Paw")
 				content, callbacks := MakeApp(store, window)
-				authorize = callbacks.AuthorizeBrowser
+				gui = callbacks
 				window.SetContent(content)
 				window.Resize(fyne.NewSize(440, 500))
 				window.Show()
@@ -67,12 +67,13 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 				t.Fatal("vault did not unlock")
 			}
 
+			var granted uint64
 			for _, name := range []string{"Firefox", browser.DefaultBrowserName} {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				t.Cleanup(cancel)
 				result := make(chan browserConsentResult, 1)
 				go func() {
-					generation, code := authorize(ctx, 0, name)
+					generation, code := gui.AuthorizeBrowser(ctx, 0, name)
 					result <- browserConsentResult{generation: generation, code: code}
 				}()
 				var overlay fyne.CanvasObject
@@ -99,7 +100,7 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 				require.NoError(t, gallery.err)
 				require.ElementsMatch(t, []string{
 					"Browser authorization",
-					name + " wants to connect to Paw.\n\nAllow access to logins in unlocked vaults with browser integration enabled?",
+					name + " wants to connect to Paw.\n\nAllow access to the names of browser-enabled vaults and to login data from those that are unlocked?",
 				}, labels)
 				require.Len(t, buttons, 2)
 				require.NotNil(t, buttons["Allow"])
@@ -113,11 +114,29 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 				cancel()
 				if action == "Allow" {
 					require.NotZero(t, response.generation)
+					granted = response.generation
 					require.Empty(t, response.code)
 				} else {
 					require.Zero(t, response.generation)
 					require.Equal(t, browser.CodeAuthorizationDenied, response.code)
 				}
+			}
+			if granted != 0 {
+				// A vault added after consent must be resolved from the live catalog.
+				target := test.CreateVault(t, store, "New vault")
+				id := target.Accounts[0].ID
+				require.NoError(t, store.SetVaultBrowserIntegration(id, true))
+				require.NotNil(t, gui.OpenVault)
+				require.Empty(t, gui.OpenVault(t.Context(), granted, browser.VaultOpenParams{VaultID: id}))
+				var shown string
+				fyne.DoAndWait(func() {
+					for _, object := range fynetest.LaidOutObjects(window.Content()) {
+						if view, ok := object.(*UnlockVault); ok {
+							shown = view.info.ID
+						}
+					}
+				})
+				require.Equal(t, id, shown)
 			}
 		})
 	}

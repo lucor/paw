@@ -132,6 +132,7 @@ export class PopupSearchController {
     );
   }
 
+  // finishRequest keeps a filter while its vault remains available and unlocked.
   private finishRequest(
     lifecycle: number,
     revision: number,
@@ -142,12 +143,12 @@ export class PopupSearchController {
       const currentQuery = revision === this.revision;
       if (currentQuery && outcome.kind === "success" && this.vaultID) {
         const vaults = outcome.result.vaults;
-        if (!vaults.some((vault) => vault.id === this.vaultID)) {
+        if (
+          !vaults.some((vault) => vault.id === this.vaultID && !vault.locked)
+        ) {
           this.selectVault("");
           return;
         }
-        // A sole remaining vault already accounts for all results.
-        if (vaults.length === 1) this.vaultID = "";
       }
       // Session loss belongs to the current popup lifecycle even if its query
       // became obsolete while the background request was pending.

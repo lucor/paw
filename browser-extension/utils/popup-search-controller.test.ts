@@ -27,7 +27,6 @@ function success(title: string) {
     result: {
       vaults: [],
       logins: [],
-      has_locked_vaults: false,
       theme: "system",
       truncated: false,
       title,
@@ -84,40 +83,112 @@ afterEach(() => {
 });
 
 describe("popup search concurrency", () => {
-  test("ignores stale vault responses and retries missing selections across all vaults", async () => {
-    const state = setup();
-    const { controller, requests, outcomes } = state;
+  test.each([
+    [
+      "missing",
+      [],
+    ],
+    [
+      "locked",
+      [
+        {
+          id: "b",
+          name: "Work",
+          icon: "paw",
+          color: "none",
+          locked: true,
+        },
+      ],
+    ],
+  ] satisfies [
+    string,
+    SearchResult["vaults"],
+  ][])(
+    "ignores stale responses and retries across all vaults when the selection is %s",
+    async (_availability, vaults) => {
+      const state = setup();
+      const { controller, requests, outcomes } = state;
+      controller.enter();
+      controller.setQuery("mail");
+      controller.selectVault("a");
+      requestAt(requests, 0).resolve(success("old"));
+      await settle();
+      expect(requests[1]).toMatchObject({
+        query: "mail",
+        vaultID: "a",
+      });
+      controller.selectVault("b");
+      requestAt(requests, 1).resolve(success("stale"));
+      await settle();
+      expect(requests[2]).toMatchObject({
+        query: "mail",
+        vaultID: "b",
+      });
+      requestAt(requests, 2).resolve({
+        kind: "success",
+        result: {
+          ...success("unavailable").result,
+          vaults,
+        },
+      });
+      await settle();
+      expect(controller.selectedVault).toBe("");
+      expect(requests[3]).toMatchObject({
+        query: "mail",
+        vaultID: "",
+      });
+      expect(outcomes).toHaveLength(0);
+      requestAt(requests, 3).resolve(success("all"));
+      await settle();
+      expect(outcomes).toHaveLength(1);
+      controller.selectVault("a");
+      controller.leave();
+      expect(controller.selectedVault).toBe("");
+    },
+  );
+
+  test("retains a selected vault when it is the only one available", async () => {
+    const { controller, requests } = setup();
+    const available = {
+      id: "a",
+      name: "Personal",
+      icon: "paw",
+      color: "none",
+      locked: false,
+    } as const;
     controller.enter();
-    controller.setQuery("mail");
-    controller.selectVault("a");
-    requestAt(requests, 0).resolve(success("old"));
+    requestAt(requests, 0).resolve(success("initial"));
     await settle();
-    expect(requests[1]).toMatchObject({
-      query: "mail",
-      vaultID: "a",
-    });
-    controller.selectVault("b");
-    requestAt(requests, 1).resolve(success("stale"));
-    await settle();
-    expect(requests[2]).toMatchObject({
-      query: "mail",
-      vaultID: "b",
-    });
-    requestAt(requests, 2).resolve(success("missing"));
-    await settle();
-    expect(controller.selectedVault).toBe("");
-    expect(requests[3]).toMatchObject({
-      query: "mail",
-      vaultID: "",
-    });
-    expect(outcomes).toHaveLength(0);
-    requestAt(requests, 3).resolve(success("all"));
-    await settle();
-    expect(outcomes).toHaveLength(1);
-    controller.selectVault("a");
-    controller.leave();
-    expect(controller.selectedVault).toBe("");
+    controller.selectVault(available.id);
+    for (const [index, locked] of [
+      true,
+      false,
+    ].entries()) {
+      requestAt(requests, index + 1).resolve({
+        kind: "success",
+        result: {
+          ...success("single").result,
+          vaults: [
+            available,
+            ...(locked
+              ? [
+                  {
+                    ...available,
+                    id: "b",
+                    locked: true,
+                  },
+                ]
+              : []),
+          ],
+        },
+      });
+      await settle();
+      expect(controller.selectedVault).toBe(available.id);
+      controller.retry();
+      expect(requests[index + 2]?.vaultID).toBe(available.id);
+    }
   });
+
   test("starts an immediate empty search when entering each authorized view", async () => {
     jest.useFakeTimers();
     const state = setup();

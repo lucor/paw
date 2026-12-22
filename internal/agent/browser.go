@@ -29,13 +29,19 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	switch {
 	case err != nil:
 		code = browser.CodeInvalidRequest
-	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet:
+	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet && request.Action != browser.ActionVaultOpen:
 		code = browser.CodeUnsupportedAction
 	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
 	case request.Action == browser.ActionAuthorize && c.callbacks.AuthorizeBrowser != nil:
 		params, _ := browser.DecodeAuthorizeParams(request)
 		code = c.authorizeBrowserConnection(params.BrowserName)
+	case request.Action == browser.ActionVaultOpen && c.callbacks.OpenVault != nil:
+		params, _ := browser.DecodeVaultOpenParams(request)
+		code = c.openVaultConnection(params)
+		if code == "" {
+			return browser.Encode(browser.Response{Result: &browser.Result{Opened: true}})
+		}
 	case request.Action == browser.ActionLoginSearch && c.callbacks.SearchBrowser != nil:
 		params, _ := browser.DecodeSearchParams(request)
 		result, searchCode, searchErr := c.searchBrowserConnection(params)
@@ -67,6 +73,21 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	// x/crypto returns these bytes directly. Starting with '{' keeps the reply
 	// from being read as an SSH agent failure byte.
 	return browser.Encode(response)
+}
+
+// openVaultConnection limits navigation to the lifetime of this connection's consent.
+func (c *connectionAgent) openVaultConnection(params browser.VaultOpenParams) string {
+	epoch, generation, code := c.browserRequestAuthorization()
+	if code != "" {
+		return code
+	}
+	ctx, cancel := context.WithTimeout(epoch, requestTimeout)
+	defer cancel()
+	code = c.callbacks.OpenVault(ctx, generation, params)
+	if requestCode := c.browserRequestError(epoch, ctx, code); requestCode != "" {
+		return requestCode
+	}
+	return code
 }
 
 // searchBrowserConnection checks consent and the agent epoch before and after
@@ -234,6 +255,8 @@ func browserResponseMatches(action string, result *browser.Result) bool {
 	switch action {
 	case browser.ActionAuthorize:
 		return result.Authorized
+	case browser.ActionVaultOpen:
+		return result.Opened
 	case browser.ActionLoginSearch:
 		return result.Search != nil
 	case browser.ActionLoginGet:

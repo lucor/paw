@@ -8,10 +8,13 @@ import {
   type CopyRequest,
   CREDENTIAL_FIELDS,
   type CredentialField,
+  decodeResponse,
+  isObject,
   type LoginSummary,
   type SearchRequest,
   type SearchResult,
   type SearchVault,
+  type VaultOpenRequest,
 } from "../../utils/browser-protocol.ts";
 import { iconPalette } from "../../utils/icon-palette.ts";
 import { finishCopy } from "../../utils/popup-copy.ts";
@@ -39,7 +42,7 @@ import "./style.css";
 type SessionCommand = Exclude<
   SessionMessage,
   {
-    type: "login.search" | "login.copy";
+    type: "login.search" | "login.copy" | "vault.open";
   }
 >;
 
@@ -64,10 +67,13 @@ const connectButton = getElement("connect-button", HTMLButtonElement);
 const checkButton = getElement("check-button", HTMLButtonElement);
 const disconnectButton = getElement("disconnect-button", HTMLButtonElement);
 const authorizedView = getElement("authorized-view", HTMLElement);
-const vaultSelect = getElement("vault-select", HTMLSelectElement);
+const vaultTrigger = getElement("vault-trigger", HTMLButtonElement);
+const vaultMenu = getElement("vault-menu", HTMLElement);
+// unlockButton exposes navigation when a sole vault has no selector.
+const unlockButton = getElement("unlock-vault", HTMLButtonElement);
 const brand = getElement("brand", HTMLElement);
 const vaultHeader = getElement("vault-header", HTMLElement);
-const vaultLabel = getElement("vault-label", HTMLElement);
+const singleVault = getElement("single-vault", HTMLElement);
 const searchInput = getElement("search-input", HTMLInputElement);
 const searchStatus = getElement("search-status", HTMLElement);
 const searchError = getElement("search-error", HTMLElement);
@@ -75,7 +81,8 @@ const retryButton = getElement("retry-button", HTMLButtonElement);
 const lockedNotice = getElement("locked-notice", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
-const menu = getElement("copy-menu", HTMLElement);
+const copyMenu = getElement("copy-menu", HTMLElement);
+let menu = copyMenu;
 const feedback = getElement("copy-feedback", HTMLElement);
 // rowLogins associates rendered rows with their login without storing selection.
 const rowLogins = new WeakMap<Element, LoginSummary>();
@@ -184,6 +191,7 @@ function enterAuthorizedView(): void {
   searchController.enter();
 }
 
+// leaveAuthorizedView resets popup state when browser access ends.
 function leaveAuthorizedView(): void {
   if (!authorizedViewActive) {
     authorizedView.hidden = true;
@@ -192,6 +200,8 @@ function leaveAuthorizedView(): void {
   authorizedViewActive = false;
   lifecycle++;
   copying = false;
+  vaultTrigger.disabled = false;
+  unlockButton.disabled = false;
   feedback.textContent = "";
   searchController.leave();
   renderVaults([]);
@@ -291,6 +301,7 @@ function createLoginIcon(login: LoginSummary): HTMLSpanElement {
   return iconFrame;
 }
 
+// vaultBadge renders the themed vault identity in headers, menus and login rows.
 function vaultBadge(vault: SearchVault, compact = false): HTMLSpanElement {
   const badge = document.createElement("span");
   badge.className = "vault-badge";
@@ -314,6 +325,7 @@ function vaultBadge(vault: SearchVault, compact = false): HTMLSpanElement {
   return badge;
 }
 
+// renderVaults separates locked actions from filters.
 function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   const { header, options, rows } = vaultPresentation(
     vaults,
@@ -321,20 +333,108 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   );
   brand.hidden = !!header;
   vaultHeader.hidden = !header;
-  vaultLabel.replaceChildren();
-  if (header) vaultLabel.append(vaultBadge(header));
-  vaultSelect.hidden = options.length === 0;
-  vaultLabel.setAttribute("aria-hidden", String(!vaultSelect.hidden));
-  vaultSelect.title = header?.name ?? "";
-  if (vaults !== currentVaults) {
-    currentVaults = vaults;
-    vaultSelect.replaceChildren();
-    for (const vault of options) {
-      vaultSelect.append(new Option(vault.name, vault.id));
+  currentVaults = vaults;
+  vaultTrigger.hidden = options.length === 0;
+  unlockButton.hidden = vaults.length !== 1 || !header?.locked;
+  singleVault.replaceChildren();
+  vaultTrigger.replaceChildren();
+  vaultMenu.replaceChildren();
+  if (!header) return rows;
+  if (vaultTrigger.hidden) {
+    singleVault.append(vaultBadge(header));
+    return rows;
+  }
+  vaultTrigger.append(vaultBadge(header));
+  vaultTrigger.title = header.name;
+  vaultTrigger.value = header.id;
+  vaultTrigger.setAttribute("aria-label", `Vault: ${header.name}`);
+  const locked = document.createElement("div");
+  locked.setAttribute("role", "group");
+  locked.setAttribute("aria-labelledby", "locked-heading");
+  const heading = document.createElement("h2");
+  heading.id = "locked-heading";
+  heading.textContent = "Locked vaults";
+  locked.append(heading);
+  for (const vault of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.value = vault.id;
+    button.append(vaultBadge(vault));
+    if (vault.locked) {
+      button.setAttribute("role", "menuitem");
+      button.setAttribute("aria-label", `Unlock ${vault.name} in Paw`);
+      const lock = document.createElement("span");
+      lock.className = "vault-lock";
+      lock.setAttribute("aria-hidden", "true");
+      button.append(lock);
+      locked.append(button);
+    } else {
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", String(vault.id === header.id));
+      vaultMenu.append(button);
+    }
+    button.addEventListener("click", selectVault);
+  }
+  if (locked.childElementCount > 1) vaultMenu.append(locked);
+  return rows;
+}
+
+// openVault requests navigation once without changing the query or vault filter.
+async function openVault(id: string): Promise<void> {
+  if (!authorizedViewActive || vaultTrigger.disabled) return;
+  const generation = lifecycle;
+  vaultTrigger.disabled = true;
+  unlockButton.disabled = true;
+  const request: VaultOpenRequest = {
+    action: "vault.open",
+    params: {
+      vault_id: id,
+    },
+  };
+  try {
+    const outcome: unknown = await browser.runtime.sendMessage({
+      type: request.action,
+      params: request.params,
+    } satisfies SessionMessage);
+    if (generation !== lifecycle) return;
+    if (isObject(outcome)) {
+      if (outcome.kind === "success" && Object.keys(outcome).length === 2) {
+        const reply = decodeResponse(request, {
+          result: outcome.result,
+        });
+        if ("result" in reply && "opened" in reply.result) {
+          window.close();
+          return;
+        }
+      }
+      if (outcome.kind === "unavailable" || outcome.kind === "superseded") {
+        leaveAuthorizedView();
+        void runCommand({
+          type: "session.status",
+        });
+        return;
+      }
+      if (
+        outcome.kind === "failure" &&
+        (outcome.code === "application_busy" ||
+          outcome.code === "request_in_progress")
+      ) {
+        notify("Paw is busy. Try again.");
+        return;
+      }
+    }
+  } catch {
+    // Keep the popup open if the channel closes or the reply is malformed.
+  } finally {
+    if (generation === lifecycle) {
+      vaultTrigger.disabled = false;
+      unlockButton.disabled = false;
+      if (document.activeElement === document.body)
+        (vaultTrigger.hidden ? unlockButton : vaultTrigger).focus();
     }
   }
-  vaultSelect.value = header?.id ?? "";
-  return rows;
+  if (generation === lifecycle) notify("Could not open vault in Paw.");
 }
 
 function notify(message: string): void {
@@ -398,6 +498,7 @@ async function copyField(
   }
 }
 
+// closeMenu returns keyboard focus unless another control is taking it.
 function closeMenu(restore = true): void {
   if (!menuTrigger) return;
   menuTrigger.setAttribute("aria-expanded", "false");
@@ -407,19 +508,43 @@ function closeMenu(restore = true): void {
     });
   menuTrigger = undefined;
   menu.hidden = true;
-  menu.replaceChildren();
+  copyMenu.replaceChildren();
+}
+
+// toggleMenu keeps a single active trigger for dismissal and shortcut routing.
+function toggleMenu(trigger: HTMLButtonElement, target: HTMLElement): boolean {
+  if (menuTrigger === trigger) {
+    closeMenu();
+    return false;
+  }
+  closeMenu(false);
+  feedback.textContent = "";
+  menu = target;
+  menuTrigger = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+  menu.hidden = false;
+  return true;
+}
+
+// openVaultMenu keeps the dropdown inside the measured toolbar popup.
+function openVaultMenu(event: MouseEvent | KeyboardEvent): void {
+  if (event instanceof KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+  }
+  if (!toggleMenu(vaultTrigger, vaultMenu)) return;
+  const anchor = vaultHeader.getBoundingClientRect();
+  const bottom = Math.min(window.innerHeight, document.body.clientHeight);
+  vaultMenu.style.maxHeight = `${Math.max(0, bottom - anchor.bottom - 4)}px`;
+  vaultMenu.style.maxWidth = `${Math.min(window.innerWidth, document.body.clientWidth) - anchor.left - 4}px`;
+  const buttons = vaultMenu.querySelectorAll("button");
+  const last = event instanceof KeyboardEvent && event.key === "ArrowUp";
+  buttons[last ? buttons.length - 1 : 0]?.focus();
 }
 
 // openMenu offers copy actions and shows fill actions only for the active page's matches.
 function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
-  if (menuTrigger === trigger) {
-    closeMenu();
-    return;
-  }
-  closeMenu(false);
-  feedback.textContent = "";
-  menuTrigger = trigger;
-  trigger.setAttribute("aria-expanded", "true");
+  if (!toggleMenu(trigger, copyMenu)) return;
   for (const action of [
     "Copy",
     "Fill",
@@ -454,7 +579,6 @@ function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
       menu.append(button);
     }
   }
-  menu.hidden = false;
   const anchor = trigger.getBoundingClientRect();
   const bottom = Math.min(window.innerHeight, document.body.clientHeight);
   const top =
@@ -467,7 +591,8 @@ function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
   });
 }
 
-menu.addEventListener("keydown", (event) => {
+// navigateMenu moves focus within the active menu and leaves activation to buttons.
+function navigateMenu(event: KeyboardEvent): void {
   const buttons = Array.from(menu.querySelectorAll("button"));
   if (!(event.target instanceof HTMLButtonElement)) return;
   const index = buttons.indexOf(event.target);
@@ -497,7 +622,10 @@ menu.addEventListener("keydown", (event) => {
   }
   event.preventDefault();
   buttons[next]?.focus();
-});
+}
+
+copyMenu.addEventListener("keydown", navigateMenu);
+vaultMenu.addEventListener("keydown", navigateMenu);
 
 document.addEventListener("pointerdown", (event) => {
   if (
@@ -745,6 +873,7 @@ function createWebsiteButton(
   return button;
 }
 
+// renderSearchResult updates login rows and notices for the active vault filter.
 function renderSearchResult(
   result: SearchResult,
   pageOrigin: string | undefined,
@@ -752,7 +881,10 @@ function renderSearchResult(
   clearSearchData();
   applyTheme(result.theme);
   const rowVaults = renderVaults(result.vaults);
-  lockedNotice.hidden = !result.has_locked_vaults;
+  lockedNotice.hidden =
+    result.vaults.length < 2 ||
+    searchController.selectedVault !== "" ||
+    !result.vaults.some((vault) => vault.locked);
   truncatedNotice.hidden = !result.truncated;
   const groups = groupSearchResults(result, pageOrigin);
   for (const group of groups) {
@@ -777,7 +909,10 @@ function renderSearchResult(
 const searchController = new PopupSearchController(
   sendSearch,
   () => {
-    if (vaultSelect.value !== searchController.selectedVault)
+    if (
+      !vaultTrigger.hidden &&
+      vaultTrigger.value !== searchController.selectedVault
+    )
       renderVaults(currentVaults);
     searchStatus.textContent = "Searching logins…";
     searchError.hidden = true;
@@ -876,11 +1011,29 @@ disconnectButton.addEventListener("click", () => {
     type: "session.disconnect",
   });
 });
-vaultSelect.addEventListener("change", () => {
+// selectVault leaves the active search intact when requesting an unlock.
+function selectVault(event: MouseEvent): void {
+  if (!(event.currentTarget instanceof HTMLButtonElement)) return;
+  const id = event.currentTarget.value;
+  closeMenu();
+  if (currentVaults.some((vault) => vault.id === id && vault.locked)) {
+    void openVault(id);
+    return;
+  }
   clearSearchData();
-  searchController.selectVault(vaultSelect.value);
+  searchController.selectVault(id);
   renderVaults(currentVaults);
-});
+}
+
+// unlockOnlyVault uses the same navigation path without a synthetic filter.
+function unlockOnlyVault(): void {
+  const [vault] = currentVaults;
+  if (currentVaults.length === 1 && vault?.locked) void openVault(vault.id);
+}
+
+vaultTrigger.addEventListener("click", openVaultMenu);
+vaultTrigger.addEventListener("keydown", openVaultMenu);
+unlockButton.addEventListener("click", unlockOnlyVault);
 searchInput.addEventListener("input", () => {
   currentQuery = searchInput.value;
   clearSearchData();

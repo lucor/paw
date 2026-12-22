@@ -28,6 +28,10 @@ const (
 	ActionAuthorize   = "session.authorize"
 	ActionLoginSearch = "login.search"
 	ActionLoginGet    = "login.get"
+	// ActionVaultOpen requests navigation without unlocking a vault.
+	ActionVaultOpen = "vault.open"
+	// CodeVaultUnavailable hides whether a vault exists or allows browser access.
+	CodeVaultUnavailable = "vault_unavailable"
 	// LoginFieldUsername names the username value that login.get can return.
 	LoginFieldUsername = "username"
 	// LoginFieldPassword names the password value that login.get can return.
@@ -70,8 +74,14 @@ type Response struct {
 // Result contains the outcome for one action.
 type Result struct {
 	Authorized bool            `json:"authorized,omitzero"`
+	Opened     bool            `json:"opened,omitzero"`
 	Search     *SearchResult   `json:",embed"`
 	Get        *LoginGetResult `json:",embed"`
+}
+
+// VaultOpenParams identifies the requested vault in the current catalog.
+type VaultOpenParams struct {
+	VaultID string `json:"vault_id"`
 }
 
 // LoginGetParams holds one credential request from a browser connection.
@@ -98,21 +108,41 @@ type SearchParams struct {
 	URL     string `json:"url,omitempty"`
 }
 
-// SearchResult contains login summaries and current application state.
+// SearchResult contains browser-enabled vaults, unlocked login summaries, and
+// current application state.
 type SearchResult struct {
-	Vaults          []Vault `json:"vaults"`
-	Logins          []Login `json:"logins"`
-	HasLockedVaults bool    `json:"has_locked_vaults"`
-	Theme           string  `json:"theme"`
-	Truncated       bool    `json:"truncated"`
+	Vaults    []Vault `json:"vaults"`
+	Logins    []Login `json:"logins"`
+	Theme     string  `json:"theme"`
+	Truncated bool    `json:"truncated"`
 }
 
-// Vault describes an accessible vault without exposing local preferences.
+// Vault describes a browser-enabled vault without exposing local preferences.
 type Vault struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Icon  string `json:"icon"`
-	Color string `json:"color"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Icon   string `json:"icon"`
+	Color  string `json:"color"`
+	Locked bool   `json:"locked"`
+}
+
+// UnmarshalJSON requires an explicit lock state for each vault.
+func (v *Vault) UnmarshalJSON(data []byte) error {
+	// metadata decodes the vault fields without calling UnmarshalJSON again.
+	type metadata Vault
+	var wire struct {
+		metadata
+		Locked *bool `json:"locked"`
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	if wire.Locked == nil {
+		return errors.New("missing vault lock state")
+	}
+	*v = Vault(wire.metadata)
+	v.Locked = *wire.Locked
+	return nil
 }
 
 // Login contains the fields used to choose a login. It contains no credentials.
@@ -207,7 +237,21 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionVaultOpen {
+		if _, err := DecodeVaultOpenParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	return request, nil
+}
+
+// DecodeVaultOpenParams requires exactly one nonempty vault ID.
+func DecodeVaultOpenParams(request Request) (VaultOpenParams, error) {
+	var params VaultOpenParams
+	if request.Action != ActionVaultOpen || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil || params.VaultID == "" {
+		return VaultOpenParams{}, ErrInvalidRequest
+	}
+	return params, nil
 }
 
 // DecodeAuthorizeParams validates display metadata and accepts older requests without a name.
@@ -377,6 +421,16 @@ func DecodeResponse(data []byte) (Response, error) {
 	if len(data) > MaxResponseSize || json.Unmarshal(data, &response, json.RejectUnknownMembers(true)) != nil || !response.valid() {
 		return Response{}, errors.New("invalid browser response")
 	}
+	// Check presence because false and null otherwise disappear into zero values.
+	if response.Result != nil {
+		var wire map[string]map[string]jsontext.Value
+		if json.Unmarshal(data, &wire) != nil {
+			return Response{}, errors.New("invalid browser response")
+		}
+		if _, present := wire["result"]["opened"]; present && (!response.Result.Opened || len(wire) != 1 || len(wire["result"]) != 1) {
+			return Response{}, errors.New("invalid vault open response")
+		}
+	}
 	if response.Result != nil && response.Result.Search != nil {
 		search := response.Result.Search
 		if search.Vaults == nil || search.Logins == nil {
@@ -386,23 +440,24 @@ func DecodeResponse(data []byte) (Response, error) {
 	return response, nil
 }
 
+// valid checks vault metadata, login count, and login vault availability.
 func (s SearchResult) valid() bool {
 	if len(s.Logins) > MaxLoginResults {
 		return false
 	}
-	seen := make(map[string]bool, len(s.Vaults))
+	locked := make(map[string]bool, len(s.Vaults))
 	for _, vault := range s.Vaults {
 		appearance := model.VaultAppearance{
 			Icon:  vault.Icon,
 			Color: vault.Color,
 		}
-		if vault.ID == "" || seen[vault.ID] || vault.Name == "" || model.NormalizeVaultAppearance(appearance) != appearance {
+		if _, exists := locked[vault.ID]; vault.ID == "" || exists || vault.Name == "" || model.NormalizeVaultAppearance(appearance) != appearance {
 			return false
 		}
-		seen[vault.ID] = true
+		locked[vault.ID] = vault.Locked
 	}
 	for _, login := range s.Logins {
-		if !seen[login.VaultID] {
+		if isLocked, exists := locked[login.VaultID]; !exists || isLocked {
 			return false
 		}
 	}
@@ -419,6 +474,9 @@ func (r Response) valid() bool {
 			return false
 		}
 		count := 0
+		if r.Result.Opened {
+			count++
+		}
 		if r.Result.Authorized {
 			count++
 		}
@@ -440,7 +498,7 @@ func (r Response) valid() bool {
 	case CodeInvalidRequest, CodeUnsupportedAction, CodeIntegrationUnavailable, CodeNoEligibleVault,
 		CodeAuthorizationDenied, CodeAuthorizationCancelled, CodeAuthorizationTimeout, CodeApplicationBusy,
 		CodeAuthorizationRequired, CodeRequestTimeout, CodeResponseTooLarge,
-		CodeLoginUnavailable, CodeCredentialUnavailable, CodeOriginMismatch:
+		CodeLoginUnavailable, CodeCredentialUnavailable, CodeOriginMismatch, CodeVaultUnavailable:
 		return true
 	default:
 		return false

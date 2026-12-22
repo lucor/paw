@@ -6,6 +6,7 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  ACTION_VAULT_OPEN,
   type AuthorizeRequest,
   type CopyRequest,
   decodeResponse,
@@ -16,9 +17,72 @@ import {
   MAX_REQUEST_SIZE,
   PROTOCOL_ERROR_CODES,
   type SearchRequest,
+  type VaultOpenRequest,
   validateOutgoingRequest,
   validateRequest,
 } from "./browser-protocol.ts";
+
+test("vault.open accepts only a vault ID and an explicit navigation success", () => {
+  const request: VaultOpenRequest = {
+    action: ACTION_VAULT_OPEN,
+    params: {
+      vault_id: "target",
+    },
+  };
+  expect(validateOutgoingRequest(request)).toBe(true);
+  for (const params of [
+    {},
+    {
+      vault_id: "",
+    },
+    {
+      vault_id: null,
+    },
+    {
+      vault_id: 1,
+    },
+    {
+      vault_id: "target",
+      password: "extra",
+    },
+  ]) {
+    expect(
+      validateOutgoingRequest({
+        ...request,
+        params,
+      }),
+    ).toBe(false);
+  }
+  const success = {
+    result: {
+      opened: true as const,
+    },
+  };
+  expect(decodeResponse(request, success)).toEqual(success);
+  expect(() => decodeResponse(authorize, success)).toThrow();
+  for (const result of [
+    {},
+    {
+      opened: false,
+    },
+    {
+      opened: "true",
+    },
+    {
+      authorized: true,
+    },
+    {
+      opened: true,
+      password: "extra",
+    },
+  ]) {
+    expect(() =>
+      decodeResponse(request, {
+        result,
+      }),
+    ).toThrow();
+  }
+});
 
 // authorize requests access to Paw.
 const authorize: AuthorizeRequest = {
@@ -67,16 +131,17 @@ function searchResult<T = LoginSummary>(logins: T[] = []) {
         name: "Personal",
         icon: "paw" as const,
         color: "none" as const,
+        locked: false,
       },
       {
         id: "vault",
         name: "Personal",
         icon: "paw" as const,
         color: "none" as const,
+        locked: false,
       },
     ],
     logins,
-    has_locked_vaults: false,
     theme: "future-theme",
     truncated: false,
   };
@@ -148,6 +213,18 @@ describe("outgoing browser protocol", () => {
       [
         {
           ...vault,
+          locked: undefined,
+        },
+      ],
+      [
+        {
+          ...vault,
+          locked: null,
+        },
+      ],
+      [
+        {
+          ...vault,
           name: "é".repeat(262144),
         },
       ],
@@ -187,6 +264,33 @@ describe("outgoing browser protocol", () => {
         }),
       ).toThrow();
     }
+    if (!vault) throw new Error("missing fixture vault");
+    const lockedCatalog = {
+      ...result,
+      vaults: [
+        {
+          ...vault,
+          locked: true,
+        },
+      ],
+    };
+    expect(
+      decodeResponse(search, {
+        result: lockedCatalog,
+      }),
+    ).toEqual({
+      result: lockedCatalog,
+    });
+    expect(() =>
+      decodeResponse(search, {
+        result: {
+          ...lockedCatalog,
+          logins: [
+            login,
+          ],
+        },
+      }),
+    ).toThrow();
     expect(() =>
       decodeResponse(selected, {
         result: searchResult([
@@ -734,7 +838,6 @@ describe("incoming browser protocol", () => {
         result: {
           vaults: [],
           logins: [],
-          has_locked_vaults: false,
           theme: "dark",
           truncated: false,
         },

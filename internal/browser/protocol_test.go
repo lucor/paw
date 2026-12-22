@@ -11,6 +11,29 @@ import (
 	"go.lucor.dev/paw/internal/model"
 )
 
+// TestVaultOpenProtocol requires a single target and an unambiguous acknowledgement.
+func TestVaultOpenProtocol(t *testing.T) {
+	request, err := Decode([]byte(`{"action":"vault.open","params":{"vault_id":"target"}}`))
+	require.NoError(t, err)
+	params, err := DecodeVaultOpenParams(request)
+	require.NoError(t, err)
+	require.Equal(t, "target", params.VaultID)
+	for _, invalid := range []string{`{}`, `{"vault_id":null}`, `{"vault_id":1}`, `{"vault_id":""}`, `{"vault_id":"v","extra":false}`, `{"vault_id":"v","vault_id":"w"}`} {
+		_, err := Decode([]byte(`{"action":"vault.open","params":` + invalid + `}`))
+		require.ErrorIs(t, err, ErrInvalidRequest)
+	}
+	data, err := Encode(Response{Result: &Result{Opened: true}})
+	require.NoError(t, err)
+	require.Equal(t, `{"result":{"opened":true}}`, string(data))
+	response, err := DecodeResponse(data)
+	require.NoError(t, err)
+	require.True(t, response.Result.Opened)
+	for _, invalid := range []string{`{"opened":false}`, `{"opened":1}`, `{"opened":true,"authorized":false}`, `{"opened":null,"authorized":true}`, `{"opened":true,"password":"extra"}`} {
+		_, err := DecodeResponse([]byte(`{"result":` + invalid + `}`))
+		require.Error(t, err)
+	}
+}
+
 // TestSearchProtocol checks search parameters and response size. It also checks
 // that results contain no credentials.
 func TestSearchProtocol(t *testing.T) {
@@ -62,6 +85,7 @@ func TestSearchProtocol(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(data), `"logins"`)
 	require.Contains(t, string(data), `"has_totp":false`)
+	require.Contains(t, string(data), `"locked":false`)
 	require.NotContains(t, string(data), "vault_name")
 	for _, invalid := range []string{
 		strings.Replace(string(data), `"has_totp":false`, `"has_totp":null`, 1),
@@ -69,10 +93,13 @@ func TestSearchProtocol(t *testing.T) {
 		strings.Replace(string(data), `,"has_totp":false`, "", 1),
 		strings.Replace(string(data), `"has_totp":false`, `"has_totp":true,"totp":"123456"`, 1),
 		strings.Replace(string(data), `"vault_id":"v"`, `"vault_id":"other"`, 1),
+		strings.Replace(string(data), `"locked":false`, `"locked":true`, 1),
+		strings.Replace(string(data), `"locked":false`, `"locked":null`, 1),
+		strings.Replace(string(data), `,"locked":false`, "", 1),
 		strings.Replace(string(data), `"paw"`, `"unknown"`, 1),
 		strings.Replace(string(data), `"none"`, `"unknown"`, 1),
-		strings.Replace(string(data), `"vaults":[`, `"vaults":[{"id":"v","name":"Other","icon":"paw","color":"none"},`, 1),
-		`{"result":{"logins":[],"theme":"system","truncated":false,"has_locked_vaults":false}}`,
+		strings.Replace(string(data), `"vaults":[`, `"vaults":[{"id":"v","name":"Other","icon":"paw","color":"none","locked":true},`, 1),
+		`{"result":{"logins":[],"theme":"system","truncated":false}}`,
 	} {
 		_, err = DecodeResponse([]byte(invalid))
 		require.Error(t, err)

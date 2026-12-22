@@ -47,6 +47,7 @@ export async function finishCopy(
   if (
     !("result" in decoded) ||
     "authorized" in decoded.result ||
+    "opened" in decoded.result ||
     "logins" in decoded.result
   )
     return "disconnected";

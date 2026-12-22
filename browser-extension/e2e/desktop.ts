@@ -39,29 +39,6 @@ export function pawHasFocus(): boolean {
 }
 
 /**
- * selectWorkVault opens the second entry in the seeded desktop vault menu.
- */
-export function selectWorkVault(): void {
-  const window = pawWindow();
-  command("xdotool", [
-    "mousemove",
-    "--window",
-    window,
-    "60",
-    "52",
-    "click",
-    "1",
-    "mousemove",
-    "--window",
-    window,
-    "60",
-    "150",
-    "click",
-    "1",
-  ]);
-}
-
-/**
  * lockActiveVault chooses the last action in Paw's vault menu.
  */
 export function lockActiveVault(): void {

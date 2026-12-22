@@ -20,13 +20,14 @@ const vaultIcons = [
 ] as const;
 
 /**
- * SearchVault describes one unlocked vault available to this connection.
+ * SearchVault describes one browser-enabled vault and its current lock state.
  */
 export type SearchVault = {
   id: string;
   name: string;
   icon: (typeof vaultIcons)[number];
   color: "none" | keyof typeof iconPalette;
+  locked: boolean;
 };
 
 /**
@@ -60,6 +61,9 @@ export const ACTION_LOGIN_SEARCH = "login.search";
  */
 export const ACTION_LOGIN_GET = "login.get";
 
+// ACTION_VAULT_OPEN requests navigation in Paw without unlocking the vault.
+export const ACTION_VAULT_OPEN = "vault.open";
+
 /**
  * CREDENTIAL_FIELDS defines the credential names that login.get may return.
  */
@@ -89,6 +93,7 @@ export const PROTOCOL_ERROR_CODES = [
   "request_timeout",
   "response_too_large",
   "login_unavailable",
+  "vault_unavailable",
   "credential_unavailable",
   "origin_mismatch",
 ] as const;
@@ -187,10 +192,19 @@ export type FillRequest = {
  * LoginGetRequest represents either supported login.get mode.
  */
 export type LoginGetRequest = CopyRequest | FillRequest;
+
+// VaultOpenRequest identifies a vault in Paw's current catalog.
+export type VaultOpenRequest = {
+  action: typeof ACTION_VAULT_OPEN;
+  params: {
+    vault_id: string;
+  };
+};
 /**
  * BrowserRequest represents any outgoing browser protocol request.
  */
-export type BrowserRequest = AuthorizeRequest | SearchRequest | LoginGetRequest;
+export type BrowserRequest =
+  AuthorizeRequest | SearchRequest | LoginGetRequest | VaultOpenRequest;
 
 // Display favicon data as an image; never insert it as inline SVG or HTML.
 /**
@@ -217,14 +231,13 @@ export type LoginSummary = {
 };
 
 /**
- * SearchResult represents flattened search fields emitted by Go. Theme remains
- * unrestricted because persisted settings do not guarantee a fixed set of
- * values.
+ * SearchResult contains browser-enabled vaults and unlocked login summaries.
+ * Theme remains unrestricted because persisted settings do not guarantee a
+ * fixed set of values.
  */
 export type SearchResult = {
   vaults: SearchVault[];
   logins: LoginSummary[];
-  has_locked_vaults: boolean;
   theme: string;
   truncated: boolean;
 };
@@ -268,10 +281,18 @@ export type ProtocolErrorResponse = {
  * BrowserResponse represents any valid flattened backend response.
  */
 export type BrowserResponse =
+  | VaultOpenResponse
   | AuthorizationResponse
   | SearchResponse
   | CredentialResponse
   | ProtocolErrorResponse;
+
+// VaultOpenResponse confirms navigation without revealing lock state.
+export type VaultOpenResponse = {
+  result: {
+    opened: true;
+  };
+};
 
 /**
  * isObject reports whether a value is an ordinary data object, including one
@@ -399,8 +420,7 @@ function validLoginSummary(value: unknown): value is LoginSummary {
 }
 
 /**
- * isSearchResult validates a flattened search result and its login count
- * limit.
+ * isSearchResult validates a flattened search result and its protocol limits.
  */
 export function isSearchResult(value: unknown): value is SearchResult {
   if (
@@ -408,7 +428,6 @@ export function isSearchResult(value: unknown): value is SearchResult {
     !hasOnlyKeys(value, [
       "vaults",
       "logins",
-      "has_locked_vaults",
       "theme",
       "truncated",
     ])
@@ -416,7 +435,7 @@ export function isSearchResult(value: unknown): value is SearchResult {
     return false;
   }
   if (!Array.isArray(value.vaults)) return false;
-  const ids = new Set<string>();
+  const lockStates = new Map<string, boolean>();
   for (const vault of value.vaults) {
     if (
       !isObject(vault) ||
@@ -425,24 +444,25 @@ export function isSearchResult(value: unknown): value is SearchResult {
         "name",
         "icon",
         "color",
+        "locked",
       ]) ||
       typeof vault.id !== "string" ||
       !vault.id ||
-      ids.has(vault.id) ||
+      lockStates.has(vault.id) ||
       typeof vault.name !== "string" ||
       !vault.name ||
       !vaultIcons.some((icon) => icon === vault.icon) ||
       typeof vault.color !== "string" ||
-      (vault.color !== "none" && !Object.hasOwn(iconPalette, vault.color))
+      (vault.color !== "none" && !Object.hasOwn(iconPalette, vault.color)) ||
+      typeof vault.locked !== "boolean"
     )
       return false;
-    ids.add(vault.id);
+    lockStates.set(vault.id, vault.locked);
   }
   return (
     Array.isArray(value.logins) &&
     value.logins.length <= MAX_LOGIN_RESULTS &&
-    isDenseLoginSummaryArray(value.logins, ids) &&
-    typeof value.has_locked_vaults === "boolean" &&
+    isDenseLoginSummaryArray(value.logins, lockStates) &&
     typeof value.theme === "string" &&
     typeof value.truncated === "boolean" &&
     new TextEncoder().encode(
@@ -455,18 +475,18 @@ export function isSearchResult(value: unknown): value is SearchResult {
 
 /**
  * isDenseLoginSummaryArray reports whether each array slot contains a valid
- * summary.
+ * summary belonging to an unlocked vault.
  */
 function isDenseLoginSummaryArray(
   value: unknown[],
-  ids: Set<string>,
+  lockStates: ReadonlyMap<string, boolean>,
 ): value is LoginSummary[] {
   for (let index = 0; index < value.length; index += 1) {
     const login = value[index];
     if (
       !(index in value) ||
       !validLoginSummary(login) ||
-      !ids.has(login.vault_id)
+      lockStates.get(login.vault_id) !== false
     ) {
       return false;
     }
@@ -521,6 +541,15 @@ export function validateRequest(value: unknown): value is BrowserRequest {
       ]) &&
       (!("browser_name" in value.params) ||
         isBrowserName(value.params.browser_name))
+    );
+  }
+  if (value.action === ACTION_VAULT_OPEN) {
+    return (
+      hasOnlyKeys(value.params, [
+        "vault_id",
+      ]) &&
+      typeof value.params.vault_id === "string" &&
+      value.params.vault_id.length > 0
     );
   }
   if (value.action === ACTION_LOGIN_SEARCH) {
@@ -631,6 +660,19 @@ export function decodeResponse(
       return {
         result: {
           authorized: true,
+        },
+      };
+    }
+  } else if (request.action === ACTION_VAULT_OPEN) {
+    if (
+      hasOnlyKeys(result, [
+        "opened",
+      ]) &&
+      result.opened === true
+    ) {
+      return {
+        result: {
+          opened: true,
         },
       };
     }

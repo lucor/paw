@@ -151,6 +151,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, agent.GU
 		AuthorizeBrowser: a.authorizeBrowserForAgent,
 		SearchBrowser:    a.searchBrowserForAgent,
 		GetLogin:         a.getLoginForAgent,
+		OpenVault:        a.openVaultForAgent,
 	}
 }
 

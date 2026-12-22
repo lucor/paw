@@ -10,8 +10,11 @@
       <header class="popup-header">
         <h1 id="brand"><img src="/icons/48.png" alt="" width="24" height="24" />Paw</h1>
         <div id="vault-header" hidden>
-          <h1 id="vault-label"></h1>
-          <select id="vault-select" aria-label="Vault" hidden></select>
+          <h1 id="vault-label">
+            <span id="single-vault"></span>
+            <button id="vault-trigger" type="button" aria-haspopup="menu" aria-controls="vault-menu" aria-expanded="false" hidden></button>
+          </h1>
+          <div id="vault-menu" class="action-menu" role="menu" aria-label="Vaults" hidden></div>
         </div>
         <button id="disconnect-button" type="button" hidden>Disconnect</button>
       </header>
@@ -27,12 +30,13 @@
       <section id="authorized-view" aria-label="Connected to Paw" hidden>
         <input id="search-input" type="search" aria-label="Search logins" placeholder="Search logins…" autocomplete="off" />
         <p id="search-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <button id="unlock-vault" type="button" hidden>Unlock in Paw</button>
         <p id="search-error" role="alert" hidden></p>
         <button id="retry-button" type="button" hidden>Retry</button>
-        <p id="locked-notice" class="notice" hidden>Some vaults are locked. Unlock them in Paw to see more logins.</p>
-        <p id="truncated-notice" class="notice" hidden>More logins are available. Refine your search.</p>
+        <p id="locked-notice" class="notice" hidden>Some vaults are locked.</p>
+        <p id="truncated-notice" class="notice" hidden>Showing some results. Refine your search.</p>
         <div id="results" aria-label="Login results"></div>
-        <div id="copy-menu" role="menu" aria-label="Credential actions" hidden></div>
+        <div id="copy-menu" class="action-menu" role="menu" aria-label="Credential actions" hidden></div>
       </section>
       <div id="copy-feedback" role="status" aria-atomic="true"></div>
     </main>

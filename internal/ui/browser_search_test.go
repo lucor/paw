@@ -100,18 +100,27 @@ func TestBrowserSearchSurvivesEligibleVaultLock(t *testing.T) {
 	result, code := application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
 	require.Empty(t, code)
 	require.Empty(t, result.Logins)
-	require.Empty(t, result.Vaults)
-	require.True(t, result.HasLockedVaults)
+	require.Len(t, result.Vaults, 1)
+	require.Equal(t, firstID, result.Vaults[0].ID)
+	require.True(t, result.Vaults[0].Locked)
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(secondID, true))
 	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
 	require.Empty(t, code)
 	require.Len(t, result.Logins, 1)
-	require.Len(t, result.Vaults, 1)
-	require.Equal(t, secondID, result.Vaults[0].ID)
+	require.Len(t, result.Vaults, 2)
 	require.Equal(t, item.ID, result.Logins[0].ItemID)
+	fyne.DoAndWait(func() { application.unlockedVault[firstID] = first })
+	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
+	require.Empty(t, code)
+	require.Len(t, result.Vaults, 2)
+	for _, vault := range result.Vaults {
+		require.False(t, vault.Locked)
+	}
+	fyne.DoAndWait(func() { application.removeUnlockedVault(firstID) })
 	fyne.DoAndWait(func() { application.removeUnlockedVault(secondID) })
-	_, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
+	result, code = application.searchBrowserForAgent(ctx, authorized.generation, browser.SearchParams{})
 	require.Equal(t, browser.CodeAuthorizationRequired, code)
+	require.Empty(t, result.Vaults)
 }
 
 // TestBrowserSearchLeavesVaultFilesUntouched checks that search does not clean up vault files.
@@ -200,10 +209,12 @@ func TestBrowserSearchChecksGenerationAndLatestPreference(t *testing.T) {
 	fyne.DoAndWait(func() { application.settings.Theme = model.ThemeDark })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, code := application.searchBrowserForAgent(ctx, 2, browser.SearchParams{})
+	result, code := application.searchBrowserForAgent(ctx, 2, browser.SearchParams{})
 	require.Equal(t, browser.CodeAuthorizationRequired, code)
-	result, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
+	require.Empty(t, result.Vaults)
+	result, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
 	require.Empty(t, code)
+	require.Empty(t, result.Vaults)
 	require.Empty(t, result.Logins)
 	require.Equal(t, model.ThemeDark, result.Theme)
 	fyne.DoAndWait(func() { application.attachmentBusy = true })
@@ -286,9 +297,13 @@ func TestBrowserSearchOrdersEqualTitlesByVault(t *testing.T) {
 	require.Equal(t, currentIDs[0], result.Logins[0].ItemID)
 	require.Equal(t, currentIDs[1], result.Logins[1].ItemID)
 	require.Equal(t, target.Accounts[0].ID, result.Logins[2].VaultID)
-	require.False(t, result.HasLockedVaults)
+	require.Len(t, result.Vaults, 2)
+	for _, vault := range result.Vaults {
+		require.False(t, vault.Locked)
+	}
 }
 
+// TestBrowserSearchVaultCatalog checks metadata independently of query and filter.
 func TestBrowserSearchVaultCatalog(t *testing.T) {
 	application, first, second, _ := newAgentUnlockTestApp(t)
 	firstID := first.Accounts[0].ID
@@ -370,6 +385,9 @@ func TestBrowserSearchReadsCurrentSummaries(t *testing.T) {
 	lockedItem, err := model.NewLogin("Locked", "locked-user", "locked-secret", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
 	require.NoError(t, application.storage.StoreItem(locked, lockedItem))
+	// Searching must still succeed when the locked vault's contents cannot be read.
+	lockedPath := filepath.Join(application.storage.Root(), "storage", storage.FormatVaultID(locked.Accounts[0].ID), "vault.age")
+	require.NoError(t, os.WriteFile(lockedPath, []byte("invalid"), 0o600))
 	external, err := application.storage.ReadVault(id, vault.Key())
 	require.NoError(t, err)
 	const username = "display"
@@ -396,7 +414,7 @@ func TestBrowserSearchReadsCurrentSummaries(t *testing.T) {
 	defer cancel()
 	result, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{URL: "https://example.com/login"})
 	require.Empty(t, code)
-	require.True(t, result.HasLockedVaults)
+	require.Len(t, result.Vaults, 2)
 	require.Len(t, result.Logins, 2)
 	require.Equal(t, first.ID, result.Logins[0].ItemID)
 	require.True(t, result.Logins[0].MatchesOrigin)
@@ -411,14 +429,17 @@ func TestBrowserSearchReadsCurrentSummaries(t *testing.T) {
 	require.NotContains(t, string(payload), "locked-user")
 	require.NotContains(t, string(payload), "locked-secret")
 	require.NotContains(t, string(payload), lockedItem.ID)
-	require.NotContains(t, string(payload), locked.Accounts[0].ID)
 	require.NotContains(t, string(payload), "private note")
 	require.NotContains(t, string(payload), "extension-secret")
 	require.NotContains(t, string(payload), "credentials")
 	require.NotContains(t, string(payload), "extensions")
 	var document map[string]any
 	require.NoError(t, json.Unmarshal(payload, &document))
-	filtered, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "DISPLAY"})
+	filtered, code := application.searchBrowserForAgent(ctx, 1, browser.SearchParams{VaultID: locked.Accounts[0].ID})
+	require.Empty(t, code)
+	require.Equal(t, result.Vaults, filtered.Vaults)
+	require.Empty(t, filtered.Logins)
+	filtered, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{Query: "DISPLAY"})
 	require.Empty(t, code)
 	require.Len(t, filtered.Logins, 1)
 	require.Equal(t, first.ID, filtered.Logins[0].ItemID)
@@ -467,5 +488,12 @@ func TestBrowserSearchReadsCurrentSummaries(t *testing.T) {
 	result, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
 	require.Empty(t, code)
 	require.Empty(t, result.Logins)
-	require.True(t, result.HasLockedVaults)
+	require.Len(t, result.Vaults, 1)
+	require.Equal(t, locked.Accounts[0].ID, result.Vaults[0].ID)
+	require.True(t, result.Vaults[0].Locked)
+	require.NoError(t, application.storage.SetVaultBrowserIntegration(locked.Accounts[0].ID, false))
+	result, code = application.searchBrowserForAgent(ctx, 1, browser.SearchParams{})
+	require.Empty(t, code)
+	require.Empty(t, result.Vaults)
+	require.Empty(t, result.Logins)
 }

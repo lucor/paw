@@ -131,12 +131,21 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 				return browser.SearchResult{}, browser.CodeAuthorizationRequired
 			}
 			return browser.SearchResult{
-				Vaults: []browser.Vault{{
-					ID:    "v",
-					Name:  "Personal",
-					Icon:  "paw",
-					Color: "none",
-				}},
+				Vaults: []browser.Vault{
+					{
+						ID:    "v",
+						Name:  "Personal",
+						Icon:  "paw",
+						Color: "none",
+					},
+					{
+						ID:     "locked",
+						Name:   "Private",
+						Icon:   "paw",
+						Color:  "none",
+						Locked: true,
+					},
+				},
 				Logins: []browser.Login{{
 					VaultID: "v",
 					Title:   params.Query,
@@ -202,6 +211,8 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	response, err := browser.DecodeResponse(payload)
 	require.NoError(t, err)
 	require.Equal(t, browser.CodeAuthorizationRequired, response.Error.Code)
+	require.Nil(t, response.Result)
+	require.NotContains(t, string(payload), "Private")
 	require.EqualValues(t, 1, consents.Load())
 	_, err = control.Extension(browser.Extension, mustBrowserRequest(t))
 	require.NoError(t, err)
@@ -211,6 +222,9 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	response, err = browser.DecodeResponse(payload)
 	require.NoError(t, err)
 	require.Equal(t, "Example", response.Result.Search.Logins[0].Title)
+	require.Len(t, response.Result.Search.Vaults, 2)
+	require.Equal(t, "Private", response.Result.Search.Vaults[1].Name)
+	require.True(t, response.Result.Search.Vaults[1].Locked)
 	get := []byte(`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","url":"https://example.com/login","fields":["username","password"]}}`)
 	payload, err = control.Extension(browser.Extension, get)
 	require.NoError(t, err)

@@ -6,12 +6,15 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  ACTION_VAULT_OPEN,
   type CopyRequest,
   type CredentialResult,
   type FillRequest,
   type ProtocolErrorCode,
   type SearchRequest,
   type SearchResult,
+  type VaultOpenRequest,
+  type VaultOpenResponse,
 } from "./browser-protocol.ts";
 import {
   type NativeMessagingClient,
@@ -74,6 +77,9 @@ export type SearchOutcome = RequestOutcome<SearchResult>;
  */
 export type CopyOutcome = RequestOutcome<CredentialResult>;
 
+// VaultOpenOutcome reports navigation without exposing credentials.
+export type VaultOpenOutcome = RequestOutcome<VaultOpenResponse["result"]>;
+
 export interface FillGuard {
   readonly connection: AbortSignal;
   valid(): boolean;
@@ -91,6 +97,8 @@ export class AuthorizationSession {
   };
   private attempt = 0;
   private pending = new Map<string, Promise<void>>();
+  // filling covers page verification before and after the native fill request.
+  private filling?: AbortSignal;
 
   // constructor accepts the best-effort label source for new authorization requests.
   constructor(
@@ -165,6 +173,26 @@ export class AuthorizationSession {
     });
   }
 
+  // openVault uses only the existing authorized connection and never queues.
+  openVault(params: VaultOpenRequest["params"]): Promise<VaultOpenOutcome> {
+    return this.request({
+      action: ACTION_VAULT_OPEN,
+      params,
+    });
+  }
+
+  // beginFill reserves the connection before the first asynchronous page check.
+  beginFill(): AbortSignal | undefined {
+    if (this.pending.has(ACTION_VAULT_OPEN) || this.filling) return;
+    this.filling = this.connection;
+    return this.filling;
+  }
+
+  // endFill releases the reservation once the page operation has finished.
+  endFill(): void {
+    this.filling = undefined;
+  }
+
   /** connection gives a fill the signal for the exact connection it started with. */
   get connection(): AbortSignal | undefined {
     return this.getState().status === "authorized"
@@ -186,6 +214,8 @@ export class AuthorizationSession {
     );
   }
 
+  // request serializes native operations and keeps navigation exclusive.
+  private request(request: VaultOpenRequest): Promise<VaultOpenOutcome>;
   private request(request: SearchRequest): Promise<SearchOutcome>;
   private request(request: CopyRequest): Promise<CopyOutcome>;
   private request(
@@ -193,9 +223,9 @@ export class AuthorizationSession {
     guard: FillGuard,
   ): Promise<RequestOutcome<CredentialResult>>;
   private async request(
-    request: SearchRequest | CopyRequest | FillRequest,
+    request: SearchRequest | CopyRequest | FillRequest | VaultOpenRequest,
     guard?: FillGuard,
-  ): Promise<SearchOutcome | CopyOutcome> {
+  ): Promise<SearchOutcome | CopyOutcome | VaultOpenOutcome> {
     this.reconcileClosedClient();
     const client = this.client;
     const state = this.state;
@@ -211,7 +241,12 @@ export class AuthorizationSession {
     const attempt = this.attempt;
     // Reserve one slot per action before waiting. Only completion signals
     // survive here, so the session never caches a credential response.
-    if (this.pending.has(request.action)) {
+    if (
+      this.pending.has(request.action) ||
+      this.pending.has(ACTION_VAULT_OPEN) ||
+      (request.action === ACTION_VAULT_OPEN &&
+        (this.pending.size > 0 || this.filling))
+    ) {
       return {
         kind: "failure",
         code: "request_in_progress",
@@ -276,6 +311,12 @@ export class AuthorizationSession {
         return {
           kind: "superseded",
         };
+      if (request.action === ACTION_VAULT_OPEN && "opened" in response.result) {
+        return {
+          kind: "success",
+          result: response.result,
+        };
+      }
       if (
         request.action === ACTION_LOGIN_SEARCH &&
         "logins" in response.result
@@ -288,6 +329,7 @@ export class AuthorizationSession {
       if (
         request.action === ACTION_LOGIN_GET &&
         !("logins" in response.result) &&
+        !("opened" in response.result) &&
         !("authorized" in response.result)
       ) {
         return {

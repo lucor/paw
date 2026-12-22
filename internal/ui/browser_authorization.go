@@ -91,7 +91,7 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 		return
 	}
 
-	message := newText(browserName+" wants to connect to Paw.\n\nAllow access to logins in unlocked vaults with browser integration enabled?", bodyStyle)
+	message := newText(browserName+" wants to connect to Paw.\n\nAllow access to the names of browser-enabled vaults and to login data from those that are unlocked?", bodyStyle)
 	// Resize the label first so its minimum height accounts for line wrapping.
 	message.Resize(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height))
 	content := container.NewGridWrap(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height), message)

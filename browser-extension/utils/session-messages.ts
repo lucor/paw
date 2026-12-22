@@ -4,9 +4,9 @@
 import type { Browser } from "wxt/browser";
 import {
   ACTION_LOGIN_GET,
-  ACTION_LOGIN_SEARCH,
   type CopyRequest,
   type SearchRequest,
+  type VaultOpenRequest,
   validateRequest,
 } from "./browser-protocol.ts";
 import type {
@@ -14,12 +14,17 @@ import type {
   CopyOutcome,
   SearchOutcome,
   SessionState,
+  VaultOpenOutcome,
 } from "./session.ts";
 
 /**
  * SessionMessage defines the popup's limited internal session commands.
  */
 export type SessionMessage =
+  | {
+      type: "vault.open";
+      params: VaultOpenRequest["params"];
+    }
   | {
       type: "session.status";
     }
@@ -65,12 +70,12 @@ export function isSessionMessage(value: unknown): value is SessionMessage {
       })
     );
   }
-  if (type === "login.search") {
+  if (type === "login.search" || type === "vault.open") {
     return (
       Object.keys(value).length === 2 &&
       Object.hasOwn(value, "params") &&
       validateRequest({
-        action: ACTION_LOGIN_SEARCH,
+        action: type,
         params: value.params,
       })
     );
@@ -98,7 +103,9 @@ export function createSessionMessageHandler(
 ): (
   message: unknown,
   sender: Browser.runtime.MessageSender,
-  sendResponse: (response: SessionState | SearchOutcome | CopyOutcome) => void,
+  sendResponse: (
+    response: SessionState | SearchOutcome | CopyOutcome | VaultOpenOutcome,
+  ) => void,
 ) => boolean | undefined {
   return (message, sender, sendResponse) => {
     if (
@@ -121,9 +128,11 @@ export function createSessionMessageHandler(
     const operation =
       message.type === "session.authorize"
         ? session.authorize()
-        : message.type === "login.copy"
-          ? session.copy(message.params)
-          : session.search(message.params);
+        : message.type === "vault.open"
+          ? session.openVault(message.params)
+          : message.type === "login.copy"
+            ? session.copy(message.params)
+            : session.search(message.params);
     void operation.then(
       (state) => {
         try {

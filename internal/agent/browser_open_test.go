@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package agent
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/browser"
+)
+
+// TestBrowserVaultOpen checks connection ownership, deadlines and epoch revocation.
+func TestBrowserVaultOpen(t *testing.T) {
+	calls := 0
+	var server *Agent
+	server = NewGUI(GUICallbacks{
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 7, "" },
+		OpenVault: func(ctx context.Context, generation uint64, params browser.VaultOpenParams) string {
+			calls++
+			require.EqualValues(t, 7, generation)
+			require.Equal(t, "target", params.VaultID)
+			switch calls {
+			case 2:
+				<-ctx.Done()
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+			case 3:
+				require.NoError(t, server.Close())
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+			}
+			return ""
+		},
+	})
+	connection := &connectionAgent{Agent: server}
+	other := &connectionAgent{Agent: server}
+	request := []byte(`{"action":"vault.open","params":{"vault_id":"target"}}`)
+	_, err := connection.browserExtension(mustBrowserRequest(t))
+	require.NoError(t, err)
+	payload, err := other.browserExtension(request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"error":{"code":"authorization_required"}}`, string(payload))
+	payload, err = connection.browserExtension(request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"result":{"opened":true}}`, string(payload))
+	response, err := browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.True(t, browserResponseMatches(browser.ActionVaultOpen, response.Result))
+	require.False(t, browserResponseMatches(browser.ActionLoginGet, response.Result))
+	for _, expected := range []string{browser.CodeRequestTimeout, browser.CodeAuthorizationRequired, browser.CodeAuthorizationRequired} {
+		payload, err = connection.browserExtension(request)
+		require.NoError(t, err)
+		response, err = browser.DecodeResponse(payload)
+		require.NoError(t, err)
+		require.Equal(t, expected, response.Error.Code)
+	}
+	require.Equal(t, 3, calls)
+}

@@ -18,7 +18,6 @@ import {
   hidePaw,
   lockActiveVault,
   pawHasFocus,
-  selectWorkVault,
   unlockSyntheticVault,
 } from "./desktop.ts";
 
@@ -26,6 +25,17 @@ const extensionID = "ohjpkogjiflbfojapbclppikjgdianon";
 const hostManifestPath =
   "/home/paw/.config/chromium/NativeMessagingHosts/paw.json";
 const progressPath = "/artifacts/e2e-progress.log";
+
+// chooseVault activates either a filter or a locked vault action by its visible name.
+async function chooseVault(page: Page, name: string): Promise<void> {
+  await page.locator("#vault-trigger").click();
+  await page
+    .locator("#vault-menu")
+    .getByText(name, {
+      exact: true,
+    })
+    .click();
+}
 
 function markProgress(stage: string): void {
   appendFileSync(progressPath, `${stage}\n`);
@@ -340,10 +350,8 @@ async function checkLongLabels(page: Page): Promise<void> {
     .click();
   await expect(page.locator("#copy-feedback")).toHaveText("Username copied");
   await checkClipboard(page, "team");
-  const selector = page.getByRole("combobox");
-  await selector.selectOption({
-    label: labels.vault,
-  });
+  const selector = page.locator("#vault-trigger");
+  await chooseVault(page, labels.vault);
   await expect(page.locator("#results .vault-badge")).toHaveCount(0);
   await expect(rows).toHaveCount(2);
   await expect(selector).toHaveAttribute("title", labels.vault);
@@ -355,7 +363,7 @@ async function checkLongLabels(page: Page): Promise<void> {
   await checkPopupSize(page);
   await captureThemes(page, "long-selected");
   await page.reload();
-  await expect(selector).toHaveValue("");
+  await expect(selector).toHaveJSProperty("value", "");
 }
 
 function nativeHostProcessIsRunning(): boolean {
@@ -529,23 +537,35 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         exact: true,
       }),
     ).toBeVisible();
-    const selector = header.getByRole("combobox", {
-      name: "Vault",
-    });
+    const selector = header.locator("#vault-trigger");
     await expect(brand).toBeHidden();
-    await expect(label).toHaveText("E2E");
+    await expect(label).toHaveText("All vaults");
     await expect(popup.locator("#locked-notice")).toBeVisible();
     await expect(label.locator(".vault-icon img:visible")).toHaveAttribute(
       "src",
-      /\/paw\.png$/,
+      /\/vault\.png$/,
     );
-    await expect(selector).toHaveCount(0);
+    await expect(selector).toHaveJSProperty("value", "");
+    await expect(popup.locator("#vault-menu button")).toHaveText([
+      "All vaults",
+      "E2E",
+      "Work",
+    ]);
+    await expect(
+      popup.locator('#vault-menu [role="group"] button').filter({
+        hasText: "Work",
+      }),
+    ).toBeEnabled();
     expect(
-      await indicator.evaluate(
+      await selector.evaluate(
         (node) => getComputedStyle(node, "::after").content,
       ),
-    ).toBe("none");
-    await expect(indicator.locator("button, [tabindex]")).toHaveCount(0);
+    ).not.toBe("none");
+    await expect(selector).toHaveAccessibleName("Vault: All vaults");
+    await selector.click();
+    await captureThemes(popup, "vault-menu");
+    await popup.keyboard.press("Escape");
+    await expect(selector).toBeFocused();
     await expect(popup.locator("#authorized-view > :first-child")).toHaveId(
       "search-input",
     );
@@ -755,8 +775,25 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     }
     markProgress("authorized-popup-interactions-verified");
 
-    selectWorkVault();
+    // Use a separate popup so successful navigation can close its own page.
+    const navigation = await context.newPage();
+    await navigation.goto(popup.url());
+    hidePaw();
+    await Promise.all([
+      navigation.waitForEvent("close", {
+        timeout: 8000,
+      }),
+      chooseVault(navigation, "Work"),
+    ]);
     await expect.poll(pawWindowTitle).toBe("Paw");
+    await expect.poll(pawHasFocus).toBe(true);
+    // A second navigation must leave the active unlock screen alone.
+    await chooseVault(popup, "E2E");
+    await expect(label).toHaveText("E2E");
+    await expect(login).toBeVisible();
+    await chooseVault(popup, "Work");
+    await expect(feedback).toHaveText("Paw is busy. Try again.");
+    await expect(label).toHaveText("E2E");
     unlockSyntheticVault("synthetic-e2e-master-password");
     await expect.poll(pawWindowTitle).toBe("Work - Paw");
     markProgress("work-vault-unlocked");
@@ -782,17 +819,18 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     });
     await popup.reload();
     await expect(selector).toBeVisible();
-    await expect(selector).toHaveValue("");
-    await expect(selector.locator("option")).toHaveText([
+    await expect(selector).toHaveJSProperty("value", "");
+    await expect(popup.locator("#vault-menu button")).toHaveText([
       "All vaults",
       "E2E",
       "Work",
     ]);
+    await expect(popup.locator('#vault-menu [role="group"]')).toHaveCount(0);
     await expect(label).toHaveText("All vaults");
     await expect(brand).toBeHidden();
     await expect(popup.locator("#locked-notice")).toBeHidden();
     expect(
-      await indicator.evaluate(
+      await selector.evaluate(
         (node) => getComputedStyle(node, "::after").content,
       ),
     ).not.toBe("none");
@@ -913,9 +951,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         "Synthetic login",
       ],
     ] as const) {
-      await selector.selectOption({
-        label,
-      });
+      await chooseVault(popup, label);
       await expect(search).toHaveValue("synthetic");
       await expect(header.locator("#vault-label")).toHaveText(label);
       await expect(header.locator("#vault-label img:visible")).toHaveAttribute(
@@ -934,19 +970,17 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         }),
       ).toHaveCount(0);
     }
-    await selector.selectOption("");
+    await chooseVault(popup, "All vaults");
     await expect(matches.locator(".vault-name")).toHaveText([
       "E2E",
       "Work",
     ]);
     await search.fill("no-synthetic-match");
     await expect(popup.getByText("No matching logins.")).toBeVisible();
-    await expect(selector.locator("option")).toHaveCount(3);
+    await expect(popup.locator("#vault-menu button")).toHaveCount(3);
     markProgress("multi-vault-selection-verified");
     await checkLongLabels(popup);
-    await selector.selectOption({
-      label: "Work",
-    });
+    await chooseVault(popup, "Work");
     await expect(popup.locator(".login-title")).toHaveText([
       "Synthetic team",
       "Team calendar",
@@ -963,8 +997,18 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     lockActiveVault();
     await popup.bringToFront();
     await search.fill("synthetic");
-    await expect(label).toHaveText("E2E");
-    await expect(selector).toHaveCount(0);
+    await expect(label).toHaveText("All vaults");
+    await expect(selector).toHaveJSProperty("value", "");
+    await expect(popup.locator("#vault-menu button")).toHaveText([
+      "All vaults",
+      "E2E",
+      "Work",
+    ]);
+    await expect(
+      popup.locator('#vault-menu [role="group"] button').filter({
+        hasText: "Work",
+      }),
+    ).toBeEnabled();
     await expect(popup.locator("#locked-notice")).toBeVisible();
     await expect(search).toHaveValue("synthetic");
     await expect(popup.locator(".login-title")).toHaveText([

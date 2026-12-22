@@ -158,9 +158,13 @@ class FillOperation implements FillGuard {
       session.connection !== this.connection
     )
       return;
-    const { logins, truncated, has_locked_vaults } = outcome.result;
+    const { logins, truncated, vaults } = outcome.result;
     const matches = logins.filter((login) => login.matches_origin);
-    if (truncated || has_locked_vaults || matches.length > 1) {
+    if (
+      truncated ||
+      vaults.some((vault) => vault.locked) ||
+      matches.length > 1
+    ) {
       // The popup starts fresh. Never resume this operation after selection.
       if (
         (await this.verifyTarget()) &&
@@ -387,14 +391,16 @@ export class Autofill {
   // start reserves the connection and registers cancellation guards before either path waits.
   private async start(target: FillCommand | ShortcutTarget) {
     const origin = extractPageOrigin(target.url);
-    const connection = this.session.connection;
-    if (this.current || !origin || !connection) return false;
+    if (this.current || !origin) return false;
+    const connection = this.session.beginFill();
+    if (!connection) return false;
     const operation = new FillOperation(this.api, target, origin, connection);
     this.current = operation;
     try {
       return await operation.run();
     } finally {
       this.current = undefined;
+      this.session.endFill();
     }
   }
 }

@@ -61,7 +61,6 @@ const empty = {
   result: {
     vaults: [],
     logins: [],
-    has_locked_vaults: false,
     truncated: false,
     theme: "system",
   },
@@ -354,6 +353,7 @@ const result = {
       name: "Test",
       icon: "vault",
       color: "none",
+      locked: false,
     },
   ],
   logins: [
@@ -483,7 +483,16 @@ for (const [name, response, opens] of [
     "locked",
     {
       ...result,
-      has_locked_vaults: true,
+      vaults: [
+        ...result.vaults,
+        {
+          id: "locked",
+          name: "Locked",
+          icon: "vault",
+          color: "none",
+          locked: true,
+        },
+      ],
     },
     true,
   ],
@@ -535,6 +544,39 @@ for (const [name, response, opens] of [
     finished.resolve(false);
   });
 }
+
+test("navigation blocks popup and shortcut fills without resuming either", async () => {
+  const { handler, tab, session, send, port, executeScript } = await setup();
+  const pending = session.openVault({
+    vault_id: "work",
+  });
+  handler.onCommand("fill-login", tab);
+  expect(await send(start)).toBe(false);
+  port.receive({
+    result: {
+      opened: true,
+    },
+  });
+  expect((await pending).kind).toBe("success");
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(port.sent).toHaveLength(2);
+});
+
+test("navigation cannot interrupt a fill awaiting the document", async () => {
+  const { begin, session, port, finished } = await setup();
+  const { status } = await begin();
+  expect(
+    await session.openVault({
+      vault_id: "work",
+    }),
+  ).toEqual({
+    kind: "failure",
+    code: "request_in_progress",
+  });
+  finished.resolve(false);
+  expect(await status).toBe(false);
+  expect(port.sent).toHaveLength(1);
+});
 
 test("shortcut requires an authorized connection and the command tab", async () => {
   const { handler, tab, session, executeScript } = await setup();

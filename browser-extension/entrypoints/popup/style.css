@@ -106,7 +106,6 @@ h2 {
 }
 
 button,
-select,
 input {
   box-sizing: border-box;
   min-height: 2rem;
@@ -164,18 +163,22 @@ button:disabled {
   font-size: 0.9375rem;
 }
 
-/* Keep native selection and keyboard handling over the themed label. */
-#vault-select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+#vault-trigger {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
   min-height: 0;
-  opacity: 0;
-  cursor: pointer;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
 }
 
-#vault-header:has(select:not([hidden]))::after {
+#vault-trigger:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+#vault-trigger::after {
   content: "";
   flex: none;
   width: 0.375rem;
@@ -185,15 +188,6 @@ button:disabled {
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
   pointer-events: none;
-}
-
-#vault-header:has(select:hover) {
-  background: var(--hover);
-}
-
-#vault-header:has(select:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 #search-input {
@@ -410,9 +404,63 @@ button:disabled {
 }
 
 #copy-menu {
-  position: absolute;
   right: 3.5rem;
   width: 10.5rem;
+}
+
+#vault-menu {
+  top: 100%;
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(13rem, 80vw);
+  overscroll-behavior: contain;
+}
+
+#locked-heading {
+  margin-top: 0.25rem;
+  padding: 0.375rem 0.625rem 0.125rem;
+  border-top: 1px solid var(--separator);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+#vault-menu [aria-checked="true"]::after {
+  content: "";
+  margin-left: auto;
+  flex: none;
+  width: 0.3rem;
+  height: 0.625rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.vault-lock {
+  position: relative;
+  margin: 0.25rem 0 0 auto;
+  flex: none;
+  width: 0.625rem;
+  height: 0.4375rem;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.vault-lock::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0.375rem;
+  height: 0.3125rem;
+  border: inherit;
+  border-bottom: none;
+  border-radius: 1rem 1rem 0 0;
+}
+
+.action-menu {
+  position: absolute;
   max-height: calc(100vh - 1rem);
   overflow: auto;
   z-index: 2;
@@ -423,7 +471,7 @@ button:disabled {
   box-shadow: 0 3px 12px #0003;
 }
 
-#copy-menu button {
+.action-menu button {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -432,10 +480,6 @@ button:disabled {
   border: none;
   font-weight: 400;
   outline-offset: -2px;
-}
-
-#copy-menu button:is(:hover, :focus) {
-  background: var(--hover);
 }
 
 #copy-feedback:not(:empty) {

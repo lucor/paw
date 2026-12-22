@@ -35,8 +35,8 @@ func (a *app) searchBrowserForAgent(ctx context.Context, generation uint64, para
 	}
 }
 
-// searchBrowser reads current vault summaries on the Fyne thread. It returns
-// summary fields only, never credentials. Subtitle is display text and may not
+// searchBrowser reads enabled vault metadata and unlocked login summaries on
+// the Fyne thread. It returns no credentials. Subtitle is display text and may not
 // be the actual username. A matching origin changes result order; it does not
 // enable autofill.
 func (a *app) searchBrowser(ctx context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
@@ -54,22 +54,19 @@ func (a *app) searchBrowser(ctx context.Context, generation uint64, params brows
 		if ctx.Err() != nil {
 			return browser.SearchResult{}, browserRequestContextCode(ctx)
 		}
-		unlocked := a.unlockedVault[info.ID]
 		if !info.BrowserIntegrationEnabled {
 			continue
 		}
-		if unlocked == nil {
-			result.HasLockedVaults = true
-			continue
-		}
+		unlocked := a.unlockedVault[info.ID]
 		appearance := model.NormalizeVaultAppearance(info.Appearance)
 		result.Vaults = append(result.Vaults, browser.Vault{
-			ID:    info.ID,
-			Name:  info.Name,
-			Icon:  appearance.Icon,
-			Color: appearance.Color,
+			ID:     info.ID,
+			Name:   info.Name,
+			Icon:   appearance.Icon,
+			Color:  appearance.Color,
+			Locked: unlocked == nil,
 		})
-		if params.VaultID != "" && info.ID != params.VaultID {
+		if unlocked == nil || (params.VaultID != "" && info.ID != params.VaultID) {
 			continue
 		}
 		sortNames[info.ID] = strings.ToLower(info.Name)

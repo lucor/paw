@@ -45,10 +45,10 @@ const result = (
       name: "Personal",
       icon: "paw",
       color: "none",
+      locked: false,
     },
   ],
   logins,
-  has_locked_vaults: false,
   theme: "system",
   truncated: false,
   ...extra,
@@ -83,6 +83,7 @@ describe("popup search presentation", () => {
       name: "All vaults",
       icon: "vault",
       color: "none",
+      locked: false,
     });
     if (!all.header) throw new Error("missing vault header");
     expect(all.options).toEqual([
@@ -116,6 +117,42 @@ describe("popup search presentation", () => {
     expect(filtered.header).toEqual(second);
     expect(filtered.options).toEqual(all.options);
     expect(filtered.rows.size).toBe(0);
+    const lockedFirst = {
+      ...first,
+      id: "locked-first",
+      locked: true,
+    };
+    const lockedSecond = {
+      ...second,
+      id: "locked-second",
+      locked: true,
+    };
+    const withLocked = [
+      lockedFirst,
+      first,
+      lockedSecond,
+      second,
+    ];
+    for (const [selection, expected] of [
+      [
+        "",
+        all,
+      ],
+      [
+        second.id,
+        filtered,
+      ],
+    ] as const) {
+      expect(vaultPresentation(withLocked, selection)).toEqual({
+        ...expected,
+        options: [
+          all.header,
+          ...both,
+          lockedFirst,
+          lockedSecond,
+        ],
+      });
+    }
     expect(vaultPresentation([], "").header).toBeUndefined();
     expect(vaultPresentation(both, "unavailable")).toEqual(all);
     expect(
@@ -126,6 +163,93 @@ describe("popup search presentation", () => {
         second.id,
       ),
     ).toEqual(single);
+  });
+
+  test("keeps menu order and selects by ID when vault names match", () => {
+    const [first] = result().vaults;
+    if (!first) throw new Error("missing fixture vault");
+    const second = {
+      ...first,
+      id: "second",
+    };
+    const locked = {
+      ...first,
+      id: "locked",
+      locked: true,
+    };
+    const menu = vaultPresentation(
+      [
+        locked,
+        first,
+        second,
+      ],
+      second.id,
+    );
+    expect(menu.options.map((vault) => vault.id)).toEqual([
+      "",
+      first.id,
+      second.id,
+      locked.id,
+    ]);
+    expect(menu.header).toBe(second);
+  });
+
+  test("includes locked vaults in the selector and only selects unlocked vaults", () => {
+    const { vaults } = result();
+    const [available] = vaults;
+    if (!available) throw new Error("missing fixture vault");
+    const locked = {
+      ...available,
+      id: "locked",
+      name: "Work",
+      icon: "house" as const,
+      locked: true,
+    };
+    const catalog = [
+      available,
+      locked,
+    ];
+    const all = vaultPresentation(catalog, "");
+    if (!all.header) throw new Error("missing vault header");
+    expect(all.header.name).toBe("All vaults");
+    expect(all.options).toEqual([
+      all.header,
+      available,
+      locked,
+    ]);
+    expect(all.rows.size).toBe(0);
+    const selected = vaultPresentation(catalog, available.id);
+    expect(selected.header).toEqual(available);
+    expect(selected.options).toEqual(all.options);
+    expect(vaultPresentation(vaults, available.id).options).toEqual([]);
+    expect(vaultPresentation(catalog, locked.id)).toEqual(all);
+
+    const lockedOnly = vaultPresentation(
+      [
+        locked,
+      ],
+      "",
+    );
+    expect(lockedOnly.header).toEqual(locked);
+    expect(lockedOnly.options).toEqual([]);
+    expect(lockedOnly.rows.size).toBe(0);
+
+    const allLocked = vaultPresentation(
+      [
+        {
+          ...available,
+          locked: true,
+        },
+        locked,
+      ],
+      available.id,
+    );
+    expect(allLocked.header).toEqual(all.header);
+    expect(allLocked.options.slice(1).map((vault) => vault.locked)).toEqual([
+      true,
+      true,
+    ]);
+    expect(allLocked.rows.size).toBe(0);
   });
 
   test("filters navigable websites and preserves valid destinations in order", () => {
@@ -252,9 +376,33 @@ describe("popup search presentation", () => {
     ).toBe("data:image/svg+xml;base64,PHN2Zz4=");
   });
 
-  test("presents empty results and independent locked and truncated notices", () => {
+  test("explains how to unlock the sole locked vault even with a search query", () => {
+    const locked = result([], {
+      vaults: result().vaults.map((vault) => ({
+        ...vault,
+        locked: true,
+      })),
+    });
+    expect(searchEmptyMessage("", locked)).toBe(
+      "This vault is locked. Unlock it in Paw.",
+    );
+    expect(searchEmptyMessage("needle", locked)).toBe(
+      "This vault is locked. Unlock it in Paw.",
+    );
+  });
+
+  test("presents empty results with a mixed vault catalog and truncated results", () => {
     const emptyWithNotices = result([], {
-      has_locked_vaults: true,
+      vaults: [
+        ...result().vaults,
+        {
+          id: "work",
+          name: "Work",
+          icon: "house",
+          color: "none",
+          locked: true,
+        },
+      ],
       truncated: true,
     });
     expect(searchEmptyMessage("", emptyWithNotices)).toBe(
@@ -263,7 +411,7 @@ describe("popup search presentation", () => {
     expect(searchEmptyMessage("needle", emptyWithNotices)).toBe(
       "No matching logins.",
     );
-    expect(emptyWithNotices.has_locked_vaults).toBe(true);
+    expect(emptyWithNotices.vaults.some((vault) => vault.locked)).toBe(true);
     expect(emptyWithNotices.truncated).toBe(true);
     expect(
       searchEmptyMessage(
