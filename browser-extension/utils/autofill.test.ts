@@ -290,9 +290,9 @@ async function setup(field?: CredentialField) {
       if (!handler.onMessage(message, from, resolve)) resolve(undefined);
     });
   }
-  // begin starts either entry point and waits for the injected listener.
-  async function begin(shortcut = false) {
-    if (shortcut) handler.onCommand(`fill-${field ?? "login"}`, tab);
+  // begin starts either entry point and waits for the injected listener to request a detected field.
+  async function begin(shortcut = false, requestedField = field ?? "password") {
+    if (shortcut) handler.onCommand("fill-login", tab);
     // status tracks document completion for shortcuts and the popup response otherwise.
     const status = shortcut ? finished.promise : send(command);
     const options = await injection.promise;
@@ -300,7 +300,7 @@ async function setup(field?: CredentialField) {
       type: "fill.credentials",
       id: (await delivery.promise).id,
       fields: [
-        field ?? "password",
+        requestedField,
       ],
     };
     return {
@@ -362,7 +362,7 @@ const result = {
 };
 
 test("shortcut searches only the origin and rejects overlapping operations", async () => {
-  const fixture = await setup("password");
+  const fixture = await setup();
   const {
     handler,
     tab,
@@ -522,12 +522,12 @@ for (const [name, response, opens] of [
   ],
 ] as const) {
   test(`shortcut stops without retrieval for ${name}`, async () => {
-    const fixture = await setup("totp");
+    const fixture = await setup();
     const { openPopup, port, searched, finished, check, tab } = fixture;
     if (name === "popup failure")
       openPopup.mockRejectedValueOnce(new Error("blocked"));
     if (name === "stale target") check.mockReturnValue(false);
-    const { redeem } = await fixture.begin(true);
+    const { redeem } = await fixture.begin(true, "totp");
     const reply = redeem();
     await searched.promise;
     port.receive({
@@ -589,6 +589,21 @@ test("shortcut requires an authorized connection and the command tab", async () 
   handler.onCommand("fill-login", tab);
   await Bun.sleep(0);
   expect(executeScript).not.toHaveBeenCalled();
+});
+
+test("ignores commands other than fill-login", async () => {
+  const { handler, tab, executeScript, port } = await setup();
+  for (const command of [
+    "_execute_action",
+    "fill-username",
+    "fill-password",
+    "fill-totp",
+  ]) {
+    handler.onCommand(command, tab);
+  }
+  await Promise.resolve();
+  expect(executeScript).not.toHaveBeenCalled();
+  expect(port.sent).toHaveLength(1);
 });
 
 test("manual fill redeems exactly the authorized field through one injection", async () => {

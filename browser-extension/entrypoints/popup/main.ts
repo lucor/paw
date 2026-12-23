@@ -35,7 +35,11 @@ import {
   vaultPresentation,
 } from "../../utils/popup-search.ts";
 import { PopupSearchController } from "../../utils/popup-search-controller.ts";
-import { popupShortcut } from "../../utils/popup-shortcuts.ts";
+import {
+  type CredentialAction,
+  credentialShortcutLabel,
+  popupShortcut,
+} from "../../utils/popup-shortcuts.ts";
 import type { SessionMessage } from "../../utils/session-messages.ts";
 import "./style.css";
 
@@ -83,6 +87,8 @@ const lockedNotice = getElement("locked-notice", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
 const credentialMenu = getElement("credential-menu", HTMLElement);
+// mac uses the same platform convention for Option recognition and labels.
+const mac = navigator.platform.startsWith("Mac");
 let menu = credentialMenu;
 const feedback = getElement("copy-feedback", HTMLElement);
 // rowLogins associates rendered rows with their login without storing selection.
@@ -456,20 +462,14 @@ async function openVault(id: string): Promise<void> {
   if (generation === lifecycle) notify("Could not open vault in Paw.");
 }
 
-// notify displays transient feedback, replacing any previous message.
-function notify(message: string, duration = 5000): void {
+// notify displays feedback for five seconds, replacing any previous message.
+function notify(message: string): void {
   window.clearTimeout(feedbackTimer);
   feedback.textContent = message;
   feedbackTimer = window.setTimeout(() => {
     feedback.textContent = "";
-  }, duration);
+  }, 5000);
 }
-
-const fieldLabels = {
-  username: "Username",
-  password: "Password",
-  totp: "OTP",
-};
 
 // refreshLogins keeps keyboard navigation available when replacing login controls.
 function refreshLogins(): void {
@@ -486,7 +486,10 @@ function refreshLogins(): void {
   searchController.retry();
 }
 
-// copyField refreshes missing logins without retrying the credential request.
+/**
+ * copyField closes the popup after a successful clipboard write.
+ * A missing login refreshes the list without retrying the copy.
+ */
 async function copyField(
   login: LoginSummary,
   field: CredentialField,
@@ -531,8 +534,11 @@ async function copyField(
       notify("Credential unavailable");
       return;
     }
-    if (status === "copied") notify(`${fieldLabels[field]} copied`, 2000);
-    else notify(status);
+    if (status === "copied") {
+      window.close();
+      return;
+    }
+    notify(status);
   } catch {
     if (generation === lifecycle) renderCommunicationFailure();
   } finally {
@@ -584,6 +590,36 @@ function openVaultMenu(event: MouseEvent | KeyboardEvent): void {
   buttons[last ? buttons.length - 1 : 0]?.focus();
 }
 
+// credentialActionAvailable controls menu visibility and shortcut activation.
+function credentialActionAvailable(
+  login: LoginSummary,
+  action: CredentialAction,
+  field: CredentialField,
+): boolean {
+  return (
+    authorizedViewActive &&
+    (field !== "totp" || login.has_totp) &&
+    (action === "Copy" || (pageTarget !== undefined && login.matches_origin))
+  );
+}
+
+// runCredentialAction executes the same guarded operation for clicks and shortcuts.
+function runCredentialAction(
+  login: LoginSummary,
+  action: CredentialAction,
+  field: CredentialField,
+  event: MouseEvent | KeyboardEvent,
+): void {
+  if (!credentialActionAvailable(login, action, field)) return;
+  if (event instanceof KeyboardEvent) event.preventDefault();
+  if (action === "Copy") {
+    void copyField(login, field);
+  } else {
+    closeMenu();
+    void fillLogin(login, field);
+  }
+}
+
 // openCredentialMenu offers copy actions and shows fill actions only for the active page's matches.
 function openCredentialMenu(
   login: LoginSummary,
@@ -593,14 +629,19 @@ function openCredentialMenu(
   for (const action of [
     "Copy",
     "Fill",
-  ]) {
-    if (action === "Fill" && (!pageTarget || !login.matches_origin)) continue;
+  ] as const) {
     for (const field of CREDENTIAL_FIELDS) {
-      if (field === "totp" && !login.has_totp) continue;
+      if (!credentialActionAvailable(login, action, field)) continue;
+      const shortcut = credentialShortcutLabel(action, field);
+      const hint = document.createElement("span");
+      hint.className = "credential-shortcut";
+      hint.setAttribute("aria-hidden", "true");
+      hint.textContent = mac ? shortcut.replace("Alt", "Option") : shortcut;
       const button = document.createElement("button");
       button.type = "button";
       button.tabIndex = -1;
       button.setAttribute("role", "menuitem");
+      button.setAttribute("aria-keyshortcuts", shortcut);
       button.append(
         createThemedIcon(
           field === "username"
@@ -610,15 +651,11 @@ function openCredentialMenu(
               : "otp",
         ),
         `${action} ${field === "totp" ? "OTP" : field}`,
+        hint,
       );
       // activate runs the chosen credential action and closes the menu.
-      function activate() {
-        if (action === "Copy") {
-          void copyField(login, field);
-        } else {
-          closeMenu();
-          void fillLogin(login, field);
-        }
+      function activate(event: MouseEvent) {
+        runCredentialAction(login, action, field, event);
       }
       button.addEventListener("click", activate);
       menu.append(button);
@@ -811,7 +848,7 @@ function createLoginRow(
 
 // handleShortcut uses live focus and the open menu to resolve popup actions.
 function handleShortcut(event: KeyboardEvent): void {
-  const shortcut = popupShortcut(event, navigator.platform.startsWith("Mac"));
+  const shortcut = popupShortcut(event, mac);
   const focus = document.activeElement;
   if (!shortcut || !focus || !authorizedViewActive) return;
 
@@ -830,7 +867,10 @@ function handleShortcut(event: KeyboardEvent): void {
     const target = rows[next];
     if (!target && !row) return;
     event.preventDefault();
-    target?.querySelector<HTMLButtonElement>(".login-actions")?.focus({
+    const action =
+      target?.querySelector<HTMLButtonElement>(".login-fill:enabled") ??
+      target?.querySelector<HTMLButtonElement>(".login-actions");
+    action?.focus({
       preventScroll: true,
     });
     target?.scrollIntoView({
@@ -859,9 +899,7 @@ function handleShortcut(event: KeyboardEvent): void {
     }
     return;
   }
-  if (shortcut === "totp" && !login.has_totp) return;
-  event.preventDefault();
-  void copyField(login, shortcut);
+  runCredentialAction(login, shortcut.action, shortcut.field, event);
 }
 
 function createThemedIcon(

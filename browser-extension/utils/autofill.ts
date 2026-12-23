@@ -12,11 +12,7 @@ import {
   isFillId,
   isTargetDocument,
 } from "./autofill-messages.ts";
-import {
-  type CredentialResult,
-  isCredentialField,
-  isObject,
-} from "./browser-protocol.ts";
+import { type CredentialResult, isObject } from "./browser-protocol.ts";
 import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
 import { extractPageOrigin } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
@@ -292,6 +288,8 @@ class FillOperation implements FillGuard {
     )
       return false;
     this.started = true;
+    const field =
+      this.target.type === "login.fill" ? this.target.field : undefined;
     const status: unknown = await this.api.tabs.sendMessage(
       this.target.tabId,
       {
@@ -301,9 +299,9 @@ class FillOperation implements FillGuard {
         url: this.target.url,
         origin: this.origin,
         expires: this.expires,
-        ...(this.target.field !== undefined
+        ...(field !== undefined
           ? {
-              field: this.target.field,
+              field,
             }
           : {}),
       } satisfies FillStart,
@@ -328,6 +326,7 @@ export class Autofill {
   // onCommand binds the browser's active tab synchronously so a switch cannot retarget the fill.
   readonly onCommand = (command: string, tab?: Browser.tabs.Tab) => {
     if (
+      command !== "fill-login" ||
       !tab?.active ||
       tab.id === undefined ||
       !tab.url ||
@@ -335,19 +334,11 @@ export class Autofill {
       tab.status !== "complete"
     )
       return;
-    if (!command.startsWith("fill-")) return;
-    const field = command.slice(5);
-    if (field !== "login" && !isCredentialField(field)) return;
     void this.start({
       type: "shortcut",
       tabId: tab.id,
       windowId: tab.windowId,
       url: tab.url,
-      ...(field === "login"
-        ? {}
-        : {
-            field,
-          }),
     }).catch(() => false);
   };
 

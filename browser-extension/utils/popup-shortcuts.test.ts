@@ -22,7 +22,7 @@ function keydown(overrides: Partial<ShortcutEvent>): ShortcutEvent {
   };
 }
 
-test("recognizes plain arrows and Alt with each shortcut letter", () => {
+test("recognizes plain arrows and the exact Copy, Fill and website modifiers", () => {
   expect(
     popupShortcut(
       keydown({
@@ -52,10 +52,6 @@ test("recognizes plain arrows and Alt with each shortcut letter", () => {
       "o",
       "totp",
     ],
-    [
-      "g",
-      "website",
-    ],
   ] as const) {
     expect(
       popupShortcut(
@@ -65,7 +61,23 @@ test("recognizes plain arrows and Alt with each shortcut letter", () => {
         }),
         false,
       ),
-    ).toBe(field);
+    ).toEqual({
+      action: "Copy",
+      field,
+    });
+    expect(
+      popupShortcut(
+        keydown({
+          key: key.toUpperCase(),
+          altKey: true,
+          shiftKey: true,
+        }),
+        false,
+      ),
+    ).toEqual({
+      action: "Fill",
+      field,
+    });
     expect(
       popupShortcut(
         keydown({
@@ -75,58 +87,88 @@ test("recognizes plain arrows and Alt with each shortcut letter", () => {
       ),
     ).toBeUndefined();
   }
+  const website = keydown({
+    key: "g",
+    altKey: true,
+  });
+  expect(popupShortcut(website, false)).toBe("website");
+  expect(
+    popupShortcut(
+      keydown({
+        ...website,
+        shiftKey: true,
+      }),
+      false,
+    ),
+  ).toBeUndefined();
 });
 
-test("recognizes macOS Option symbols and dead keys and prefers logical letters", () => {
-  for (const [key, code, field] of [
+test("recognizes macOS Option and Option+Shift symbols and prefers logical letters", () => {
+  for (const [key, shiftedKey, code, field] of [
     [
       "Dead",
+      "¨",
       "KeyU",
       "username",
     ],
     [
       "˚",
+      "",
       "KeyK",
       "password",
     ],
     [
       "ø",
+      "Ø",
       "KeyO",
       "totp",
-    ],
-    [
-      "©",
-      "KeyG",
-      "website",
     ],
   ] as const) {
     const event = keydown({
       key,
       code,
       altKey: true,
+      // getModifierState reports Option as AltGraph in Firefox.
+      getModifierState: (modifier) => modifier === "AltGraph",
     });
-    expect(popupShortcut(event, true)).toBe(field);
+    expect(popupShortcut(event, true)).toEqual({
+      action: "Copy",
+      field,
+    });
     expect(popupShortcut(event, false)).toBeUndefined();
     expect(
       popupShortcut(
         keydown({
           ...event,
-          // getModifierState reports Option as AltGraph in Firefox.
-          getModifierState: (modifier) => modifier === "AltGraph",
+          key: shiftedKey,
+          shiftKey: true,
         }),
         true,
       ),
-    ).toBe(field);
+    ).toEqual({
+      action: "Fill",
+      field,
+    });
   }
+  const website = keydown({
+    key: "©",
+    code: "KeyG",
+    altKey: true,
+  });
+  expect(popupShortcut(website, true)).toBe("website");
+  expect(popupShortcut(website, false)).toBeUndefined();
   const remapped = keydown({
     key: "k",
     code: "KeyU",
     altKey: true,
   });
-  expect(popupShortcut(remapped, true)).toBe("password");
+  expect(popupShortcut(remapped, true)).toEqual({
+    action: "Copy",
+    field: "password",
+  });
 });
 
-test("ignores repeats, composition, handled events and extra modifiers", () => {
+test("ignores repeats, composition, handled events and unrelated modifiers or keys", () => {
   for (const init of [
     {
       repeat: true,
@@ -135,7 +177,7 @@ test("ignores repeats, composition, handled events and extra modifiers", () => {
       isComposing: true,
     },
     {
-      shiftKey: true,
+      defaultPrevented: true,
     },
     {
       ctrlKey: true,
@@ -148,6 +190,26 @@ test("ignores repeats, composition, handled events and extra modifiers", () => {
     },
     {
       key: "Enter",
+    },
+    {
+      key: "Process",
+      code: "KeyU",
+    },
+    {
+      key: "Unidentified",
+      code: "KeyU",
+    },
+    {
+      key: "p",
+    },
+    {
+      key: "Dead",
+      code: "KeyE",
+    },
+    {
+      key: "Dead",
+      code: "KeyU",
+      isComposing: true,
     },
   ]) {
     expect(
@@ -163,7 +225,7 @@ test("ignores repeats, composition, handled events and extra modifiers", () => {
   }
   const handled = keydown({
     key: "ArrowDown",
-    defaultPrevented: true,
+    shiftKey: true,
   });
   expect(popupShortcut(handled, true)).toBeUndefined();
   const altGraph = keydown({
@@ -173,4 +235,24 @@ test("ignores repeats, composition, handled events and extra modifiers", () => {
     getModifierState: (modifier) => modifier === "AltGraph",
   });
   expect(popupShortcut(altGraph, false)).toBeUndefined();
+  expect(
+    popupShortcut(
+      keydown({
+        ...altGraph,
+        shiftKey: true,
+      }),
+      false,
+    ),
+  ).toBeUndefined();
+  expect(
+    popupShortcut(
+      keydown({
+        key: "Dead",
+        code: "KeyU",
+        altKey: true,
+        shiftKey: true,
+      }),
+      false,
+    ),
+  ).toBeUndefined();
 });

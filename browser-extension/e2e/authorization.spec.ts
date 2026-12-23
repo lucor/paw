@@ -42,10 +42,20 @@ function markProgress(stage: string): void {
   appendFileSync(progressPath, `${stage}\n`);
 }
 
+/**
+ * openPopup opens the installed popup in a tab and records close requests so
+ * the installed-extension scenario can continue using its locators.
+ */
 async function openPopup(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
   page.setDefaultNavigationTimeout(10_000);
+  await page.addInitScript(() => {
+    // close records the request while leaving the test tab available to read the clipboard.
+    window.close = () => {
+      document.documentElement.dataset.closeRequested = "true";
+    };
+  });
   await page.goto(`chrome-extension://${extensionID}/popup.html`);
   markProgress("popup-page-loaded");
   await expect(
@@ -55,6 +65,19 @@ async function openPopup(context: BrowserContext): Promise<Page> {
   ).toBeVisible();
   markProgress("popup-initial-state-visible");
   return page;
+}
+
+// checkCopy verifies the close request and real clipboard contents for one copy.
+async function checkCopy(
+  page: Page,
+  fixture: "username" | "password" | "work" | "team" | "totp",
+): Promise<void> {
+  const document = page.locator("html");
+  await expect(document).toHaveAttribute("data-close-requested", "true");
+  await checkClipboard(page, fixture);
+  await document.evaluate((element) => {
+    element.removeAttribute("data-close-requested");
+  });
 }
 
 async function checkPopupSize(page: Page): Promise<void> {
@@ -261,6 +284,7 @@ async function checkVaultTooltip(badge: Locator, label: string) {
   ).toBe(true);
 }
 
+// checkLongLabels exercises layout and copying with long login and vault names.
 async function checkLongLabels(page: Page): Promise<void> {
   // Keep the real search, vault IDs and grouping. Stretch only display text
   // at the popup boundary, then reload to restore the normal runtime.
@@ -349,8 +373,7 @@ async function checkLongLabels(page: Page): Promise<void> {
       name: "Copy username",
     })
     .click();
-  await expect(page.locator("#copy-feedback")).toHaveText("Username copied");
-  await checkClipboard(page, "team");
+  await checkCopy(page, "team");
   const selector = page.locator("#vault-trigger");
   await chooseVault(page, labels.vault);
   await expect(page.locator("#results .vault-badge")).toHaveCount(0);
@@ -682,12 +705,10 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
 
     const menu = popup.getByRole("menu");
     const actions = login.locator(".login-actions");
-    const feedback = popup.locator("#copy-feedback");
     await search.press("ArrowDown");
     await expect(actions).toBeFocused();
     await popup.keyboard.press("Alt+u");
-    await expect(feedback).toHaveText("Username copied");
-    await checkClipboard(popup, "username");
+    await checkCopy(popup, "username");
     await popup.keyboard.press("ArrowUp");
     await expect(search).toBeFocused();
     for (const selector of [
@@ -712,9 +733,9 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await login.locator(".login-title").click();
     await checkActiveTrigger(popup, actions);
     await expect(menu.getByRole("menuitem")).toHaveText([
-      "Copy username",
-      "Copy password",
-      "Copy OTP",
+      "Copy usernameAlt+U",
+      "Copy passwordAlt+K",
+      "Copy OTPAlt+O",
     ]);
     for (const [index, icon] of [
       "user",
@@ -743,13 +764,11 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(menu.getByText("Copy password")).toBeFocused();
     await popup.keyboard.press("Enter");
     await expect(menu).toBeHidden();
-    await expect(feedback).toHaveText("Password copied");
-    await checkClipboard(popup, "password");
+    await checkCopy(popup, "password");
     await checkActiveTrigger(popup);
     await actions.click();
     await menu.getByText("Copy OTP").click();
-    await expect(feedback).toHaveText("OTP copied");
-    await checkClipboard(popup, "totp");
+    await checkCopy(popup, "totp");
     await actions.click();
     await search.click({
       position: {
@@ -933,17 +952,14 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await captureThemes(popup, "menu");
     await checkActiveTrigger(popup, actions);
     await menu.getByText("Copy username").click();
-    await expect(feedback).toHaveText("Username copied");
-    await checkClipboard(popup, "username");
-    await captureThemes(popup, "copied");
+    await checkCopy(popup, "username");
     await matches
       .getByRole("listitem")
       .last()
       .locator(".login-actions")
       .click();
     await menu.getByText("Copy password").click();
-    await expect(feedback).toHaveText("Password copied");
-    await checkClipboard(popup, "work");
+    await checkCopy(popup, "work");
     await actions.click();
     await other.locator(".login-title").click({
       position: {
@@ -954,14 +970,12 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(actions).toHaveAttribute("aria-expanded", "false");
     await checkActiveTrigger(popup, other.locator(".login-actions"));
     await expect(menu.getByRole("menuitem")).toHaveText([
-      "Copy username",
-      "Copy password",
+      "Copy usernameAlt+U",
+      "Copy passwordAlt+K",
     ]);
     await checkMenuBounds(popup);
     await menu.getByText("Copy username").click();
-    await expect(feedback).toHaveText("Username copied");
-    await checkClipboard(popup, "team");
-    await expect(feedback).toBeEmpty();
+    await checkCopy(popup, "team");
     const badge = other.locator(".login-heading").getByRole("img", {
       name: "Work",
     });

@@ -44,7 +44,7 @@ fi
 if [ "$start_status" -eq 0 ]; then
   docker cp "$container_name:/artifacts/popup-disconnected.png" "$artifact_dir"
   docker cp "$container_name:/artifacts/popup-authorizing.png" "$artifact_dir"
-  for view in popup popup-multi popup-selected popup-long popup-long-selected popup-menu popup-copied; do
+  for view in popup popup-multi popup-selected popup-long popup-long-selected popup-menu; do
     for theme in light dark; do
       docker cp "$container_name:/artifacts/$view-$theme.png" "$artifact_dir"
     done

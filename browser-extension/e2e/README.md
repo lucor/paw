@@ -44,7 +44,8 @@ and uses the real Paw GUI and Native Messaging host. It checks:
 - Popup interactions, credential copying, and vault selection
 - Browser disconnection
 
-The suite verifies autofill at the browser integration level. The
-installed-extension scenario covers authorization and popup interactions.
+The installed-extension scenario verifies real clipboard writes and records
+popup close requests in an extension tab. Native toolbar popup dismissal,
+focus restoration, and pasting after dismissal require native verification.
 Native Firefox and autofill through the installed extension with real Paw
 remain outside this suite's coverage.

@@ -47,22 +47,7 @@ function verifyCommonManifest(browser, manifest) {
     "fill-login": {
       description: "Fill login",
       suggested_key: {
-        default: "Alt+Shift+L",
-      },
-    },
-    "fill-username": {
-      description: "Fill username",
-    },
-    "fill-password": {
-      description: "Fill password",
-      suggested_key: {
-        default: "Alt+Shift+K",
-      },
-    },
-    "fill-totp": {
-      description: "Fill OTP",
-      suggested_key: {
-        default: "Alt+Shift+O",
+        default: "Alt+Shift+F",
       },
     },
   });

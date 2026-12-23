@@ -10,19 +10,19 @@ import {
   validateRequest,
 } from "./browser-protocol.ts";
 
-// FillTarget identifies the original tab and optional focused field before account selection.
+// FillTarget identifies the original tab before account selection.
 export type FillTarget = {
   tabId: number;
   windowId: number;
   url: string;
-  field?: CredentialField;
 };
 
-// FillCommand adds the login selected in the popup to the fill target.
+// FillCommand adds the selected login and optional manual field to the fill target.
 export type FillCommand = FillTarget & {
   type: "login.fill";
   vault_id: string;
   item_id: string;
+  field?: CredentialField;
 };
 
 // isFillCommand checks the popup message before the background verifies its sender and tab.

@@ -401,7 +401,15 @@ button:disabled {
 
 #credential-menu {
   right: 3.5rem;
-  width: 10.5rem;
+  width: max-content;
+}
+
+.credential-shortcut {
+  margin-inline-start: auto;
+  padding-inline-start: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
 }
 
 #vault-menu {
