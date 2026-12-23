@@ -20,8 +20,8 @@ export type LoginForm = {
 /**
  * detectLoginForm returns one login or undefined if any field is ambiguous,
  * incompatible or belongs to a competing form. Document order includes
- * external controls associated through the form attribute. An explicit email
- * can supply the username only when there are no primary candidates.
+ * external controls associated through the form attribute. A single identifier
+ * can supply the username when no primary candidates exist.
  */
 export function detectLoginForm(
   page: Document,
@@ -33,11 +33,7 @@ export function detectLoginForm(
   );
   const candidates = primary.length
     ? primary
-    : inputs.filter(
-        (input) =>
-          /^(text|email)$/.test(input.type) &&
-          parseAutocomplete(input)?.purpose === "email",
-      );
+    : inputs.filter(isIdentifierCandidate);
   const first = candidates[0];
   if (!first) {
     console.debug("[Paw Fill] no_candidates");
@@ -68,7 +64,7 @@ export function detectLoginForm(
     login[field] = input;
   }
 
-  if (initial && !primary.length) console.debug("[Paw Fill] email_only");
+  if (initial && !primary.length) console.debug("[Paw Fill] identifier_only");
   const username = findUsernameField(login, inputs);
   if (username === false) {
     console.debug("[Paw Fill] ambiguous_username");
@@ -81,6 +77,17 @@ export function detectLoginForm(
     username,
     submit: form ? findSubmitButton(page, form) : undefined,
   };
+}
+
+// isIdentifierCandidate matches explicit identifier hints on compatible inputs.
+function isIdentifierCandidate(input: HTMLInputElement) {
+  const purpose = parseAutocomplete(input)?.purpose;
+  if (purpose === "email" || purpose === "webauthn")
+    return /^(text|email)$/.test(input.type);
+  return (
+    (purpose === "tel" || purpose === "tel-national") &&
+    /^(text|tel)$/.test(input.type)
+  );
 }
 
 /**
@@ -117,7 +124,8 @@ function findUsernameField(login: LoginForm, inputs: HTMLInputElement[]) {
       continue;
     if (input.closest("[hidden]")) continue;
     const purpose = parseAutocomplete(input)?.purpose;
-    if (purpose === undefined) return false;
+    // Standalone webauthn is valid only for identifier-only steps.
+    if (purpose === undefined || purpose === "webauthn") return false;
     if (purpose !== "" && purpose !== "email") continue;
     if (username || index > passwordIndex) return false;
     username = input;
@@ -158,19 +166,25 @@ export function isRendered(input: HTMLInputElement) {
 }
 
 /**
- * isCredentialCandidate skips passwords reserved for a later step only
- * when both structural and visual concealment agree. Other purposes and
- * invalid hints still participate in ambiguity and safety checks.
+ * isCredentialCandidate skips ordinary passwords hidden by layout, CSS
+ * visibility or combined structural and visual concealment. Other purposes
+ * and invalid hints still participate in ambiguity and safety checks.
  */
 function isCredentialCandidate(input: HTMLInputElement, initial: boolean) {
   if (input.type === "password") {
     const purpose = parseAutocomplete(input)?.purpose;
-    const candidate =
-      (purpose !== "" && purpose !== "current-password") ||
-      !input.closest(concealedSelector) ||
-      isRendered(input);
-    if (initial && !candidate) console.debug("[Paw Fill] ignored_auxiliary");
-    return candidate;
+    if (purpose !== "" && purpose !== "current-password") return true;
+    /**
+     * CSS visibility can hide a later step even when the box remains.
+     * Opacity alone leaves the password interactive, so keep it for validation.
+     */
+    const auxiliary =
+      !input.checkVisibility({
+        visibilityProperty: true,
+      }) ||
+      (input.closest(concealedSelector) && !isRendered(input));
+    if (initial && auxiliary) console.debug("[Paw Fill] ignored_auxiliary");
+    return !auxiliary;
   }
   const hint = input.getAttribute("autocomplete") ?? "";
   return /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:\s|$)/i.test(
@@ -179,8 +193,8 @@ function isCredentialCandidate(input: HTMLInputElement, initial: boolean) {
 }
 
 /**
- * parseAutocomplete reads the section and purpose, allowing a final WebAuthn
- * token. Only ASCII whitespace separates tokens. An empty purpose permits
+ * parseAutocomplete reads the section and purpose. WebAuthn can stand alone
+ * or follow a purpose. Only ASCII whitespace separates tokens. An empty purpose permits
  * type-based detection. Unsupported token sequences return undefined.
  */
 export function parseAutocomplete(input: HTMLInputElement) {
@@ -188,13 +202,22 @@ export function parseAutocomplete(input: HTMLInputElement) {
     .toLowerCase()
     .split(/[\t\n\f\r ]+/)
     .filter(Boolean);
+  // Some forms use standalone "true" like "on" without naming a field purpose.
   if (
     !tokens.length ||
-    (tokens.length === 1 && (tokens[0] === "on" || tokens[0] === "off"))
+    (tokens.length === 1 &&
+      (tokens[0] === "on" || tokens[0] === "off" || tokens[0] === "true"))
   ) {
     return {
       section: "",
       purpose: "",
+    };
+  }
+
+  if (tokens.length === 1 && tokens[0] === "webauthn") {
+    return {
+      section: "",
+      purpose: "webauthn",
     };
   }
 

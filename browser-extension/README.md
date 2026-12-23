@@ -32,11 +32,40 @@ On those pages a username needs an explicit `autocomplete="username"` hint
 when filling it alongside a password or one-time code.
 Paw checks that recognized credential fields share the same form association.
 
-Some email-first pages include a password input for a later step. Fill login
-ignores it during detection only when it has no explicit autocomplete purpose
-or uses `current-password`, and it is both structurally concealed (by
-`hidden`, `inert` or `aria-hidden="true"`) and not visibly rendered.
-This lets Paw fill the email alone without relaxing checks on fields it writes.
+Some forms use the non-standard `autocomplete="true"` to enable autocomplete.
+Like `on` and `off`, standalone `true` gives Paw no information about the
+field's purpose. Paw can use a text or email field marked `true` as the
+username only if it is the sole positional candidate in the same form,
+precedes the password and passes the usual validation checks.
+The hint alone cannot trigger an identifier-only fill.
+
+If Paw finds no primary credential candidates (username, password or one-time
+code), Fill login looks for exactly one identifier across the page. It accepts
+`autocomplete="email"` or standalone `autocomplete="webauthn"` on text or
+email inputs, and `autocomplete="tel"` or
+`autocomplete="tel-national"` on text or telephone (`type="tel"`) inputs.
+Multiple matches are ambiguous, even if one is an email field and another is
+a telephone field. Paw never retries this fallback after rejecting a primary
+candidate.
+
+Paw fills the identifier with the saved username unchanged, whether it is an
+email address or a phone number. The usual field and form checks still apply.
+
+Standalone `webauthn` serves only as an identifier hint. Paw does not perform
+passkey authentication. In `username webauthn` and `email webauthn`, the first
+token still determines the field's role.
+
+Some identifier-first pages include a password input for a later step. To avoid
+blocking the first step, Fill login ignores a password with no explicit purpose
+or with `current-password` when it has no rendering box (for example, under
+`display: none`) or when `visibility: hidden` hides it directly or through
+inheritance from a container. A password hidden this way cannot receive focus
+even though it may still occupy space. Paw also ignores such a password when
+it is both structurally concealed by `hidden`, `inert` or `aria-hidden="true"`
+and visually hidden.
+
+Opacity alone can leave a transparent password interactive. Paw keeps it as
+a primary candidate, so the visibility check blocks the entire automatic fill.
 
 For both Fill login and focused Fill, Paw trusts the original HTTPS document
 only when its origin exactly matches the saved login. Form actions and their

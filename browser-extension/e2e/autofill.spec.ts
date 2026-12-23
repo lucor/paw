@@ -3025,6 +3025,7 @@ for (const build of [
                       break;
                     case "reveal":
                       last.hidden = false;
+                      last.style.visibility = "";
                       break;
                     case "action":
                       if (form) form.action = "/other";
@@ -3123,6 +3124,8 @@ for (const build of [
     for (const html of [
       emailStep,
       '<input type="email" autocomplete="email">',
+      '<form><input id="phone-or-email" type="text" autocomplete="tel-national"></form>',
+      '<input type="tel" autocomplete="tel">',
     ]) {
       const result = await run(html, {
         fullPage: true,
@@ -3201,6 +3204,48 @@ for (const build of [
     expect(emailFirst.eventTargets).toEqual([
       0,
       0,
+    ]);
+
+    // visibilityStep keeps the password box in the layout until the next step.
+    const visibilityStep =
+      "<input type=email autocomplete=username><input type=password autocomplete=current-password style=visibility:hidden>";
+    // The fixture wraps these controls in a POST form without concealment attributes.
+    for (const html of [
+      visibilityStep,
+      "<input type=email autocomplete=username><div style=visibility:hidden><input type=password></div>",
+      '<input type=email autocomplete=username><div style="visibility:hidden;opacity:0"><input type=password autocomplete=current-password></div>',
+      '<input type=text autocomplete=webauthn><input type=password style="display:none">',
+      "<input autocomplete=username><input type=password style=display:none>",
+      "<input autocomplete=username><input type=password style=display:none autocomplete=current-password>",
+    ]) {
+      const result = await run(html);
+      expect(result.status, html).toBe("filled");
+      expect(result.requests).toBe(1);
+      expect(result.fields).toEqual([
+        "username",
+      ]);
+      expect(result.current).toEqual([
+        values.username,
+        "",
+      ]);
+      expect(result.eventTargets).toEqual([
+        0,
+        0,
+      ]);
+    }
+
+    // revealed must invalidate the original plan before either field is written.
+    const revealed = await run(visibilityStep, {
+      mutation: "reveal",
+    });
+    expect(revealed.fields).toEqual([
+      "username",
+    ]);
+    expect(revealed.status).toBe("unsafe");
+    expect(revealed.events).toEqual([]);
+    expect(revealed.current).toEqual([
+      "",
+      "",
     ]);
 
     // auxiliaryLogin includes unrelated controls and a concealed password.
@@ -3808,6 +3853,13 @@ for (const build of [
         ],
       ],
       [
+        "<input type=text autocomplete=true><input type=password autocomplete=off>",
+        [
+          "username",
+          "password",
+        ],
+      ],
+      [
         "<input type=email></form><input type=password form=login>",
         [
           "username",
@@ -3836,7 +3888,26 @@ for (const build of [
       "<input>",
       "<input type=email>",
       "<input name=email>",
+      "<input type=text autocomplete=true>",
+      "<input autocomplete=true><input><input type=password>",
       "<input type=tel autocomplete=email>",
+      "<input type=tel autocomplete=webauthn>",
+      '<input autocomplete="section-login webauthn">',
+      '<input autocomplete="webauthn webauthn">',
+      "<input autocomplete=webauthn><input type=password>",
+      "<input autocomplete=webauthn style=opacity:0>",
+      "<input type=email autocomplete=tel>",
+      "<input type=number autocomplete=tel-national>",
+      "<input type=tel autocomplete=tel-local>",
+      '<input autocomplete="tel-national extra">',
+      "<input autocomplete=tel><input type=tel autocomplete=tel-national>",
+      "<input autocomplete=email><input autocomplete=tel-national>",
+      "<input autocomplete=tel><input autocomplete=email hidden>",
+      "<input autocomplete=tel-national hidden>",
+      "<input type=tel autocomplete=tel disabled>",
+      "<input autocomplete=tel-national readonly>",
+      "<input autocomplete=tel style=opacity:0>",
+      "<input autocomplete=tel-national value=existing>",
       '<input autocomplete="email extra">',
       "<input autocomplete=email><input type=email autocomplete=email>",
       "<input autocomplete=email><input autocomplete=email hidden>",
@@ -3861,12 +3932,17 @@ for (const build of [
         "disabled",
         "readonly",
         "style=position:fixed;left:110vw",
-        "style=display:none",
+        "style=opacity:0",
+        "style=opacity:0 autocomplete=current-password",
         "aria-hidden=true",
         "inert",
         "hidden style=display:block",
         "aria-hidden=true autocomplete=current-password",
-        "style=display:none autocomplete=current-password",
+        "style=display:none autocomplete=new-password",
+        "style=visibility:hidden autocomplete=new-password",
+        "style=display:none autocomplete=one-time-code",
+        "style=display:none autocomplete=webauthn",
+        'style=display:none autocomplete="current-password extra"',
         "hidden autocomplete=one-time-code",
         "hidden autocomplete=new-password",
         'hidden autocomplete="username current-password"',

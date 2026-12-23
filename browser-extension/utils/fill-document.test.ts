@@ -16,6 +16,7 @@ type Field = {
   disabled?: boolean;
   readOnly?: boolean;
   hidden?: boolean;
+  visibilityHidden?: boolean;
   otherForm?: boolean;
   formless?: boolean;
 };
@@ -61,6 +62,7 @@ async function fill(
       disabled = false,
       readOnly = false,
       hidden,
+      visibilityHidden,
       otherForm,
       formless,
     }) => ({
@@ -78,8 +80,9 @@ async function fill(
       matches: () => disabled,
       // closest simulates a hidden ancestor for both detection and validation.
       closest: () => (hidden ? form : null),
-      // checkVisibility models the default rendering of hidden controls.
-      checkVisibility: () => !hidden,
+      // checkVisibility checks CSS visibility only when explicitly requested.
+      checkVisibility: (options?: CheckVisibilityOptions) =>
+        !hidden && !(visibilityHidden && options?.visibilityProperty),
       // getBoundingClientRect places each input inside the simulated viewport.
       getBoundingClientRect: () => ({
         left: 10,
@@ -237,6 +240,16 @@ test("concealed passwords without a purpose or with current-password allow a use
     type: "password",
     hidden: true,
   };
+  await expectRequest(
+    [
+      identifier,
+      {
+        ...current,
+        visibilityHidden: true,
+      },
+    ],
+    "username",
+  );
   for (const autocomplete of [
     "",
     "on",
@@ -344,6 +357,125 @@ test("credential candidates with and without a form cannot be combined", async (
     "",
     "",
   ]);
+});
+
+test("standalone webauthn supplies only a fallback username", async () => {
+  for (const type of [
+    "text",
+    "email",
+  ]) {
+    const identifier = {
+      type,
+      autocomplete: "\tWEBAUTHN ",
+    };
+    await expectRequest(
+      [
+        identifier,
+      ],
+      "username",
+    );
+    await expectRequest(
+      [
+        identifier,
+        otp,
+      ],
+      "totp",
+    );
+    for (const other of [
+      current,
+      {
+        autocomplete: "email",
+      },
+      {
+        autocomplete: "tel",
+      },
+      {
+        autocomplete: "tel-national",
+      },
+      identifier,
+    ]) {
+      const outcome = await fill(
+        [
+          identifier,
+          other,
+        ],
+        credentials,
+      );
+      expect(outcome.requests).toEqual([]);
+    }
+  }
+});
+
+test("telephone identifiers preserve the stored username", async () => {
+  for (const type of [
+    "text",
+    "tel",
+  ]) {
+    for (const autocomplete of [
+      "tel",
+      "section-login TEL-NATIONAL webauthn",
+    ]) {
+      for (const username of [
+        "test@example.org",
+        "+44 20 7946 0123",
+      ]) {
+        const outcome = await fill(
+          [
+            {
+              type,
+              autocomplete,
+            },
+          ],
+          {
+            username,
+          },
+        );
+        expect(outcome.requests).toEqual([
+          [
+            "username",
+          ],
+        ]);
+        expect(outcome.result).toBe(true);
+        expect(outcome.values).toEqual([
+          username,
+        ]);
+      }
+    }
+  }
+});
+
+test("telephone identifiers cannot override a primary credential", async () => {
+  // phone shares the form with the primary field.
+  const phone = {
+    autocomplete: "tel-national",
+  };
+  await expectRequest(
+    [
+      phone,
+      current,
+    ],
+    "password",
+  );
+  for (const primary of [
+    {
+      ...username,
+      disabled: true,
+    },
+    {
+      type: "password",
+      autocomplete: "new-password",
+    },
+  ]) {
+    const outcome = await fill(
+      [
+        phone,
+        primary,
+      ],
+      credentials,
+    );
+    expect(outcome.requests).toEqual([]);
+    expect(outcome.result).toBe(false);
+  }
 });
 
 test("explicit email supplies a username only without primary candidates", async () => {
@@ -685,6 +817,43 @@ test("text and email fallbacks precede the password", async () => {
   );
 });
 
+test("only standalone true behaves like on and off for positional usernames", async () => {
+  for (const autocomplete of [
+    "",
+    "on",
+    "off",
+    "true",
+    " \tTrUe\r\n",
+  ]) {
+    await expectRequest(
+      [
+        {
+          autocomplete,
+        },
+        current,
+      ],
+      "username",
+      "password",
+    );
+  }
+  for (const autocomplete of [
+    "false",
+    "unknown",
+    "true webauthn",
+    "section-login true",
+  ]) {
+    await expectRequest(
+      [
+        {
+          autocomplete,
+        },
+        current,
+      ],
+      "password",
+    );
+  }
+});
+
 test("a masked code can accompany a password without competing with it", async () => {
   await expectRequest(
     [
@@ -889,6 +1058,8 @@ test("invalid autocomplete tokens and mixed sections prevent credential retrieva
     "section-login webauthn",
     "section-login username email",
     "section-login on",
+    "true extra",
+    "true username",
     "section-other username",
     "section- username",
     "username webauthn webauthn",
