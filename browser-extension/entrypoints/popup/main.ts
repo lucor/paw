@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { browser } from "wxt/browser";
-import type { FillCommand } from "../../utils/autofill-messages.ts";
+import {
+  type FillCommand,
+  type FillFailure,
+  isFillFailure,
+} from "../../utils/autofill-messages.ts";
 import {
   ACTION_LOGIN_GET,
   type CopyRequest,
@@ -764,12 +768,44 @@ document.addEventListener("pointerdown", (event) => {
 });
 results.addEventListener("scroll", () => closeMenu(false));
 
+// showFillFailure keeps safety and credential failures separate from reportable page issues.
+function showFillFailure(code: FillFailure, manual = false) {
+  const partial =
+    "Paw couldn't fill this form. Some fields may already be filled.";
+  const messages = {
+    unsafe: manual
+      ? "Paw couldn't safely fill this field."
+      : "Paw couldn't safely fill this form.",
+    unrecognized: "Paw couldn't recognize this login form.",
+    partial,
+    write_failed: partial,
+    credential_unavailable: "Credential unavailable",
+    request_in_progress: "Another action is in progress. Try again.",
+    application_busy: "Paw is busy. Try again.",
+    failed: "Paw couldn't complete the fill.",
+  };
+  const busy = code === "application_busy" || code === "request_in_progress";
+  notify(messages[code], busy ? "warning" : "error", !busy);
+  if (code !== "unrecognized" && code !== "write_failed") return;
+  const text = document.createElement("span");
+  const help = document.createElement("small");
+  const report = document.createElement("a");
+  report.textContent = "reporting a website issue";
+  report.href = "https://github.com/lucor/paw/issues/new/choose";
+  report.target = "_blank";
+  report.rel = "noopener noreferrer";
+  help.append("Help us improve autofill by ", report, ".");
+  text.append(messages[code], help);
+  feedback.replaceChildren(text);
+  positionCredentialMenu();
+}
+
 // fillLogin requests an explicit fill and closes the popup only after success.
 async function fillLogin(login: LoginSummary, field?: CredentialField) {
   if (!pageTarget || !login.matches_origin) return;
   clearFeedback();
   const generation = lifecycle;
-  const success: unknown = await browser.runtime
+  const outcome: unknown = await browser.runtime
     .sendMessage({
       type: "login.fill",
       ...pageTarget,
@@ -783,16 +819,24 @@ async function fillLogin(login: LoginSummary, field?: CredentialField) {
     } satisfies FillCommand)
     .catch(() => undefined);
   if (generation !== lifecycle) return;
-  if (success === true) {
+  if (outcome === "cancelled") return;
+  if (outcome === "disconnected") {
+    leaveAuthorizedView();
+    await runCommand({
+      type: "session.status",
+    });
+    return;
+  }
+  if (outcome === "filled") {
     window.close();
     return;
   }
-  if (success !== false) {
+  if (!isFillFailure(outcome)) {
     renderCommunicationFailure();
     return;
   }
   refreshLogins();
-  notify("Fill failed. Check the page before retrying.", "error", true);
+  showFillFailure(outcome, field !== undefined);
 }
 
 // createLoginRow presents a login with its actions and a main Fill button for matching pages.
@@ -1127,13 +1171,26 @@ async function runCommand(
   try {
     statusInvalidated = false;
     let state = await sendCommand(message);
+    let failure: unknown;
+    if (initialStatusRead) {
+      await pageOriginPromise;
+      failure = await browser.runtime
+        .sendMessage({
+          type: "fill.feedback",
+          ...pageTarget,
+        })
+        .catch(() => undefined);
+    }
     while (statusInvalidated && state.status === "authorized") {
+      failure = undefined;
       statusInvalidated = false;
       state = await sendCommand({
         type: "session.status",
       });
     }
     renderSessionState(state, false);
+    if (state.status === "authorized" && isFillFailure(failure))
+      showFillFailure(failure);
   } catch {
     renderCommunicationFailure();
   } finally {

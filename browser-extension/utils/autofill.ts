@@ -5,6 +5,8 @@ import type { Browser, browser } from "wxt/browser";
 import {
   buildFillParams,
   type FillCommand,
+  type FillFailure,
+  type FillOutcome,
   type FillStart,
   type FillTarget,
   isCredentialRequest,
@@ -16,6 +18,20 @@ import { type CredentialResult, isObject } from "./browser-protocol.ts";
 import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
 import { extractPageOrigin, originMatches } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
+
+// requestFailure keeps native errors separate from website failures.
+function requestFailure(code: string): FillFailure {
+  switch (code) {
+    case "request_in_progress":
+    case "application_busy":
+      return code;
+    case "login_unavailable":
+    case "credential_unavailable":
+      return "credential_unavailable";
+    default:
+      return "failed";
+  }
+}
 
 // ShortcutTarget leaves account selection to the guarded operation.
 type ShortcutTarget = FillTarget & {
@@ -31,8 +47,14 @@ class FillOperation implements FillGuard {
   readonly id = crypto.randomUUID();
   readonly expires = Date.now() + REQUEST_TIMEOUT_MS;
   private readonly stopped = Promise.withResolvers<false>();
+  // running ends credential access before the popup finishes opening.
+  private running = false;
   // started prevents redemption before delivery to a verified instance.
   private started = false;
+  // denial records why the document received no credentials.
+  private denial: FillOutcome = "cancelled";
+  private delivered = false;
+  private timer?: ReturnType<typeof setTimeout>;
   private consumed = false;
   private cancelled = false;
 
@@ -44,11 +66,14 @@ class FillOperation implements FillGuard {
     readonly connection: AbortSignal,
   ) {}
 
-  /** valid checks whether the operation can still use the same connection to Paw. */
+  // live includes the original deadline even while showing connection guidance.
+  live() {
+    return !this.cancelled && Date.now() < this.expires;
+  }
+
+  // valid guards native requests and the final reply to the document.
   valid() {
-    return (
-      !this.cancelled && !this.connection.aborted && Date.now() < this.expires
-    );
+    return this.running && this.live() && !this.connection.aborted;
   }
 
   /**
@@ -71,12 +96,9 @@ class FillOperation implements FillGuard {
 
   // verifyTarget also checks the retained shortcut plan once the page has requested credentials.
   async verifyTarget() {
-    try {
-      const [tab, win] = await Promise.all([
-        this.api.tabs.get(this.target.tabId),
-        this.api.windows.get(this.target.windowId),
-      ]);
-      if (this.consumed && this.target.type === "shortcut") {
+    if (!this.valid() || !(await this.verifyPage())) return false;
+    if (this.consumed && this.target.type === "shortcut") {
+      try {
         const valid: unknown = await this.api.tabs.sendMessage(
           this.target.tabId,
           {
@@ -88,10 +110,23 @@ class FillOperation implements FillGuard {
           },
         );
         if (valid !== true) return false;
+      } catch {
+        return false;
       }
+    }
+    return this.valid();
+  }
+
+  // verifyPage checks browser state even after the document has discarded its plan.
+  async verifyPage() {
+    try {
+      const [tab, win] = await Promise.all([
+        this.api.tabs.get(this.target.tabId),
+        this.api.windows.get(this.target.windowId),
+      ]);
       return (
-        this.valid() &&
         (await this.hasWindowFocus(win)) &&
+        this.live() &&
         win.id === this.target.windowId &&
         tab.active &&
         tab.windowId === win.id &&
@@ -104,6 +139,11 @@ class FillOperation implements FillGuard {
       return false;
     }
   }
+
+  // disconnect stops credential work while leaving browser cancellation guards active.
+  private disconnect = () => {
+    this.stopped.resolve(false);
+  };
 
   /** cancel ends the fill and releases anyone waiting for its result. */
   private cancel = () => {
@@ -148,12 +188,12 @@ class FillOperation implements FillGuard {
     const outcome = await session.search({
       url: this.origin,
     });
-    if (
-      outcome.kind !== "success" ||
-      !this.valid() ||
-      session.connection !== this.connection
-    )
+    if (!this.valid() || session.connection !== this.connection) return;
+    if (outcome.kind !== "success") {
+      if (outcome.kind === "failure")
+        this.denial = requestFailure(outcome.code);
       return;
+    }
     const { matches, mayBeIncomplete } = originMatches(outcome.result);
     if (matches.length !== 1 || mayBeIncomplete) {
       // The popup starts fresh. Never resume this operation after selection.
@@ -161,18 +201,23 @@ class FillOperation implements FillGuard {
         (await this.verifyTarget()) &&
         this.valid() &&
         session.connection === this.connection
-      )
+      ) {
+        this.denial = "selection";
         await this.api.action.openPopup({
           windowId: target.windowId,
         });
+      }
       return;
     }
     const [login] = matches;
-    if (
-      !login?.urls.some((url) => extractPageOrigin(url) === this.origin) ||
-      (!login.has_totp && Array.isArray(fields) && fields.includes("totp"))
-    )
+    if (!login?.urls.some((url) => extractPageOrigin(url) === this.origin)) {
+      this.denial = "failed";
       return;
+    }
+    if (!login.has_totp && Array.isArray(fields) && fields.includes("totp")) {
+      this.denial = "credential_unavailable";
+      return;
+    }
     return {
       ...target,
       type: "login.fill",
@@ -214,7 +259,9 @@ class FillOperation implements FillGuard {
       session.fill(params, this),
       this.stopped.promise,
     ]);
-    if (outcome === false || outcome.kind !== "success") return false;
+    if (outcome === false) return false;
+    if (outcome.kind === "failure") this.denial = requestFailure(outcome.code);
+    if (outcome.kind !== "success") return false;
     // The operation may expire or lose authorization during the browser query.
     if (!this.valid()) return false;
     if (
@@ -223,34 +270,60 @@ class FillOperation implements FillGuard {
       session.connection !== this.connection
     )
       return false;
+    this.delivered = true;
     return outcome.result;
   }
 
-  /** run starts listening before the first check to catch quick tab or window switches. */
-  async run() {
+  // reject stops unexpected redemption errors from being mistaken for a page failure.
+  reject() {
+    if (this.denial !== "selection") this.denial = "failed";
+    return false as const;
+  }
+
+  // run keeps cancellation guards active through the decision to present a failure.
+  async run(
+    blocked?: "disconnected" | "request_in_progress",
+  ): Promise<FillOutcome> {
     const { tabs, windows, scripting } = this.api;
-    const timer = setTimeout(this.cancel, REQUEST_TIMEOUT_MS);
+    this.timer = setTimeout(this.cancel, REQUEST_TIMEOUT_MS);
+    this.connection.addEventListener("abort", this.disconnect);
+    tabs.onActivated.addListener(this.onTabActivated);
+    windows.onFocusChanged.addListener(this.onWindowFocusChanged);
+    tabs.onUpdated.addListener(this.onTabUpdated);
+    tabs.onRemoved.addListener(this.onTabRemoved);
+    tabs.onDetached.addListener(this.onTabRemoved);
+    if (blocked) return blocked;
+    this.running = true;
     try {
-      this.connection.addEventListener("abort", this.cancel);
-      tabs.onActivated.addListener(this.onTabActivated);
-      windows.onFocusChanged.addListener(this.onWindowFocusChanged);
-      tabs.onUpdated.addListener(this.onTabUpdated);
-      tabs.onRemoved.addListener(this.onTabRemoved);
-      tabs.onDetached.addListener(this.onTabRemoved);
-      return await Promise.race([
+      const result = await Promise.race([
         this.stopped.promise,
         this.inject(scripting),
       ]);
+      if (this.cancelled) return "cancelled";
+      if (this.denial === "selection") return "selection";
+      if (this.connection.aborted) return "disconnected";
+      return result || "cancelled";
+    } catch {
+      if (this.denial === "selection") return "selection";
+      return this.delivered ? "partial" : "failed";
     } finally {
-      this.cancel();
-      clearTimeout(timer);
-      this.connection.removeEventListener("abort", this.cancel);
-      tabs.onActivated.removeListener(this.onTabActivated);
-      windows.onFocusChanged.removeListener(this.onWindowFocusChanged);
-      tabs.onUpdated.removeListener(this.onTabUpdated);
-      tabs.onRemoved.removeListener(this.onTabRemoved);
-      tabs.onDetached.removeListener(this.onTabRemoved);
+      // Revoke in-flight replies while keeping the browser guards for feedback.
+      this.running = false;
+      this.stopped.resolve(false);
     }
+  }
+
+  // dispose releases all guards once the caller finishes handling the result.
+  dispose() {
+    const { tabs, windows } = this.api;
+    this.cancel();
+    clearTimeout(this.timer);
+    this.connection.removeEventListener("abort", this.disconnect);
+    tabs.onActivated.removeListener(this.onTabActivated);
+    windows.onFocusChanged.removeListener(this.onWindowFocusChanged);
+    tabs.onUpdated.removeListener(this.onTabUpdated);
+    tabs.onRemoved.removeListener(this.onTabRemoved);
+    tabs.onDetached.removeListener(this.onTabRemoved);
   }
 
   /**
@@ -258,8 +331,10 @@ class FillOperation implements FillGuard {
    * Navigation or loss of authorization during injection must block delivery.
    * A manual operation carries the field selected in the popup.
    */
-  private async inject(scripting: typeof browser.scripting) {
-    if (!(await this.verifyTarget()) || !this.valid()) return false;
+  private async inject(
+    scripting: typeof browser.scripting,
+  ): Promise<FillOutcome> {
+    if (!(await this.verifyTarget()) || !this.valid()) return "cancelled";
     const results = await scripting.executeScript({
       target: {
         tabId: this.target.tabId,
@@ -276,12 +351,10 @@ class FillOperation implements FillGuard {
     if (
       results.length !== 1 ||
       results[0]?.frameId !== 0 ||
-      !isFillId(instanceId) ||
-      !this.valid() ||
-      !(await this.verifyTarget()) ||
-      !this.valid()
+      !isFillId(instanceId)
     )
-      return false;
+      return "failed";
+    if (!(await this.verifyTarget()) || !this.valid()) return "cancelled";
     this.started = true;
     const field =
       this.target.type === "login.fill" ? this.target.field : undefined;
@@ -304,13 +377,34 @@ class FillOperation implements FillGuard {
         frameId: 0,
       },
     );
-    return this.valid() && this.consumed && status === true;
+    if (!this.valid()) return "cancelled";
+    switch (status) {
+      case "cancelled":
+      case "unsafe":
+      case "unrecognized":
+      case "failed":
+        return status;
+      case "denied":
+        return this.denial;
+      case "write_failed":
+      case "partial":
+      case "filled":
+        return this.delivered ? status : "failed";
+      default:
+        return this.delivered ? "partial" : "failed";
+    }
   }
 }
 
 // Autofill shares one active operation between the popup and browser commands.
 export class Autofill {
   private current?: FillOperation;
+  private pending?: {
+    code: FillFailure;
+    target: FillTarget;
+    connection: AbortSignal;
+    expires: number;
+  };
 
   /** constructor uses the extension's shared session so each fill uses the existing authorization. */
   constructor(
@@ -337,18 +431,35 @@ export class Autofill {
     }).catch(() => false);
   };
 
-  /** onMessage lets the popup start a fill and the target page ask for credentials. */
+  // onMessage limits Fill commands and one-time feedback to the popup and redemption to the target document.
   readonly onMessage = (
     message: unknown,
     sender: Browser.runtime.MessageSender,
-    respond: (value: boolean | CredentialResult) => void,
+    respond: (value: false | FillOutcome | CredentialResult) => void,
   ) => {
     if (sender.id !== this.api.runtime.id || !isObject(message)) return;
+    if (message.type === "fill.feedback") {
+      if (sender.url !== this.api.runtime.getURL("/popup.html")) return;
+      // Even an unrelated popup consumes the slot so it cannot reappear later.
+      const failure = this.pending;
+      this.pending = undefined;
+      respond(
+        failure &&
+          Date.now() < failure.expires &&
+          failure.connection === this.session.connection &&
+          failure.target.tabId === message.tabId &&
+          failure.target.windowId === message.windowId &&
+          failure.target.url === message.url
+          ? failure.code
+          : false,
+      );
+      return;
+    }
     if (isFillCommand(message)) {
       if (sender.url !== this.api.runtime.getURL("/popup.html")) return;
       // The popup receives only completion status and may close at any point.
       void this.start(message)
-        .catch(() => false)
+        .catch((): FillFailure => "failed")
         .then(respond)
         .catch(() => {
           // The popup may have closed while the operation was running.
@@ -360,9 +471,9 @@ export class Autofill {
     const operation = this.current;
     const reply =
       operation?.redeem(message, sender, this.session) ??
-      Promise.resolve(false);
+      Promise.resolve(false as const);
     void reply
-      .catch(() => false)
+      .catch(() => operation?.reject() ?? (false as const))
       .then((credentials) => {
         // The operation may have been cancelled since the last check.
         // After sending the reply, only the document can decide whether to write.
@@ -375,18 +486,67 @@ export class Autofill {
   };
 
   // start reserves the connection and registers cancellation guards before either path waits.
-  private async start(target: FillCommand | ShortcutTarget) {
+  private async start(
+    target: FillCommand | ShortcutTarget,
+  ): Promise<FillOutcome> {
+    this.pending = undefined;
     const origin = extractPageOrigin(target.url);
-    if (this.current || !origin) return false;
+    if (!origin) return "cancelled";
+    if (this.current) return "request_in_progress";
     const connection = this.session.beginFill();
-    if (!connection) return false;
-    const operation = new FillOperation(this.api, target, origin, connection);
+    const active = this.session.connection;
+    // An aborted signal makes a disconnected operation ineligible for any credentials.
+    const operation = new FillOperation(
+      this.api,
+      target,
+      origin,
+      connection ?? active ?? AbortSignal.abort(),
+    );
     this.current = operation;
     try {
-      return await operation.run();
+      const outcome = await operation.run(
+        connection
+          ? undefined
+          : active
+            ? "request_in_progress"
+            : "disconnected",
+      );
+      if (
+        target.type === "shortcut" &&
+        outcome !== "filled" &&
+        outcome !== "selection" &&
+        outcome !== "cancelled"
+      ) {
+        if (!(await operation.verifyPage()) || !operation.live())
+          return "cancelled";
+        if (outcome === "disconnected") {
+          if (this.session.connection) return "cancelled";
+        } else {
+          if (
+            operation.connection.aborted ||
+            operation.connection !== this.session.connection
+          )
+            return "cancelled";
+          this.pending = {
+            code: outcome,
+            target,
+            connection: operation.connection,
+            expires: Math.min(operation.expires, Date.now() + 3000),
+          };
+        }
+        try {
+          await this.api.action.openPopup({
+            windowId: target.windowId,
+          });
+        } catch {
+          this.pending = undefined;
+        }
+      }
+      return outcome;
     } finally {
+      operation.dispose();
       this.current = undefined;
-      this.session.endFill();
+      if (connection) this.session.endFill();
     }
   }
 }

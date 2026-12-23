@@ -87,6 +87,17 @@ h2 {
   display: none;
 }
 
+#action-feedback small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+}
+
+#action-feedback a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 #search-status:empty,
 #action-feedback:empty {
   position: absolute;

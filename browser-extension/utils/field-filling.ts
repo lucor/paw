@@ -18,14 +18,15 @@ import {
 export function fillFields(
   plan: FillPlan | FocusedFillPlan,
   credentials: CredentialResult,
-) {
-  if (!validateFill(plan, credentials, 0)) return false;
+): "filled" | "unsafe" | "partial" | "write_failed" | "cancelled" {
+  if (!validateFill(plan, credentials, 0)) return "unsafe";
   for (const [index, { input, field }] of plan.targets.entries()) {
     const value = credentials[field];
     // The deadline may have passed while the browser checked the layout.
-    if (!value || !isCurrentDocument(plan.context)) return false;
+    if (!isCurrentDocument(plan.context)) return "cancelled";
+    if (!value) return index === 0 ? "unsafe" : "partial";
     input.value = value;
-    if (input.value !== value) return false;
+    if (input.value !== value) return "write_failed";
 
     // Page code can change fields during an event. Stop if that happens.
     for (const type of [
@@ -38,10 +39,12 @@ export function fillFields(
           composed: type === "input",
         }),
       );
-      if (!validateFill(plan, credentials, index + 1)) return false;
+      // Only a rejected value is clearly reportable. Validation also covers security checks.
+      if (input.value !== value) return "write_failed";
+      if (!validateFill(plan, credentials, index + 1)) return "partial";
     }
   }
-  return true;
+  return "filled";
 }
 
 // validateFill checks the selected plan against the expected values at this point in the write.

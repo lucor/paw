@@ -117,7 +117,8 @@ async function fill(
     if (plan) {
       requests.push(plan.targets.map((target) => target.field));
       result =
-        validateLoginForm(plan, credentials) && fillFields(plan, credentials);
+        validateLoginForm(plan, credentials) &&
+        fillFields(plan, credentials) === "filled";
     }
   } finally {
     for (const key of [

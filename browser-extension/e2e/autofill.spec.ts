@@ -5,7 +5,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { FillStart } from "../utils/autofill-messages.ts";
+import type {
+  DocumentOutcome,
+  FillFailure,
+  FillStart,
+} from "../utils/autofill-messages.ts";
 import type {
   CredentialField,
   CredentialResult,
@@ -18,7 +22,7 @@ type StartListener = (
   sender: {
     id: string;
   },
-  respond: (status: boolean) => void,
+  respond: (status: DocumentOutcome | boolean) => void,
 ) => boolean | undefined;
 
 import { EventPort, FakePort } from "../utils/test-helpers/fake-port.ts";
@@ -33,6 +37,7 @@ type FillOptions = {
   outside?: "password" | "hint";
   offscreen?: boolean;
   react?: boolean;
+  rejectValue?: boolean;
   onInput?: boolean;
   unsafeOn?: "credentials" | "input" | "change";
   mutation?:
@@ -82,6 +87,7 @@ declare global {
       resumeSearch?: () => void;
       pauseFill?: boolean;
       resumeFill?: () => void;
+      failure?: FillFailure;
       fillError?: "malformed" | "rejected";
       success?: boolean;
       copied?: string;
@@ -101,7 +107,7 @@ declare global {
       unlockedVaultIDs: string[];
     };
     finish: (instanceId: string) => Promise<{
-      status: boolean;
+      status: DocumentOutcome | boolean;
       requests: number;
       fields: unknown;
       events: string[];
@@ -136,7 +142,7 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
   };
   const injected = Promise.withResolvers<string>();
   // completed reports the final document response independently of target checks.
-  const completed = Promise.withResolvers<boolean>();
+  const completed = Promise.withResolvers<DocumentOutcome | boolean>();
   // popupWindows records where the background requests account selection.
   const popupWindows: (number | undefined)[] = [];
   // api connects the production scripts through simulated browser events.
@@ -179,7 +185,7 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
         if (!page) return false;
         const status = await page.evaluate(
           (message) =>
-            new Promise<boolean>((resolve) => {
+            new Promise<DocumentOutcome | boolean>((resolve) => {
               for (const listener of window.listeners) {
                 if (
                   listener(
@@ -413,9 +419,11 @@ async function openProductionPopup(
             message:
               | SessionMessage
               | {
-                  type: "login.fill";
+                  type: "login.fill" | "fill.feedback";
                 },
           ) => {
+            if (message.type === "fill.feedback")
+              return window.sendToBackground?.(message) ?? false;
             window.popupState.commands.push(message);
             if (message.type === "login.fill" && window.sendToBackground)
               return window.sendToBackground(message);
@@ -576,7 +584,9 @@ async function openProductionPopup(
               }
               if (window.popupState.fillError === "rejected") throw Error();
               if (window.popupState.fillError === "malformed") return null;
-              return window.popupState.success === true;
+              return window.popupState.success
+                ? "filled"
+                : (window.popupState.failure ?? "unsafe");
             }
             if (message.type === "login.copy") {
               if (window.popupState.pauseCopy) {
@@ -1332,6 +1342,76 @@ test("production popup discards pending searches when the background disconnects
   await expect(page.locator("#single-vault")).toBeEmpty();
 });
 
+test("website issue link sends only the fixed destination after explicit activation", async ({
+  page,
+  context,
+}) => {
+  const destination = "https://github.com/lucor/paw/issues/new/choose";
+  const requests: string[] = [];
+  await context.route("https://github.com/**", async (route) => {
+    requests.push(route.request().url());
+    expect(route.request().headers().referer).toBeUndefined();
+    await route.fulfill({
+      body: "Issue chooser",
+    });
+  });
+  await openProductionPopup(page);
+  const feedback = page.locator("#action-feedback");
+  const link = feedback.getByRole("link", {
+    name: "reporting a website issue",
+  });
+  for (const failure of [
+    "unrecognized",
+    "write_failed",
+  ] as const) {
+    await page.evaluate((code) => {
+      window.popupState.failure = code;
+    }, failure);
+    await page.locator(".login-fill").first().click();
+    await expect(feedback).toContainText(
+      failure === "unrecognized"
+        ? "Paw couldn't recognize this login form."
+        : "Paw couldn't fill this form. Some fields may already be filled.",
+    );
+    await expect(link).toHaveAttribute("href", destination);
+    await expect(feedback).toContainText(
+      "Help us improve autofill by reporting a website issue.",
+    );
+    await capturePopup(page, failure);
+    expect(requests).toHaveLength(failure === "unrecognized" ? 0 : 1);
+    const opened = context.waitForEvent("page");
+    if (failure === "unrecognized") await link.click();
+    else await link.press("Enter");
+    const report = await opened;
+    await expect(report).toHaveURL(destination);
+    await report.close();
+  }
+  expect(requests).toEqual([
+    destination,
+    destination,
+  ]);
+  for (const failure of [
+    "unsafe",
+    "credential_unavailable",
+    "failed",
+    "partial",
+    "request_in_progress",
+    "application_busy",
+  ] as const) {
+    await page.evaluate((code) => {
+      window.popupState.failure = code;
+    }, failure);
+    await page.locator(".login-fill").first().click();
+    await expect(feedback).toHaveClass(
+      failure === "request_in_progress" || failure === "application_busy"
+        ? "warning"
+        : "error",
+    );
+    await expect(feedback).not.toBeEmpty();
+    await expect(link).toHaveCount(0);
+  }
+});
+
 test("failed fill refreshes the query and drops a newly locked vault", async ({
   page,
 }) => {
@@ -1383,9 +1463,7 @@ test("failed fill refreshes the query and drops a newly locked vault", async ({
   await expect(page.locator("#locked-notice")).toBeVisible();
   const feedback = page.locator("#action-feedback");
   await page.clock.fastForward(6000);
-  await expect(feedback).toHaveText(
-    "Fill failed. Check the page before retrying.",
-  );
+  await expect(feedback).toHaveText("Paw couldn't safely fill this form.");
   await expect(feedback).toHaveClass("error");
   await expect(page.locator("#search-badges > span:visible")).toHaveText([
     "1 locked",
@@ -1437,7 +1515,7 @@ test("failed fill supersedes a pending search without moving focus from another 
   await disconnect.focus();
   await page.evaluate(() => window.popupState.resumeFill?.());
   await expect(page.locator("#action-feedback")).toHaveText(
-    "Fill failed. Check the page before retrying.",
+    "Paw couldn't safely fill this form.",
   );
   await page.evaluate(() => {
     window.popupState.resumeSearch?.();
@@ -1661,9 +1739,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await page.keyboard.press("End");
   await expect(items.last()).toBeFocused();
   await page.keyboard.press("Enter");
-  const warning = page.getByText(
-    "Fill failed. Check the page before retrying.",
-  );
+  const warning = page.getByText("Paw couldn't safely fill this field.");
   await expect(warning).toBeVisible();
   await expect(page.locator("#search-input")).toBeFocused();
   expect(
@@ -1685,7 +1761,9 @@ test("production popup offers explicit fill and copy actions for the selected lo
   });
   await fill.click();
   await expect(page.locator("#search-input")).toBeFocused();
-  await expect(warning).toBeVisible({
+  await expect(
+    page.getByText("Paw couldn't safely fill this form."),
+  ).toBeVisible({
     timeout: 3000,
   });
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
@@ -2101,7 +2179,7 @@ test("production popup fills only from an explicitly focused login or its open m
   await page.keyboard.press("Alt+Shift+u");
   await expect(
     page.getByRole("status").filter({
-      hasText: "Fill failed. Check the page before retrying.",
+      hasText: "Paw couldn't safely fill this field.",
     }),
   ).toBeVisible();
   await expect(search).toBeFocused();
@@ -2394,6 +2472,7 @@ for (const build of [
     "totp",
     "return",
     "select",
+    "unrecognized",
     "replace",
     "get",
   ] as const) {
@@ -2412,7 +2491,8 @@ for (const build of [
       const tab = await api.tabs.get();
       // selection connects the built popup to the same background as the shortcut.
       const selection =
-        command === "select" && build === "chrome"
+        (command === "select" || command === "unrecognized") &&
+        build === "chrome"
           ? await page.context().newPage()
           : undefined;
       if (selection) {
@@ -2482,7 +2562,7 @@ for (const build of [
         ? undefined
         : command === "return" || command === "get"
           ? "password"
-          : command === "login"
+          : command === "login" || command === "unrecognized"
             ? undefined
             : command;
       // fields lists only the credentials required by the captured inputs.
@@ -2495,6 +2575,8 @@ for (const build of [
       await inputs
         .nth(field === undefined ? 0 : Object.keys(values).indexOf(field))
         .focus();
+      if (command === "unrecognized")
+        await page.locator("form").evaluate((form) => form.remove());
       const status =
         field === undefined
           ? completed.promise
@@ -2514,8 +2596,30 @@ for (const build of [
               ),
             );
       if (field === undefined) api.commands.onCommand.emit("fill-login", tab);
+      if (command === "unrecognized") {
+        expect(await status).toBe("unrecognized");
+        await expect
+          .poll(() => popupWindows)
+          .toEqual([
+            tab.windowId,
+          ]);
+        if (selection) {
+          const feedback = selection.locator("#action-feedback");
+          await expect(feedback).toContainText(
+            "Paw couldn't recognize this login form.",
+          );
+          await expect(feedback.getByRole("link")).toBeVisible();
+          await expect(selection.getByRole("searchbox")).toBeFocused();
+          await capturePopup(selection, "shortcut-failure");
+          await selection.reload();
+          await expect(selection.locator(".login-fill").first()).toBeVisible();
+          await expect(feedback).toBeEmpty();
+        }
+        expect(port.sent).toHaveLength(1);
+        return;
+      }
       if (command === "get") {
-        expect(await status).toBe(false);
+        expect(await status).toBe("unsafe");
         expect(port.sent).toHaveLength(1);
         await expect(inputs.nth(1)).toHaveValue("");
         return;
@@ -2531,7 +2635,7 @@ for (const build of [
       if (command === "return") {
         await inputs.first().focus();
         await inputs.nth(1).focus();
-        expect(await status).toBe(false);
+        expect(await status).toBe("cancelled");
       }
       if (field === undefined)
         port.receive({
@@ -2577,7 +2681,9 @@ for (const build of [
           ),
         });
       }
-      expect(await status).toBe(fills);
+      expect(await status).toBe(
+        fills ? "filled" : ambiguous ? "denied" : "cancelled",
+      );
       expect(popupWindows).toEqual(
         command === "select"
           ? [
@@ -2702,6 +2808,7 @@ for (const build of [
           // oninput applies synchronous changes before the next field can be filled.
           document.oninput = () => {
             events.push("input");
+            if (opts.rejectValue && inputs[0]) inputs[0].value = "";
             if (opts.react) last.replaceWith(last.cloneNode());
             if (opts.onInput) mutateTarget();
             if (opts.unsafeOn === "input") form?.setAttribute("method", "get");
@@ -2813,28 +2920,30 @@ for (const build of [
           // finish simulates the background sending arguments after injection.
           window.finish = async (instanceId) => {
             expires = now() + 5000;
-            const status = await new Promise<boolean>((resolve) => {
-              for (const listener of listeners)
-                listener(
-                  {
-                    type: "fill.start",
-                    instanceId,
-                    id,
-                    url: location.href,
-                    origin: location.origin,
-                    expires,
-                    ...(opts.field
-                      ? {
-                          field: opts.field,
-                        }
-                      : {}),
-                  },
-                  {
-                    id: "paw",
-                  },
-                  resolve,
-                );
-            });
+            const status = await new Promise<DocumentOutcome | boolean>(
+              (resolve) => {
+                for (const listener of listeners)
+                  listener(
+                    {
+                      type: "fill.start",
+                      instanceId,
+                      id,
+                      url: location.href,
+                      origin: location.origin,
+                      expires,
+                      ...(opts.field
+                        ? {
+                            field: opts.field,
+                          }
+                        : {}),
+                    },
+                    {
+                      id: "paw",
+                    },
+                    resolve,
+                  );
+              },
+            );
             if (listeners.size) throw Error("Listener leaked");
             Date.now = now;
             return {
@@ -2868,7 +2977,7 @@ for (const build of [
       fullPage: true,
       unrelated: true,
     });
-    expect(result.status).toBe(true);
+    expect(result.status).toBe("filled");
     expect(result.fields).toStrictEqual([
       "username",
       "password",
@@ -2893,25 +3002,25 @@ for (const build of [
       replaceSubmit: true,
     });
     expect(replaced.requests).toBe(1);
-    expect(replaced.status).toBe(false);
+    expect(replaced.status).toBe("unsafe");
     expect(replaced.events).toStrictEqual([]);
     for (const submit of [
       '<button form="login">Continue</button>',
       '<input type="image" form="login">',
     ]) {
       const html = `${login}</form>${submit}`;
-      expect((await run(html)).status).toBe(true);
+      expect((await run(html)).status).toBe("filled");
       const result = await run(html, {
         replaceSubmit: true,
       });
-      expect(result.status).toBe(false);
+      expect(result.status).toBe("unsafe");
     }
     for (const html of [
       "<input hidden><input type=password>",
       "<input type=password><input hidden>",
     ]) {
       const result = await run(html);
-      expect(result.status, html).toBe(true);
+      expect(result.status, html).toBe("filled");
       expect(result.fields).toStrictEqual([
         "password",
       ]);
@@ -2934,7 +3043,7 @@ for (const build of [
       const result = await run(html, {
         replaceSubmit: true,
       });
-      expect(result.status, html).toBe(true);
+      expect(result.status, html).toBe("filled");
       expect(result.fields).toStrictEqual([
         "username",
         "password",
@@ -3004,7 +3113,7 @@ for (const build of [
       CredentialField[],
     ][]) {
       const result = await run(html);
-      expect(result.status, html).toBe(true);
+      expect(result.status, html).toBe("filled");
       expect(result.requests).toBe(1);
       expect(result.fields).toStrictEqual(fields);
       expect(result.original).toStrictEqual(
@@ -3051,7 +3160,13 @@ for (const build of [
       ].map((attr) => `<input ${attr}><input type=password>`),
     ]) {
       const result = await run(html);
-      expect(result.status, html).toBe(false);
+      expect(
+        [
+          "unrecognized",
+          "unsafe",
+        ],
+        html,
+      ).toContain(result.status);
       expect(result.requests, html).toBe(0);
       expect(result.events).toStrictEqual([]);
     }
@@ -3062,7 +3177,7 @@ for (const build of [
       `${login}</form><input type=image form=login formmethod=get>`,
     ]) {
       const result = await run(html);
-      expect(result.status, html).toBe(false);
+      expect(result.status, html).toBe("unsafe");
       expect(result.requests).toBe(0);
       expect(result.events).toEqual([]);
       expect(result.original.slice(0, 2)).toEqual([
@@ -3077,7 +3192,7 @@ for (const build of [
         fullPage: true,
       },
     );
-    expect(dialog.status).toBe(true);
+    expect(dialog.status).toBe("filled");
     expect(dialog.current).toEqual([
       values.username,
       values.password,
@@ -3089,7 +3204,7 @@ for (const build of [
         fullPage: true,
       },
     );
-    expect(namedControls.status).toBe(true);
+    expect(namedControls.status).toBe("filled");
     expect(namedControls.current.slice(0, 2)).toEqual([
       values.username,
       values.password,
@@ -3103,7 +3218,9 @@ for (const build of [
       const result = await run(`${login}<button>Continue</button>`, {
         unsafeOn,
       });
-      expect(result.status, unsafeOn).toBe(false);
+      expect(result.status, unsafeOn).toBe(
+        unsafeOn === "credentials" ? "unsafe" : "partial",
+      );
       expect(result.requests).toBe(1);
       expect(result.events).toEqual(
         unsafeOn === "credentials"
@@ -3139,7 +3256,13 @@ for (const build of [
         mutation,
       });
       expect(result.requests).toBe(1);
-      expect(result.status, mutation).toBe(false);
+      expect(
+        [
+          "unsafe",
+          "cancelled",
+        ],
+        mutation,
+      ).toContain(result.status);
       expect(result.events).toStrictEqual([]);
       expect(result.original).toStrictEqual([
         "",
@@ -3166,7 +3289,11 @@ for (const build of [
       const result = await run(login, {
         partial,
       });
-      expect(result.status).toBe(false);
+      expect([
+        "denied",
+        "failed",
+        "unsafe",
+      ]).toContain(result.status);
       expect(result.original).toStrictEqual([
         "",
         "",
@@ -3192,7 +3319,7 @@ for (const build of [
         expect(
           result.status,
           `${outside ?? "offscreen"} onInput=${onInput}`,
-        ).toBe(false);
+        ).toBe(onInput ? "partial" : "unsafe");
         expect(result.events).toStrictEqual(
           onInput
             ? [
@@ -3215,10 +3342,17 @@ for (const build of [
         expect(result.current).toStrictEqual(expected);
       }
     }
+    const rejected = await run(login, {
+      rejectValue: true,
+    });
+    expect(rejected.status).toBe("write_failed");
+    expect(rejected.events).toEqual([
+      "input",
+    ]);
     const reacted = await run(login, {
       react: true,
     });
-    expect(reacted.status).toBe(false);
+    expect(reacted.status).toBe("partial");
     expect(reacted.events).toStrictEqual([
       "input",
     ]);
@@ -3227,6 +3361,12 @@ for (const build of [
       "",
     ]);
     expect(reacted.original).toStrictEqual(reacted.current);
+
+    const unfocused = await run(login, {
+      field: "password",
+    });
+    expect(unfocused.status).toBe("unsafe");
+    expect(unfocused.requests).toBe(0);
 
     // Retain an unrelated input and focus only the credential target in each fixture.
     const focused = '<input id="other"><input id="chosen">';
@@ -3272,7 +3412,7 @@ for (const build of [
           focus: "#chosen",
         },
       );
-      expect(result.status, `${field} in ${type}`).toBe(true);
+      expect(result.status, `${field} in ${type}`).toBe("filled");
       expect(result.requests).toBe(1);
       expect(result.fields).toEqual([
         field,
@@ -3294,7 +3434,7 @@ for (const build of [
       field: "password",
       focus: "#chosen",
     });
-    expect(manual.status).toBe(true);
+    expect(manual.status).toBe("filled");
     expect(manual.fields).toEqual([
       "password",
     ]);
@@ -3319,7 +3459,9 @@ for (const build of [
             focus: "#chosen",
           },
         );
-        expect(result.status, `${field} in ${method}`).toBe(method === "post");
+        expect(result.status, `${field} in ${method}`).toBe(
+          method === "post" ? "filled" : "unsafe",
+        );
         expect(result.requests).toBe(method === "post" ? 1 : 0);
         expect(result.current).toEqual([
           method === "post" ? values[field] : "",
@@ -3331,7 +3473,7 @@ for (const build of [
       focus: "#chosen",
       unsafeOn: "credentials",
     });
-    expect(unsafeFocused.status).toBe(false);
+    expect(unsafeFocused.status).toBe("unsafe");
     expect(unsafeFocused.requests).toBe(1);
     expect(unsafeFocused.events).toEqual([]);
     expect(unsafeFocused.current).toEqual([
@@ -3362,7 +3504,7 @@ for (const build of [
         field: "username",
         focus: "#chosen",
       });
-      expect(result.status, html).toBe(false);
+      expect(result.status, html).toBe("unsafe");
       expect(result.requests).toBe(0);
       expect(result.events).toEqual([]);
     }
@@ -3431,7 +3573,15 @@ for (const build of [
         field: "username",
         focus: "#chosen",
       });
-      expect(result.status, JSON.stringify(options)).toBe(false);
+      expect(
+        [
+          "unsafe",
+          "cancelled",
+          "denied",
+          "failed",
+        ],
+        JSON.stringify(options),
+      ).toContain(result.status);
       expect(result.requests).toBe(1);
       expect(result.events).toEqual([]);
       expect(result.original).toEqual([

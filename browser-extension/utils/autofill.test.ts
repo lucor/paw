@@ -4,7 +4,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import type { Browser, browser } from "wxt/browser";
 import { Autofill } from "./autofill.ts";
-import type { FillStart } from "./autofill-messages.ts";
+import type { FillOutcome, FillStart } from "./autofill-messages.ts";
 import type {
   BrowserRequest,
   CredentialField,
@@ -102,7 +102,7 @@ async function setup(field?: CredentialField) {
     origin,
   };
   const injection = Promise.withResolvers<Injection>();
-  const finished = Promise.withResolvers<boolean>();
+  const finished = Promise.withResolvers<unknown>();
   const delivery = Promise.withResolvers<FillStart>();
   const instanceId = crypto.randomUUID();
   const posted = Promise.withResolvers<BrowserRequest>();
@@ -244,7 +244,7 @@ async function setup(field?: CredentialField) {
         options: {
           frameId: number;
         },
-      ) => Promise<boolean>;
+      ) => Promise<unknown>;
       get: (id: number) => Promise<Browser.tabs.Tab>;
     } & {
       [K in "onActivated" | "onUpdated" | "onRemoved" | "onDetached"]: Pick<
@@ -286,9 +286,11 @@ async function setup(field?: CredentialField) {
   const handler = new Autofill(api as typeof browser, session);
   // send waits for a reply when the handler accepts a message.
   function send(message: unknown, from: Browser.runtime.MessageSender = popup) {
-    return new Promise<boolean | CredentialResult | undefined>((resolve) => {
-      if (!handler.onMessage(message, from, resolve)) resolve(undefined);
-    });
+    return new Promise<false | FillOutcome | CredentialResult | undefined>(
+      (resolve) => {
+        if (!handler.onMessage(message, from, resolve)) resolve(undefined);
+      },
+    );
   }
   // begin starts either entry point and waits for the injected listener to request a detected field.
   async function begin(shortcut = false, requestedField = field ?? "password") {
@@ -427,7 +429,7 @@ for (const [name, response] of [
     });
     expect(await reply).toEqual(credentials);
     expect(fixture.openPopup).not.toHaveBeenCalled();
-    fixture.finished.resolve(true);
+    fixture.finished.resolve("filled");
   });
 }
 
@@ -453,7 +455,7 @@ test("shortcut searches only the origin and rejects overlapping operations", asy
     },
   });
   handler.onCommand("fill-login", tab);
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("request_in_progress");
   expect(await redeem()).toBe(false);
   port.receive({
     result: {
@@ -484,9 +486,53 @@ test("shortcut searches only the origin and rejects overlapping operations", asy
     result: credentials,
   });
   expect(await reply).toEqual(credentials);
-  finished.resolve(true);
+  finished.resolve("filled");
   expect(executeScript).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  "login.search",
+  "login.get",
+] as const)(
+  "late %s cannot authorize or deliver credentials while failure feedback opens",
+  async (pending) => {
+    const fixture = await setup();
+    const opening = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    // holdPopup keeps the failure handoff active until the native reply is processed.
+    async function holdPopup() {
+      opening.resolve();
+      await opened.promise;
+    }
+    fixture.openPopup.mockImplementationOnce(holdPopup);
+    const { redeem } = await fixture.begin(true);
+    const reply = redeem();
+    await fixture.searched.promise;
+    if (pending === "login.get") {
+      fixture.port.receive({
+        result,
+      });
+      await fixture.posted.promise;
+    }
+    fixture.finished.reject(new Error("document channel closed"));
+    await opening.promise;
+    try {
+      fixture.port.receive({
+        result: pending === "login.get" ? credentials : result,
+      });
+      expect(await reply).toBe(false);
+      expect(fixture.openPopup).toHaveBeenCalledTimes(1);
+      expect(fixture.openPopup).toHaveBeenCalledWith({
+        windowId: start.windowId,
+      });
+      expect(await fixture.send(feedback)).toBe("failed");
+      expect(await fixture.send(feedback)).toBe(false);
+      expect(fixture.port.sent).toHaveLength(pending === "login.get" ? 3 : 2);
+    } finally {
+      opened.resolve();
+    }
+  },
+);
 
 for (const [name, response, opens] of [
   [
@@ -630,7 +676,18 @@ for (const [name, response, opens] of [
       });
     }
     expect(port.sent).toHaveLength(2);
-    finished.resolve(false);
+    finished.resolve("denied");
+    await Bun.sleep(0);
+    expect(openPopup).toHaveBeenCalledTimes(
+      Number(opens || name === "missing TOTP" || name === "different port"),
+    );
+    expect(await fixture.send(feedback)).toBe(
+      name === "missing TOTP"
+        ? "credential_unavailable"
+        : name === "different port"
+          ? "failed"
+          : false,
+    );
   });
 }
 
@@ -640,7 +697,7 @@ test("navigation blocks popup and shortcut fills without resuming either", async
     vault_id: "work",
   });
   handler.onCommand("fill-login", tab);
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("request_in_progress");
   port.receive({
     result: {
       opened: true,
@@ -662,13 +719,171 @@ test("navigation cannot interrupt a fill awaiting the document", async () => {
     kind: "failure",
     code: "request_in_progress",
   });
-  finished.resolve(false);
-  expect(await status).toBe(false);
+  finished.resolve("denied");
+  expect(await status).toBe("cancelled");
   expect(port.sent).toHaveLength(1);
 });
 
-test("shortcut requires an authorized connection and the command tab", async () => {
-  const { handler, tab, session, executeScript } = await setup();
+// feedback requests the one-time failure for the original popup target.
+const feedback = {
+  type: "fill.feedback",
+  tabId: start.tabId,
+  windowId: start.windowId,
+  url,
+};
+
+test("only the trusted popup can consume the shortcut failure once", async () => {
+  const fixture = await setup();
+  const { send, sender, finished, openPopup, port, executeScript } = fixture;
+  await fixture.begin(true);
+  finished.resolve("unrecognized");
+  await Bun.sleep(0);
+  expect(openPopup).toHaveBeenCalledTimes(1);
+  expect(openPopup).toHaveBeenCalledWith({
+    windowId: start.windowId,
+  });
+  expect(await send(feedback, sender)).toBeUndefined();
+  expect(
+    await send(feedback, {
+      ...popup,
+      id: "other",
+    }),
+  ).toBeUndefined();
+  expect(await send(feedback)).toBe("unrecognized");
+  expect(await send(feedback)).toBe(false);
+  expect(port.sent).toHaveLength(1);
+  expect(executeScript).toHaveBeenCalledTimes(1);
+});
+
+for (const reason of [
+  "window",
+  "tab",
+  "url",
+  "expired",
+  "blocked",
+  "disconnected",
+  "replaced",
+] as const) {
+  test(`shortcut feedback is discarded when ${reason}`, async () => {
+    const fixture = await setup();
+    if (reason === "blocked")
+      fixture.openPopup.mockRejectedValueOnce(Error("blocked"));
+    await fixture.begin(true);
+    fixture.finished.resolve("unsafe");
+    await Bun.sleep(0);
+    expect(fixture.openPopup).toHaveBeenCalledTimes(1);
+    if (reason === "expired") {
+      jest.useFakeTimers();
+      jest.advanceTimersByTime(4000);
+    }
+    if (reason === "disconnected") fixture.session.disconnect();
+    if (reason === "replaced") await fixture.send(start);
+    expect(
+      await fixture.send({
+        ...feedback,
+        tabId: reason === "tab" ? 9 : feedback.tabId,
+        windowId: reason === "window" ? 9 : feedback.windowId,
+        url: reason === "url" ? origin : url,
+      }),
+    ).toBe(false);
+    expect(await fixture.send(feedback)).toBe(false);
+  });
+}
+
+for (const code of [
+  "credential_unavailable",
+  "application_busy",
+  "authorization_required",
+] as const) {
+  test(`shortcut handles ${code} after credential retrieval without retrying`, async () => {
+    const fixture = await setup();
+    const { redeem } = await fixture.begin(true);
+    const reply = redeem();
+    await fixture.searched.promise;
+    fixture.port.receive({
+      result,
+    });
+    await fixture.posted.promise;
+    fixture.port.receive({
+      error: {
+        code,
+      },
+    });
+    expect(await reply).toBe(false);
+    fixture.check.mockReturnValue(false);
+    fixture.finished.resolve("denied");
+    await Bun.sleep(0);
+    expect(fixture.openPopup).toHaveBeenCalledTimes(1);
+    expect(await fixture.send(feedback)).toBe(
+      code === "authorization_required" ? false : code,
+    );
+    expect(fixture.port.sent).toHaveLength(3);
+  });
+}
+
+test("unknown document replies and success without redemption fail closed", async () => {
+  for (const response of [
+    true,
+    "filled",
+    "unknown",
+    {
+      status: "filled",
+    },
+  ]) {
+    const fixture = await setup();
+    const { status } = await fixture.begin();
+    fixture.finished.resolve(response);
+    expect(await status).toBe("failed");
+    expect(fixture.port.sent).toHaveLength(1);
+  }
+});
+
+test("expired shortcut failures cannot open a popup", async () => {
+  jest.useFakeTimers();
+  const fixture = await setup();
+  await fixture.begin(true);
+  jest.advanceTimersByTime(REQUEST_TIMEOUT_MS);
+  fixture.finished.resolve("unrecognized");
+  jest.useRealTimers();
+  await Bun.sleep(0);
+  expect(fixture.openPopup).not.toHaveBeenCalled();
+  expect(await fixture.send(feedback)).toBe(false);
+});
+
+test("disconnected shortcuts are cancelled when the original window loses focus", async () => {
+  const fixture = await setup();
+  fixture.session.disconnect();
+  fixture.handler.onCommand("fill-login", fixture.tab);
+  fixture.windows.onFocusChanged.emit(-1);
+  await Bun.sleep(0);
+  expect(fixture.openPopup).not.toHaveBeenCalled();
+  expect(fixture.executeScript).not.toHaveBeenCalled();
+});
+
+test("failed shortcut writes show a warning after the retained plan is gone", async () => {
+  const fixture = await setup();
+  const { redeem } = await fixture.begin(true);
+  const reply = redeem();
+  await fixture.searched.promise;
+  fixture.port.receive({
+    result,
+  });
+  await fixture.posted.promise;
+  fixture.port.receive({
+    result: credentials,
+  });
+  expect(await reply).toEqual(credentials);
+  fixture.check.mockReturnValue(false);
+  fixture.finished.resolve("write_failed");
+  await Bun.sleep(0);
+  expect(fixture.openPopup).toHaveBeenCalledTimes(1);
+  expect(await fixture.send(feedback)).toBe("write_failed");
+  expect(fixture.port.sent).toHaveLength(3);
+});
+
+test("disconnected shortcuts only open the original window without starting authorization", async () => {
+  const { handler, tab, session, executeScript, openPopup, next } =
+    await setup();
   handler.onCommand("fill-login");
   handler.onCommand("fill-login", {
     ...tab,
@@ -677,6 +892,11 @@ test("shortcut requires an authorized connection and the command tab", async () 
   session.disconnect();
   handler.onCommand("fill-login", tab);
   await Bun.sleep(0);
+  expect(openPopup).toHaveBeenCalledTimes(1);
+  expect(openPopup).toHaveBeenCalledWith({
+    windowId: tab.windowId,
+  });
+  expect(next.sent).toHaveLength(0);
   expect(executeScript).not.toHaveBeenCalled();
 });
 
@@ -753,8 +973,8 @@ test("manual fill redeems exactly the authorized field through one injection", a
     result,
   });
   expect(await response).toEqual(result);
-  finished.resolve(true);
-  expect(await status).toBe(true);
+  finished.resolve("filled");
+  expect(await status).toBe("filled");
   expect(executeScript).toHaveBeenCalledTimes(1);
 });
 
@@ -769,8 +989,8 @@ test("manual fill fails when Paw rejects the selected login for the target origi
     },
   });
   expect(await reply).toBe(false);
-  finished.resolve(false);
-  expect(await status).toBe(false);
+  finished.resolve("denied");
+  expect(await status).toBe("failed");
 });
 
 test("only the popup starts a single isolated fill, redeemed once for the canonical origin", async () => {
@@ -797,7 +1017,7 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
       ...start,
       url: "http://login.example/",
     }),
-  ).toBe(false);
+  ).toBe("cancelled");
   expect(executeScript).not.toHaveBeenCalled();
   const { status, options, message, redeem } = await begin();
   expect(options.target).toEqual({
@@ -811,7 +1031,7 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
   ]);
   expect(options).not.toHaveProperty("func");
   expect(options.world).toBe("ISOLATED");
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("request_in_progress");
   for (const invalid of [
     {
       id: "other",
@@ -914,8 +1134,8 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
     result: credentials,
   });
   expect(await response).toEqual(credentials);
-  finished.resolve(true);
-  expect(await status).toBe(true);
+  finished.resolve("filled");
+  expect(await status).toBe("filled");
   expect(await redeem()).toBe(false);
   expect(executeScript).toHaveBeenCalledTimes(1);
   for (const event of [
@@ -947,15 +1167,15 @@ test("rejects a stale popup target before injecting", async () => {
         ...start,
         ...invalid,
       }),
-    ).toBe(false);
+    ).toBe("cancelled");
   }
   tab.active = false;
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("cancelled");
   tab.active = true;
   win.focused = false;
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("cancelled");
   win.popupWindow = 3;
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("cancelled");
   expect(executeScript).not.toHaveBeenCalled();
 });
 
@@ -972,8 +1192,8 @@ test("toolbar popup focus is tied to the target, and closing it does not cancel 
     result: credentials,
   });
   expect(await reply).toEqual(credentials);
-  finished.resolve(true);
-  expect(await status).toBe(true);
+  finished.resolve("filled");
+  expect(await status).toBe("filled");
 });
 
 test("a cancelled queued fill never reaches Paw", async () => {
@@ -989,7 +1209,7 @@ test("a cancelled queued fill never reaches Paw", async () => {
     windowId: 2,
     tabId: 1,
   });
-  expect(await status).toBe(false);
+  expect(await status).toBe("cancelled");
   port.receive(empty);
   await search;
   expect(await reply).toBe(false);
@@ -1031,6 +1251,15 @@ for (const [name, cancel] of Object.entries<
     });
   },
 })) {
+  test(`${name} prevents presentation of a late shortcut failure`, async () => {
+    const fixture = await setup();
+    await fixture.begin(true);
+    fixture.finished.resolve("unsafe");
+    cancel(fixture);
+    await Bun.sleep(0);
+    expect(fixture.openPopup).not.toHaveBeenCalled();
+    expect(await fixture.send(feedback)).toBe(false);
+  });
   test(`${name} cancels shortcut search before selection`, async () => {
     const fixture = await setup();
     const { redeem } = await fixture.begin(true);
@@ -1042,7 +1271,7 @@ for (const [name, cancel] of Object.entries<
     });
     expect(await reply).toBe(false);
     expect(fixture.port.sent).toHaveLength(2);
-    fixture.finished.resolve(false);
+    fixture.finished.resolve("denied");
   });
   test(`${name} discards a late response and preserves serialization`, async () => {
     const fixture = await setup();
@@ -1051,7 +1280,7 @@ for (const [name, cancel] of Object.entries<
     const reply = redeem();
     await posted.promise;
     cancel(fixture);
-    expect(await status).toBe(false);
+    expect(await status).toBe("cancelled");
     expect(await reply).toBe(false);
     const search = session.search({});
     expect(port.sent).toHaveLength(2);
@@ -1080,8 +1309,8 @@ test.each([
       result: credentials,
     });
     expect(await reply).toBe(false);
-    finished.resolve(false);
-    expect(await status).toBe(false);
+    finished.resolve("denied");
+    expect(await status).toBe("cancelled");
   },
 );
 
@@ -1093,14 +1322,14 @@ test("remote disconnect during shortcut search prevents retrieval", async () => 
   fixture.port.remoteDisconnect();
   expect(await reply).toBe(false);
   expect(fixture.port.sent).toHaveLength(2);
-  fixture.finished.resolve(false);
+  fixture.finished.resolve("denied");
 });
 
 test("remote disconnect during detection cancels immediately", async () => {
   const { begin, port } = await setup();
   const { status, redeem } = await begin();
   port.remoteDisconnect();
-  expect(await status).toBe(false);
+  expect(await status).toBe("disconnected");
   expect(await redeem()).toBe(false);
 });
 
@@ -1115,7 +1344,7 @@ test("a replacement session cannot redeem an old operation", async () => {
     },
   });
   await auth;
-  expect(await status).toBe(false);
+  expect(await status).toBe("disconnected");
   expect(await redeem()).toBe(false);
   expect(next.sent).toHaveLength(1);
 });
@@ -1135,7 +1364,7 @@ test.each([
         code: "authorization_required",
       },
     });
-    expect(await status).toBe(false);
+    expect(await status).toBe("disconnected");
     expect(await reply).toBe(false);
   },
 );
@@ -1156,7 +1385,7 @@ test("disconnect between the last tab check and sending the reply withholds cred
     result: credentials,
   });
   expect((await reply) === false).toBe(true);
-  expect(await status).toBe(false);
+  expect(await status).toBe("disconnected");
 });
 
 test.each([
@@ -1167,7 +1396,7 @@ test.each([
   const { begin, port } = await setup(field);
   const { status, redeem } = await begin();
   jest.advanceTimersByTime(REQUEST_TIMEOUT_MS);
-  expect(await status).toBe(false);
+  expect(await status).toBe("cancelled");
   expect(await redeem()).toBe(false);
   expect(port.sent).toHaveLength(1);
 });
@@ -1180,7 +1409,7 @@ test("invalid injection results cannot receive an operation", async () => {
       result: "invalid",
     },
   ]);
-  expect(await send(start)).toBe(false);
+  expect(await send(start)).toBe("failed");
   expect(tabs.sendMessage).not.toHaveBeenCalled();
 });
 
@@ -1202,7 +1431,7 @@ test("loss of the session or navigation during injection blocks start", async ()
       ];
     }
     executeScript.mockImplementationOnce(inject);
-    expect(await send(start)).toBe(false);
+    expect(await send(start)).toBe(disconnect ? "disconnected" : "cancelled");
     expect(tabs.sendMessage).not.toHaveBeenCalled();
     expect(executeScript).toHaveBeenCalledTimes(1);
   }

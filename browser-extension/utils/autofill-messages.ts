@@ -10,6 +10,41 @@ import {
   validateRequest,
 } from "./browser-protocol.ts";
 
+// fillFailures lists the only failures that may be shown in the authorized popup.
+const fillFailures = [
+  "unrecognized",
+  "unsafe",
+  "partial",
+  "write_failed",
+  "credential_unavailable",
+  "request_in_progress",
+  "application_busy",
+  "failed",
+] as const;
+
+// FillFailure carries no page content or native error detail.
+export type FillFailure = (typeof fillFailures)[number];
+
+// FillOutcome distinguishes presentation from cancellation and account selection.
+export type FillOutcome =
+  FillFailure | "filled" | "cancelled" | "selection" | "disconnected";
+
+// DocumentOutcome leaves the reason for denied redemption with the background.
+export type DocumentOutcome =
+  | "filled"
+  | "cancelled"
+  | "denied"
+  | "unrecognized"
+  | "unsafe"
+  | "partial"
+  | "write_failed"
+  | "failed";
+
+// isFillFailure validates feedback received from the background.
+export function isFillFailure(value: unknown): value is FillFailure {
+  return fillFailures.some((code) => value === code);
+}
+
 // FillTarget identifies the original tab before account selection.
 export type FillTarget = {
   tabId: number;

@@ -4,6 +4,7 @@
 import { type Browser, browser } from "wxt/browser";
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
 import {
+  type DocumentOutcome,
   type FillStart,
   hasOptionalFillField,
   isFillId,
@@ -78,7 +79,7 @@ function listenForFill(runtime: typeof browser.runtime) {
   function start(
     message: unknown,
     sender: Browser.runtime.MessageSender,
-    respond: (status: boolean) => void,
+    respond: (status: DocumentOutcome) => void,
   ) {
     if (
       consumed ||
@@ -93,7 +94,7 @@ function listenForFill(runtime: typeof browser.runtime) {
     const remaining = message.expires - Date.now();
     if (remaining <= 0 || message.expires > limit) {
       cancel();
-      respond(false);
+      respond("cancelled");
       return;
     }
     clearTimeout(timeout);
@@ -111,7 +112,14 @@ function listenForFill(runtime: typeof browser.runtime) {
    * After delivery, only local checks can stop writes. A later failure
    * cannot undo values the page saw.
    */
-  async function fillDocument({ id, url, origin, expires, field }: FillStart) {
+  async function fillDocument({
+    id,
+    url,
+    origin,
+    expires,
+    field,
+  }: FillStart): Promise<DocumentOutcome> {
+    let writing = false;
     try {
       const context = {
         originalDocument,
@@ -120,15 +128,17 @@ function listenForFill(runtime: typeof browser.runtime) {
         origin,
         expires,
       };
-      if (!isCurrentDocument(context)) return false;
+      if (!isCurrentDocument(context)) return "cancelled";
       let plan: FillPlan | FocusedFillPlan | undefined;
       if (field === undefined) {
         const login = detectLoginForm(originalDocument);
-        if (login) plan = prepareFill(context, login);
+        if (!login) return "unrecognized";
+        plan = prepareFill(context, login);
       } else {
         plan = prepareFocusedFill(context, field);
       }
-      if (!plan || !isCurrentDocument(context)) return false;
+      if (!isCurrentDocument(context)) return "cancelled";
+      if (!plan) return "unsafe";
       // Leaving the input ends the operation even if focus later returns.
       if (!("login" in plan)) {
         plan.targets[0].input.addEventListener("focusout", cancel, {
@@ -182,17 +192,23 @@ function listenForFill(runtime: typeof browser.runtime) {
         response,
         cancelled.promise,
       ]);
-      if (!isObject(reply)) return false;
-      if (field !== undefined && Object.keys(reply).length !== 1) return false;
+      if (!isCurrentDocument(context)) return "cancelled";
+      if (reply === false) return "denied";
+      if (!isObject(reply)) return "failed";
+      if (field !== undefined && Object.keys(reply).length !== 1)
+        return "failed";
       const credentials: CredentialResult = {};
       for (const field of fields) {
         const value = reply[field];
-        if (typeof value !== "string") return false;
+        if (typeof value !== "string") return "failed";
         credentials[field] = value;
       }
-      return fillFields(plan, credentials);
+      writing = true;
+      const result = fillFields(plan, credentials);
+      return isCurrentDocument(context) ? result : "cancelled";
     } catch {
-      return false;
+      if (signal.aborted) return "cancelled";
+      return writing ? "partial" : "failed";
     } finally {
       cancel();
     }
