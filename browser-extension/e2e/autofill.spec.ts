@@ -2485,6 +2485,7 @@ for (const build of [
     "populated-popup",
     "disabled-shortcut",
     "readonly-popup",
+    "sender-fragment",
     "populated-before-retrieval",
     "username",
     "password",
@@ -2498,11 +2499,11 @@ for (const build of [
     test(`${build} browser command or manual popup fill retains the original inputs for ${scenario}`, async ({
       page,
     }) => {
-      // command reuses the populated login checks for noneditable usernames.
+      // command reuses the populated login checks for password-step variants.
       const command =
         scenario === "disabled-shortcut"
           ? "populated-shortcut"
-          : scenario === "readonly-popup"
+          : scenario === "readonly-popup" || scenario === "sender-fragment"
             ? "populated-popup"
             : scenario;
       const populated =
@@ -2559,7 +2560,7 @@ for (const build of [
                 id: "paw",
                 tab,
                 frameId: 0,
-                url,
+                url: scenario === "sender-fragment" ? `${url}#previous` : url,
                 origin,
               },
               resolve,

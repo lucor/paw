@@ -42,6 +42,13 @@ For both Fill login and focused Fill, Paw trusts the original HTTPS document
 only when its origin exactly matches the saved login. Form actions and their
 overrides must use HTTPS and may point to another origin.
 
+During multi-step sign-in, the browser can report a different fragment in
+`sender.url` even when the tab and document agree. Paw therefore checks the
+full URL of the active tab and the original top-level document instead of
+requiring `sender.url` to match. The sender must still have the exact HTTPS
+origin. The operation stays bound to its original window, tab and document
+and ends on navigation or timeout.
+
 To reduce the risk of placing credentials in URLs, Paw refuses to fill a
 password or one-time code if the form or any associated submit button
 explicitly declares GET. Username-only fills are exempt. Paw allows missing,

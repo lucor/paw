@@ -108,7 +108,7 @@ test("the popup chooses the login and can authorize one manual field", () => {
   ).toBe(false);
 });
 
-test("only the top document at the exact URL and origin can request credentials", () => {
+test("redemption checks the exact tab URL and sender origin independently of sender URL", () => {
   const sender = {
     frameId: 0,
     tab: {
@@ -122,6 +122,22 @@ test("only the top document at the exact URL and origin can request credentials"
     url: command.url,
   };
   expect(isTargetDocument(sender, command, origin)).toBe(true);
+  for (const url of [
+    `${command.url}#previous`,
+    `${origin}/other`,
+    undefined,
+  ]) {
+    expect(
+      isTargetDocument(
+        {
+          ...sender,
+          url,
+        },
+        command,
+        origin,
+      ),
+    ).toBe(true);
+  }
   expect(
     isTargetDocument(
       {

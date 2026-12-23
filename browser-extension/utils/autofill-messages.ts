@@ -99,7 +99,11 @@ export function isCredentialRequest(message: Record<string, unknown>) {
   );
 }
 
-// isTargetDocument checks the browser's sender details against the tab, frame, URL and origin.
+/**
+ * isTargetDocument binds redemption to the top frame, active tab, window,
+ * full tab URL and exact origin. During multi-step sign-in, sender.url can
+ * report a different fragment even when the tab and document URLs match.
+ */
 export function isTargetDocument(
   sender: Browser.runtime.MessageSender,
   target: FillTarget,
@@ -112,7 +116,6 @@ export function isTargetDocument(
     tab.active &&
     tab.windowId === target.windowId &&
     tab.url === target.url &&
-    sender.url === target.url &&
     sender.origin === origin &&
     (sender.documentLifecycle === undefined ||
       sender.documentLifecycle === "active")

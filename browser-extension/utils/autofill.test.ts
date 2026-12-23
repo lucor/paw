@@ -1058,7 +1058,10 @@ test("only the popup starts a single isolated fill, redeemed once for the canoni
       },
     },
     {
-      url: `${origin}/other`,
+      tab: {
+        ...sender.tab,
+        url: `${sender.url}#other`,
+      },
     },
     {
       origin: undefined,
