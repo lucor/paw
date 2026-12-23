@@ -13,8 +13,9 @@ import {
   groupSearchResults,
   isPopupSearchOutcome,
   navigableWebsites,
-  searchEmptyMessage,
+  searchBadges,
   searchFailureMessage,
+  searchStatusMessage,
   searchTheme,
   vaultPresentation,
 } from "./popup-search.ts";
@@ -106,6 +107,75 @@ const result = (
 });
 
 describe("popup search presentation", () => {
+  test("counts only locked catalog entries outside individual vaults", () => {
+    const catalog = result().vaults;
+    const [personal] = catalog;
+    if (!personal) throw new Error("missing fixture vault");
+    const work = {
+      ...personal,
+      id: "work",
+      locked: true,
+    };
+    const mixed = result([], {
+      vaults: [
+        personal,
+        work,
+      ],
+    });
+    expect(searchBadges(mixed, "").locked).toEqual({
+      label: "1 locked",
+      title: "1 vault is locked. Unlock it in Paw to access its logins.",
+    });
+    expect(searchBadges(mixed, personal.id).locked).toBeUndefined();
+    mixed.vaults.push({
+      ...work,
+      id: "shared",
+    });
+    expect(searchBadges(mixed, "").locked).toEqual({
+      label: "2 locked",
+      title: "2 vaults are locked. Unlock them in Paw to access their logins.",
+    });
+    expect(
+      searchBadges(
+        result([], {
+          vaults: [
+            work,
+          ],
+        }),
+        "",
+      ).locked,
+    ).toBeUndefined();
+  });
+
+  test("labels a truncated prefix without assuming a total or a fixed limit", () => {
+    for (const count of [
+      0,
+      1,
+      42,
+      100,
+    ]) {
+      const response = result(
+        Array.from(
+          {
+            length: count,
+          },
+          (_, i) => login(String(i), false),
+        ),
+      );
+      expect(searchBadges(response, "").truncated).toBeUndefined();
+      response.truncated = true;
+      const badge = searchBadges(response, "work").truncated;
+      expect(badge?.label).toBe(count ? `${count}+ results` : "More results");
+      expect(badge?.title).toBe(
+        count === 0
+          ? "More results are available. Refine your search."
+          : count === 1
+            ? "Showing the first 1 login. Refine your search."
+            : `Showing the first ${count} logins. Refine your search.`,
+      );
+    }
+  });
+
   test("shows a single header or a selector and only annotates rows across vaults", () => {
     const [first] = result().vaults;
     if (!first) throw new Error("missing fixture vault");
@@ -214,6 +284,25 @@ describe("popup search presentation", () => {
         second.id,
       ),
     ).toEqual(single);
+  });
+
+  test("prompts for a choice only with multiple unfiltered website matches", () => {
+    const origin = "https://site.test";
+    const multiple = result(
+      [
+        login("First", true),
+        login("Second", true),
+      ],
+      {
+        truncated: true,
+      },
+    );
+    expect(searchStatusMessage("", multiple, origin)).toBe(
+      "Multiple logins found. Choose one to fill.",
+    );
+    expect(searchStatusMessage("first", multiple, origin)).toBeUndefined();
+    expect(searchStatusMessage("", multiple, origin, "v")).toBeUndefined();
+    expect(searchStatusMessage("", multiple)).toBeUndefined();
   });
 
   test("keeps menu order and selects by ID when vault names match", () => {
@@ -432,6 +521,57 @@ describe("popup search presentation", () => {
     ).toBe("data:image/svg+xml;base64,PHN2Zz4=");
   });
 
+  test("reports a complete empty website group only for unfiltered HTTPS searches", () => {
+    const origin = "https://site.test";
+    const message = "No available login for this website.";
+    const unrelated = result([
+      login("Other", false),
+    ]);
+    expect(searchStatusMessage("", result(), origin)).toBe(message);
+    expect(searchStatusMessage("", unrelated, origin)).toBe(message);
+    expect(
+      searchStatusMessage(
+        "",
+        {
+          ...unrelated,
+          truncated: true,
+        },
+        origin,
+      ),
+    ).toBe(message);
+    expect(
+      searchStatusMessage(
+        "",
+        result([], {
+          truncated: true,
+        }),
+        origin,
+      ),
+    ).toBeUndefined();
+    expect(
+      searchStatusMessage(
+        "",
+        result([
+          login("Match", true),
+        ]),
+        origin,
+      ),
+    ).toBeUndefined();
+    expect(
+      searchStatusMessage("", unrelated, extractPageOrigin("http://site.test")),
+    ).toBeUndefined();
+    expect(searchStatusMessage("other", unrelated, origin)).toBeUndefined();
+    expect(
+      searchStatusMessage("", unrelated, origin, "private-vault-id"),
+    ).toBeUndefined();
+    expect(searchStatusMessage("other", result(), origin)).toBe(
+      "No matching logins.",
+    );
+    expect(searchStatusMessage("", result(), origin, "private-vault-id")).toBe(
+      "No logins available.",
+    );
+  });
+
   test("explains how to unlock the sole locked vault even with a search query", () => {
     const locked = result([], {
       vaults: result().vaults.map((vault) => ({
@@ -439,10 +579,13 @@ describe("popup search presentation", () => {
         locked: true,
       })),
     });
-    expect(searchEmptyMessage("", locked)).toBe(
+    expect(searchStatusMessage("", locked)).toBe(
       "This vault is locked. Unlock it in Paw.",
     );
-    expect(searchEmptyMessage("needle", locked)).toBe(
+    expect(searchStatusMessage("", locked, "https://site.test")).toBe(
+      "This vault is locked. Unlock it in Paw.",
+    );
+    expect(searchStatusMessage("needle", locked)).toBe(
       "This vault is locked. Unlock it in Paw.",
     );
   });
@@ -461,16 +604,16 @@ describe("popup search presentation", () => {
       ],
       truncated: true,
     });
-    expect(searchEmptyMessage("", emptyWithNotices)).toBe(
+    expect(searchStatusMessage("", emptyWithNotices)).toBe(
       "No logins available.",
     );
-    expect(searchEmptyMessage("needle", emptyWithNotices)).toBe(
+    expect(searchStatusMessage("needle", emptyWithNotices)).toBe(
       "No matching logins.",
     );
     expect(emptyWithNotices.vaults.some((vault) => vault.locked)).toBe(true);
     expect(emptyWithNotices.truncated).toBe(true);
     expect(
-      searchEmptyMessage(
+      searchStatusMessage(
         "needle",
         result([
           login("Match", false),

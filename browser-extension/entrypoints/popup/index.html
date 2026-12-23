@@ -21,7 +21,7 @@
       <section id="connection-view" aria-labelledby="connection-heading">
         <h2 id="connection-heading" role="status" aria-live="polite" aria-atomic="true">Reading connection status…</h2>
         <p id="connection-detail"></p>
-        <p id="connection-error" role="alert" hidden></p>
+        <p id="connection-error" class="error" role="alert" hidden></p>
         <div class="actions">
           <button id="connect-button" type="button" hidden>Connect</button>
           <button id="check-button" type="button" hidden>Check status</button>
@@ -29,16 +29,18 @@
       </section>
       <section id="authorized-view" aria-label="Connected to Paw" hidden>
         <input id="search-input" type="search" aria-label="Search logins" placeholder="Search logins…" autocomplete="off" />
+        <div id="search-badges">
+          <span id="locked-notice" role="status" hidden><span class="vault-lock" aria-hidden="true"></span><span id="locked-count"></span></span>
+          <span id="truncated-notice" role="status" hidden></span>
+        </div>
         <p id="search-status" role="status" aria-live="polite" aria-atomic="true"></p>
-        <button id="unlock-vault" type="button" hidden>Unlock in Paw</button>
+        <button id="unlock-vault" aria-describedby="search-status" type="button" hidden>Unlock in Paw</button>
         <p id="search-error" role="alert" hidden></p>
-        <button id="retry-button" type="button" hidden>Retry</button>
-        <p id="locked-notice" class="notice" hidden>Some vaults are locked.</p>
-        <p id="truncated-notice" class="notice" hidden>Showing some results. Refine your search.</p>
+        <button id="retry-button" aria-describedby="search-error" type="button" hidden>Retry</button>
         <div id="results" aria-label="Login results"></div>
         <div id="credential-menu" class="action-menu" role="menu" aria-label="Credential actions" hidden></div>
       </section>
-      <div id="copy-feedback" role="status" aria-atomic="true"></div>
+      <div id="action-feedback" role="status" aria-atomic="true"></div>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -29,8 +29,9 @@ import {
   groupSearchResults,
   isPopupSearchOutcome,
   navigableWebsites,
-  searchEmptyMessage,
+  searchBadges,
   searchFailureMessage,
+  searchStatusMessage,
   searchTheme,
   vaultPresentation,
 } from "../../utils/popup-search.ts";
@@ -40,7 +41,10 @@ import {
   credentialShortcutLabel,
   popupShortcut,
 } from "../../utils/popup-shortcuts.ts";
-import type { SessionMessage } from "../../utils/session-messages.ts";
+import {
+  isRequestFailure,
+  type SessionMessage,
+} from "../../utils/session-messages.ts";
 import "./style.css";
 
 type SessionCommand = Exclude<
@@ -84,13 +88,14 @@ const searchStatus = getElement("search-status", HTMLElement);
 const searchError = getElement("search-error", HTMLElement);
 const retryButton = getElement("retry-button", HTMLButtonElement);
 const lockedNotice = getElement("locked-notice", HTMLElement);
+const lockedCount = getElement("locked-count", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
 const credentialMenu = getElement("credential-menu", HTMLElement);
 // mac uses the same platform convention for Option recognition and labels.
 const mac = navigator.platform.startsWith("Mac");
 let menu = credentialMenu;
-const feedback = getElement("copy-feedback", HTMLElement);
+const feedback = getElement("action-feedback", HTMLElement);
 // rowLogins associates rendered rows with their login without storing selection.
 const rowLogins = new WeakMap<Element, LoginSummary>();
 let menuTrigger: HTMLButtonElement | undefined;
@@ -155,6 +160,7 @@ browser.runtime.onMessage.addListener((message, sender, respond) => {
 function clearSearchData(): void {
   closeMenu(false);
   results.replaceChildren();
+  searchStatus.textContent = "";
   lockedNotice.hidden = true;
   truncatedNotice.hidden = true;
   searchError.hidden = true;
@@ -187,6 +193,7 @@ function renderCommunicationFailure(): void {
   connectionView.hidden = false;
   heading.textContent = "Connection status unavailable";
   detail.textContent = "Select Check status to try again.";
+  connectionError.className = "error";
   connectionError.textContent = "Could not communicate with the Paw extension.";
   connectionError.hidden = false;
   connectButton.hidden = true;
@@ -195,11 +202,14 @@ function renderCommunicationFailure(): void {
   setCommandsDisabled(commandInFlight);
 }
 
+// enterAuthorizedView places operation feedback alongside the search notices.
 function enterAuthorizedView(): void {
   if (authorizedViewActive) {
     return;
   }
   authorizedViewActive = true;
+  clearFeedback();
+  retryButton.after(feedback);
   authorizedView.hidden = false;
   resetTheme();
   clearSearchData();
@@ -218,12 +228,12 @@ function leaveAuthorizedView(): void {
   copying = false;
   vaultTrigger.disabled = false;
   unlockButton.disabled = false;
-  feedback.textContent = "";
+  clearFeedback();
+  connectionError.after(feedback);
   searchController.leave();
   renderVaults([]);
   searchInput.value = "";
   currentQuery = "";
-  searchStatus.textContent = "";
   clearSearchData();
   resetTheme();
   authorizedView.hidden = true;
@@ -238,6 +248,10 @@ function renderSessionState(
   connectionView.hidden = view.heading === undefined;
   heading.textContent = view.heading ?? "";
   detail.textContent = view.detail;
+  connectionError.className =
+    state.status === "disconnected"
+      ? failureStyle(state.failure?.code)
+      : "error";
   connectionError.textContent = view.error ?? "";
   connectionError.hidden = view.error === undefined;
   connectButton.hidden = !view.showConnect;
@@ -405,6 +419,7 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
 async function openVault(id: string): Promise<void> {
   if (!authorizedViewActive || vaultTrigger.disabled) return;
   const generation = lifecycle;
+  clearFeedback();
   vaultTrigger.disabled = true;
   unlockButton.disabled = true;
   const request: VaultOpenRequest = {
@@ -445,6 +460,7 @@ async function openVault(id: string): Promise<void> {
           outcome.code === "application_busy"
             ? "Paw is busy. Try again."
             : "Another action is in progress. Try again.",
+          "warning",
         );
         return;
       }
@@ -459,16 +475,35 @@ async function openVault(id: string): Promise<void> {
         (vaultTrigger.hidden ? unlockButton : vaultTrigger).focus();
     }
   }
-  if (generation === lifecycle) notify("Could not open vault in Paw.");
+  if (generation === lifecycle) notify("Could not open vault in Paw.", "error");
 }
 
-// notify displays feedback for five seconds, replacing any previous message.
-function notify(message: string): void {
+// failureStyle distinguishes temporary contention from other request failures.
+function failureStyle(code?: string): "warning" | "error" {
+  return code === "application_busy" || code === "request_in_progress"
+    ? "warning"
+    : "error";
+}
+
+// clearFeedback cancels any pending expiry before the next operation.
+function clearFeedback(): void {
   window.clearTimeout(feedbackTimer);
+  feedbackTimer = undefined;
+  feedback.textContent = "";
+  positionCredentialMenu();
+}
+
+// notify replaces operation feedback. Fill errors survive the automatic refresh.
+function notify(
+  message: string,
+  style: "warning" | "error",
+  persistent = false,
+): void {
+  clearFeedback();
+  feedback.className = style;
   feedback.textContent = message;
-  feedbackTimer = window.setTimeout(() => {
-    feedback.textContent = "";
-  }, 5000);
+  positionCredentialMenu();
+  if (!persistent) feedbackTimer = window.setTimeout(clearFeedback, 5000);
 }
 
 // refreshLogins keeps keyboard navigation available when replacing login controls.
@@ -496,11 +531,11 @@ async function copyField(
 ): Promise<void> {
   closeMenu();
   if (copying) {
-    notify("Copy in progress");
+    notify("Copy in progress", "warning");
     return;
   }
   copying = true;
-  feedback.textContent = "";
+  clearFeedback();
   const generation = lifecycle;
   const request: CopyRequest = {
     action: ACTION_LOGIN_GET,
@@ -523,7 +558,7 @@ async function copyField(
     if (generation !== lifecycle) return;
     if (status === "disconnected") {
       leaveAuthorizedView();
-      notify("Connection to Paw lost");
+      notify("Connection to Paw lost", "error");
       await runCommand({
         type: "session.status",
       });
@@ -531,14 +566,17 @@ async function copyField(
     }
     if (status === "login_unavailable") {
       refreshLogins();
-      notify("Credential unavailable");
+      notify("Credential unavailable", "error");
       return;
     }
     if (status === "copied") {
       window.close();
       return;
     }
-    notify(status);
+    notify(
+      status,
+      isRequestFailure(response) ? failureStyle(response.code) : "error",
+    );
   } catch {
     if (generation === lifecycle) renderCommunicationFailure();
   } finally {
@@ -566,7 +604,8 @@ function toggleMenu(trigger: HTMLButtonElement, target: HTMLElement): boolean {
     return false;
   }
   closeMenu(false);
-  feedback.textContent = "";
+  // Expiring feedback would move the anchor after the menu is positioned.
+  if (feedbackTimer !== undefined) clearFeedback();
   menu = target;
   menuTrigger = trigger;
   trigger.setAttribute("aria-expanded", "true");
@@ -661,16 +700,22 @@ function openCredentialMenu(
       menu.append(button);
     }
   }
-  const anchor = trigger.getBoundingClientRect();
+  positionCredentialMenu();
+  menu.querySelector("button")?.focus({
+    preventScroll: true,
+  });
+}
+
+// positionCredentialMenu keeps an open menu anchored when inline feedback changes height.
+function positionCredentialMenu(): void {
+  if (!menuTrigger || menu !== credentialMenu) return;
+  const anchor = menuTrigger.getBoundingClientRect();
   const bottom = Math.min(window.innerHeight, document.body.clientHeight);
   const top =
     anchor.bottom + menu.offsetHeight + 4 <= bottom
       ? anchor.bottom
       : anchor.top - menu.offsetHeight;
   menu.style.top = `${Math.max(4, Math.min(top, bottom - menu.offsetHeight - 4))}px`;
-  menu.querySelector("button")?.focus({
-    preventScroll: true,
-  });
 }
 
 // navigateMenu moves focus within the active menu and leaves activation to buttons.
@@ -722,6 +767,7 @@ results.addEventListener("scroll", () => closeMenu(false));
 // fillLogin requests an explicit fill and closes the popup only after success.
 async function fillLogin(login: LoginSummary, field?: CredentialField) {
   if (!pageTarget || !login.matches_origin) return;
+  clearFeedback();
   const generation = lifecycle;
   const success: unknown = await browser.runtime
     .sendMessage({
@@ -746,7 +792,7 @@ async function fillLogin(login: LoginSummary, field?: CredentialField) {
     return;
   }
   refreshLogins();
-  notify("Fill failed. Check the page before retrying.");
+  notify("Fill failed. Check the page before retrying.", "error", true);
 }
 
 // createLoginRow presents a login with its actions and a main Fill button for matching pages.
@@ -811,13 +857,9 @@ function createLoginRow(
   }
   const websites = navigableWebsites(login.urls);
   if (websites.length > 0) {
-    const status = document.createElement("span");
-    status.className = "website-action-error";
-    status.setAttribute("role", "status");
-    status.hidden = true;
     const [website] = websites;
     if (websites.length === 1 && website !== undefined) {
-      row.append(createWebsiteButton(website, login.title, false, status));
+      row.append(createWebsiteButton(website, login.title, false));
     } else {
       const toggle = document.createElement("button");
       toggle.type = "button";
@@ -830,9 +872,7 @@ function createLoginRow(
       destinations.className = "website-destinations";
       destinations.hidden = true;
       for (const website of websites) {
-        destinations.append(
-          createWebsiteButton(website, login.title, true, status),
-        );
+        destinations.append(createWebsiteButton(website, login.title, true));
       }
       toggle.addEventListener("click", () => {
         destinations.hidden = !destinations.hidden;
@@ -840,7 +880,6 @@ function createLoginRow(
       });
       row.append(toggle, destinations);
     }
-    row.append(status);
   }
   row.append(trigger);
   return row;
@@ -926,11 +965,11 @@ function createThemedIcon(
   return wrapper;
 }
 
+// createWebsiteButton opens a validated destination and reports failures inline.
 function createWebsiteButton(
   website: string,
   title: string,
   showDestination: boolean,
-  status: HTMLSpanElement,
 ): HTMLButtonElement {
   const button = document.createElement("button");
   button.className = "website-action";
@@ -944,22 +983,20 @@ function createWebsiteButton(
     button.append(label);
   }
   button.addEventListener("click", async () => {
-    status.textContent = "";
-    status.hidden = true;
+    clearFeedback();
     try {
       await browser.tabs.create({
         url: website,
         active: true,
       });
     } catch {
-      status.textContent = "Could not open this website.";
-      status.hidden = false;
+      if (button.isConnected) notify("Could not open this website.", "error");
     }
   });
   return button;
 }
 
-// renderSearchResult updates login rows and notices for the active vault filter.
+// renderSearchResult presents the current search and its website and vault notices.
 function renderSearchResult(
   result: SearchResult,
   pageOrigin: string | undefined,
@@ -967,11 +1004,17 @@ function renderSearchResult(
   clearSearchData();
   applyTheme(result.theme);
   const rowVaults = renderVaults(result.vaults);
-  lockedNotice.hidden =
-    result.vaults.length < 2 ||
-    searchController.selectedVault !== "" ||
-    !result.vaults.some((vault) => vault.locked);
-  truncatedNotice.hidden = !result.truncated;
+  const badges = searchBadges(result, searchController.selectedVault);
+  if (badges.locked) {
+    lockedCount.textContent = badges.locked.label;
+    lockedNotice.title = badges.locked.title;
+    lockedNotice.hidden = false;
+  }
+  if (badges.truncated) {
+    truncatedNotice.textContent = badges.truncated.label;
+    truncatedNotice.title = badges.truncated.title;
+    truncatedNotice.hidden = false;
+  }
   const groups = groupSearchResults(result, pageOrigin);
   for (const group of groups) {
     const section = document.createElement("section");
@@ -989,7 +1032,14 @@ function renderSearchResult(
     section.append(list);
     results.append(section);
   }
-  searchStatus.textContent = searchEmptyMessage(currentQuery, result) ?? "";
+  searchStatus.className = unlockButton.hidden ? "info" : "warning";
+  searchStatus.textContent =
+    searchStatusMessage(
+      currentQuery,
+      result,
+      pageOrigin,
+      searchController.selectedVault,
+    ) ?? "";
 }
 
 const searchController = new PopupSearchController(
@@ -1000,6 +1050,7 @@ const searchController = new PopupSearchController(
       vaultTrigger.value !== searchController.selectedVault
     )
       renderVaults(currentVaults);
+    searchStatus.className = "";
     searchStatus.textContent = "Searching logins…";
     searchError.hidden = true;
     retryButton.hidden = true;
@@ -1022,13 +1073,13 @@ const searchController = new PopupSearchController(
       return;
     }
     if (outcome.kind === "success") {
-      searchStatus.textContent = "";
       renderSearchResult(outcome.result, pageOrigin);
       return;
     }
     clearSearchData();
     if (outcome.kind === "failure") {
       searchStatus.textContent = "Search unavailable";
+      searchError.className = failureStyle(outcome.code);
       searchError.textContent = searchFailureMessage(outcome.code);
       searchError.hidden = false;
       retryButton.hidden = false;
@@ -1109,6 +1160,7 @@ disconnectButton.addEventListener("click", () => {
 // selectVault leaves the active search intact when requesting an unlock.
 function selectVault(event: MouseEvent): void {
   if (!(event.currentTarget instanceof HTMLButtonElement)) return;
+  clearFeedback();
   const id = event.currentTarget.value;
   closeMenu();
   if (currentVaults.some((vault) => vault.id === id && vault.locked)) {
@@ -1130,11 +1182,13 @@ vaultTrigger.addEventListener("click", openVaultMenu);
 vaultTrigger.addEventListener("keydown", openVaultMenu);
 unlockButton.addEventListener("click", unlockOnlyVault);
 searchInput.addEventListener("input", () => {
+  clearFeedback();
   currentQuery = searchInput.value;
   clearSearchData();
   searchController.setQuery(currentQuery);
 });
 retryButton.addEventListener("click", () => {
+  clearFeedback();
   currentQuery = searchInput.value;
   clearSearchData();
   searchController.retry();

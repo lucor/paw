@@ -361,6 +361,76 @@ const result = {
   ],
 };
 
+// locked is visible in the catalog but contributes no candidates.
+const locked = {
+  id: "locked",
+  name: "Locked",
+  icon: "vault",
+  color: "none",
+  locked: true,
+};
+
+for (const [name, response] of [
+  [
+    "complete",
+    result,
+  ],
+  [
+    "truncated after an unrelated login",
+    {
+      ...result,
+      truncated: true,
+      logins: [
+        match,
+        {
+          ...match,
+          item_id: "other",
+          matches_origin: false,
+          urls: [],
+        },
+      ],
+    },
+  ],
+  [
+    "another vault locked",
+    {
+      ...result,
+      vaults: [
+        ...result.vaults,
+        locked,
+      ],
+    },
+  ],
+] as const) {
+  test(`shortcut fills only the requested field for one available match: ${name}`, async () => {
+    const fixture = await setup();
+    const { redeem } = await fixture.begin(true);
+    const reply = redeem();
+    await fixture.searched.promise;
+    fixture.port.receive({
+      result: response,
+    });
+    expect(await fixture.posted.promise).toEqual({
+      action: "login.get",
+      params: {
+        mode: "fill",
+        url: origin,
+        vault_id: match.vault_id,
+        item_id: match.item_id,
+        fields: [
+          "password",
+        ],
+      },
+    });
+    fixture.port.receive({
+      result: credentials,
+    });
+    expect(await reply).toEqual(credentials);
+    expect(fixture.openPopup).not.toHaveBeenCalled();
+    fixture.finished.resolve(true);
+  });
+}
+
 test("shortcut searches only the origin and rejects overlapping operations", async () => {
   const fixture = await setup();
   const {
@@ -422,7 +492,15 @@ for (const [name, response, opens] of [
   [
     "empty",
     empty.result,
-    false,
+    true,
+  ],
+  [
+    "empty truncated",
+    {
+      ...empty.result,
+      truncated: true,
+    },
+    true,
   ],
   [
     "other origin",
@@ -435,7 +513,7 @@ for (const [name, response, opens] of [
         },
       ],
     },
-    false,
+    true,
   ],
   [
     "different port",
@@ -480,17 +558,28 @@ for (const [name, response, opens] of [
     true,
   ],
   [
-    "locked",
+    "locked without matches",
+    {
+      ...empty.result,
+      vaults: [
+        locked,
+      ],
+    },
+    true,
+  ],
+  [
+    "locked with multiple matches",
     {
       ...result,
       vaults: [
         ...result.vaults,
+        locked,
+      ],
+      logins: [
+        match,
         {
-          id: "locked",
-          name: "Locked",
-          icon: "vault",
-          color: "none",
-          locked: true,
+          ...match,
+          item_id: "second",
         },
       ],
     },

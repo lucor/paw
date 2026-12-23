@@ -14,7 +14,7 @@ import {
 } from "./autofill-messages.ts";
 import { type CredentialResult, isObject } from "./browser-protocol.ts";
 import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
-import { extractPageOrigin } from "./popup-search.ts";
+import { extractPageOrigin, originMatches } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
 
 // ShortcutTarget leaves account selection to the guarded operation.
@@ -139,7 +139,7 @@ class FillOperation implements FillGuard {
     if (id === this.target.tabId) this.cancel();
   };
 
-  // resolveLogin opens the popup in the original window when the account is unclear.
+  // resolveLogin requires one confirmed match or opens a fresh search in the verified window.
   private async resolveLogin(
     target: ShortcutTarget,
     session: AuthorizationSession,
@@ -154,13 +154,8 @@ class FillOperation implements FillGuard {
       session.connection !== this.connection
     )
       return;
-    const { logins, truncated, vaults } = outcome.result;
-    const matches = logins.filter((login) => login.matches_origin);
-    if (
-      truncated ||
-      vaults.some((vault) => vault.locked) ||
-      matches.length > 1
-    ) {
+    const { matches, mayBeIncomplete } = originMatches(outcome.result);
+    if (matches.length !== 1 || mayBeIncomplete) {
       // The popup starts fresh. Never resume this operation after selection.
       if (
         (await this.verifyTarget()) &&

@@ -155,8 +155,10 @@ func TestBrowserSearchLeavesVaultFilesUntouched(t *testing.T) {
 	require.FileExists(t, obsolete)
 }
 
-// TestBrowserSearchPrioritizesOriginBeforeCountLimit checks that matching origins come first.
-func TestBrowserSearchPrioritizesOriginBeforeCountLimit(t *testing.T) {
+// TestBrowserSearchPrioritizesOriginBeforeLimits checks the ordered prefix used by Fill login.
+func TestBrowserSearchPrioritizesOriginBeforeLimits(t *testing.T) {
+	require.Equal(t, 100, browser.MaxLoginResults)
+	require.Equal(t, 512*1024, browser.MaxResponseSize)
 	application, vault, _, _ := newAgentUnlockTestApp(t)
 	id := vault.Accounts[0].ID
 	require.NoError(t, application.storage.SetVaultBrowserIntegration(id, true))
@@ -183,6 +185,19 @@ func TestBrowserSearchPrioritizesOriginBeforeCountLimit(t *testing.T) {
 	require.True(t, response.Result.Search.Truncated)
 	require.Equal(t, matchID, response.Result.Search.Logins[0].ItemID)
 	require.True(t, response.Result.Search.Logins[0].MatchesOrigin)
+	require.False(t, response.Result.Search.Logins[1].MatchesOrigin)
+	require.Equal(t, result.Logins[:browser.MaxLoginResults], response.Result.Search.Logins)
+
+	// Force the size limit alone to cut off an unrelated login.
+	result.Logins = result.Logins[:4]
+	result.Logins[2].Title = strings.Repeat("x", browser.MaxResponseSize)
+	payload, err = browser.EncodeSearch(result)
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(payload), browser.MaxResponseSize)
+	response, err = browser.DecodeResponse(payload)
+	require.NoError(t, err)
+	require.True(t, response.Result.Search.Truncated)
+	require.Equal(t, result.Logins[:2], response.Result.Search.Logins)
 }
 
 // TestSummaryIconUsesStoredFavicon preserves the desktop icon and fallback behavior.

@@ -12,6 +12,7 @@
   --surface: light-dark(#f1f1f1, #2d3036);
   --hover: light-dark(#e6e9ed, #393d45);
   --error: light-dark(#b42318, #ff8585);
+  --warning: light-dark(#804900, #ffce80);
   --focus: light-dark(#185abc, #a8c7fa);
   background: var(--background);
   color: var(--foreground);
@@ -86,22 +87,28 @@ h2 {
   display: none;
 }
 
-#search-status:empty {
+#search-status:empty,
+#action-feedback:empty {
   position: absolute;
   padding: 0;
 }
 
 #connection-detail,
-#search-status,
-.notice,
+#search-status:not(.info, .warning),
 .login-subtitle,
 .login-copy .vault-badge {
   color: var(--muted);
 }
 
-#connection-error,
-#search-error,
-.website-action-error {
+.info {
+  color: var(--focus);
+}
+
+.warning {
+  color: var(--warning);
+}
+
+.error {
   color: var(--error);
 }
 
@@ -199,11 +206,54 @@ button:disabled {
   color: var(--muted);
 }
 
+#search-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+#search-badges:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+#search-badges > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 1rem;
+  background: var(--surface);
+}
+
 #search-status,
-#search-error,
-.notice {
+.info,
+.warning,
+.error {
   font-size: 0.8125rem;
   padding-inline: 0.5rem;
+}
+
+:is(.info, .warning, .error):not(:empty) {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  padding-block: 0.375rem;
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, currentColor 10%, var(--background));
+}
+
+.info:not(:empty)::before {
+  content: "ⓘ" / "Information";
+}
+
+.warning:not(:empty)::before {
+  content: "⚠︎" / "Warning";
+}
+
+.error:not(:empty)::before {
+  content: "⊗" / "Error";
 }
 
 #retry-button {
@@ -486,23 +536,6 @@ button:disabled {
   outline-offset: -2px;
 }
 
-#copy-feedback:not(:empty) {
-  box-sizing: border-box;
-  width: max-content;
-  max-width: calc(100% - 1rem);
-  position: absolute;
-  z-index: 3;
-  bottom: 0.5rem;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.375rem 0.75rem;
-  border-radius: 0.5rem;
-  background: var(--foreground);
-  color: var(--background);
-  pointer-events: none;
-  text-align: center;
-}
-
 .login-actions,
 .website-action {
   display: flex;
@@ -519,12 +552,8 @@ button:disabled {
   background: var(--surface);
 }
 
-.website-destinations,
-.website-action-error {
-  grid-column: 2 / -1;
-}
-
 .website-destinations {
+  grid-column: 2 / -1;
   padding: 0.125rem;
   border: 1px solid var(--separator);
   border-radius: 0.375rem;
@@ -537,8 +566,4 @@ button:disabled {
   font-size: 0.8125rem;
   font-weight: 400;
   overflow-wrap: anywhere;
-}
-
-.website-action-error {
-  font-size: 0.75rem;
 }

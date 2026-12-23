@@ -54,6 +54,7 @@ type FillOptions = {
 declare global {
   // Window exposes the simulated runtime and recorded browser actions to Playwright.
   interface Window {
+    sendToBackground?: (message: unknown) => Promise<unknown>;
     redeem: (message: unknown) => Promise<unknown>;
     submissions: number;
     listeners: Set<StartListener>;
@@ -76,6 +77,8 @@ declare global {
         },
       ) => void;
       pauseSearch?: boolean;
+      searchFailure?: "timeout" | "application_busy";
+      rejectWebsite?: boolean;
       resumeSearch?: () => void;
       pauseFill?: boolean;
       resumeFill?: () => void;
@@ -91,8 +94,9 @@ declare global {
         | "login_unavailable"
         | "send_failed"
         | "authorization_required";
-      vaultFailure?: "request_in_progress";
+      vaultFailure?: "request_in_progress" | "timeout";
       truncated?: boolean;
+      extraLogins?: number;
       lockedVaultIDs: string[];
       unlockedVaultIDs: string[];
     };
@@ -318,10 +322,11 @@ async function productionScript(build: "chrome" | "firefox") {
   return injected.promise;
 }
 
-// openProductionPopup loads the built popup with synthetic logins and browser APIs.
+// openProductionPopup loads the built popup with synthetic logins and an active page.
 async function openProductionPopup(
   page: Page,
   websiteFixtures = false,
+  activeUrl = url,
 ): Promise<void> {
   await page.route("https://popup.example/**", (route) =>
     route.fulfill({
@@ -336,13 +341,14 @@ async function openProductionPopup(
   const fixture = {
     url,
     websiteFixtures,
+    activeUrl,
   };
-  await page.addInitScript(({ url, websiteFixtures }) => {
+  await page.addInitScript(({ url, websiteFixtures, activeUrl }) => {
     const login = {
       vault_id: "v",
       item_id: "i",
       title: "Match",
-      matches_origin: true,
+      matches_origin: activeUrl === url,
       has_totp: false,
       urls: [
         url,
@@ -380,6 +386,7 @@ async function openProductionPopup(
         tabs: {
           // create records the destination and whether the new tab is active.
           async create(options: { url: string; active: boolean }) {
+            if (window.popupState.rejectWebsite) throw Error();
             window.popupState.openedTabs.push(options);
           },
           // query returns the active tab used by the popup to match logins.
@@ -387,7 +394,7 @@ async function openProductionPopup(
             {
               id: 1,
               windowId: 2,
-              url,
+              url: activeUrl,
             },
           ],
         },
@@ -410,6 +417,8 @@ async function openProductionPopup(
                 },
           ) => {
             window.popupState.commands.push(message);
+            if (message.type === "login.fill" && window.sendToBackground)
+              return window.sendToBackground(message);
             if (message.type === "vault.open") {
               return window.popupState.success
                 ? {
@@ -450,6 +459,14 @@ async function openProductionPopup(
                     code: "authorization_required",
                   },
                 },
+              };
+            if (
+              message.type === "login.search" &&
+              window.popupState.searchFailure
+            )
+              return {
+                kind: "failure",
+                code: window.popupState.searchFailure,
               };
             if (message.type === "login.search")
               return {
@@ -493,6 +510,16 @@ async function openProductionPopup(
                       ),
                     })),
                   logins: [
+                    ...Array.from(
+                      {
+                        length: window.popupState.extraLogins ?? 0,
+                      },
+                      (_, index) => ({
+                        ...login,
+                        title: `Account ${index + 1}`,
+                        item_id: `account-${index}`,
+                      }),
+                    ),
                     login,
                     {
                       ...login,
@@ -592,6 +619,182 @@ async function openProductionPopup(
   await page.goto("https://popup.example/popup.html");
 }
 
+// capturePopup checks the inline layout and records both system themes.
+async function capturePopup(page: Page, name: string): Promise<void> {
+  for (const colorScheme of [
+    "light",
+    "dark",
+  ] as const) {
+    await page.emulateMedia({
+      colorScheme,
+    });
+    const popup = page.locator("main");
+    await expect(popup).toHaveCSS("width", "360px");
+    expect(
+      await popup.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        let bottom = 0;
+        for (const child of element.querySelectorAll(
+          "#authorized-view > :not([hidden], .action-menu)",
+        )) {
+          const rect = child.getBoundingClientRect();
+          if (!rect.height) continue;
+          if (
+            rect.top < bottom ||
+            rect.bottom > bounds.bottom ||
+            child.scrollWidth > child.clientWidth
+          )
+            return false;
+          bottom = rect.bottom;
+        }
+        return element.scrollHeight <= element.clientHeight;
+      }),
+    ).toBe(true);
+    await popup.screenshot({
+      path: test.info().outputPath(`${name}-${colorScheme}.png`),
+    });
+  }
+}
+
+test("production popup derives website guidance again after clearing a query or vault filter", async ({
+  page,
+}) => {
+  await openProductionPopup(page, false, "https://unrelated.example/");
+  const search = page.getByRole("searchbox");
+  const status = page.locator("#search-status");
+  const trigger = page.locator("#vault-trigger");
+  const message = "No available login for this website.";
+  await expect(status).toHaveText(message);
+  await expect(status).toHaveClass("info");
+  await expect(status).toHaveRole("status");
+  await capturePopup(page, "no-match");
+  await expect(search).toBeFocused();
+  await expect(page.locator(".login-title")).toHaveText([
+    "Match",
+    "Other",
+    "With code",
+  ]);
+  await expect(
+    page.getByRole("button", {
+      name: "Actions for Other",
+    }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    window.popupState.lockedVaultIDs.push("work");
+    window.popupState.truncated = true;
+  });
+  await search.fill("other");
+  await expect(page.locator(".login-title")).toHaveText("Other");
+  await expect(status).toBeEmpty();
+  await expect(page.locator("#search-badges > span:visible")).toHaveText([
+    "1 locked",
+    "1+ results",
+  ]);
+  await expect(page.locator("#truncated-notice")).toHaveAttribute(
+    "title",
+    "Showing the first 1 login. Refine your search.",
+  );
+  await search.clear();
+  await expect(status).toHaveText(message);
+  await expect(page.locator("#locked-notice")).toBeVisible();
+  await expect(page.locator("#truncated-notice")).toBeVisible();
+  await expect(page.locator("#search-badges > span:visible")).toHaveText([
+    "1 locked",
+    "3+ results",
+  ]);
+  await capturePopup(page, "combined");
+  await trigger.click();
+  await page.locator('#vault-menu button[value="v"]').click();
+  await expect(status).toBeEmpty();
+  await expect(page.locator("#locked-notice")).toBeHidden();
+  await expect(page.locator("#truncated-notice")).toBeVisible();
+  await trigger.click();
+  await page.locator('#vault-menu button[value=""]').click();
+  await expect(status).toHaveText(message);
+});
+
+test("production popup keeps retry guidance until a new search succeeds", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  const search = page.getByRole("searchbox");
+  const retry = page.locator("#retry-button");
+  const error = page.locator("#search-error");
+  await page.evaluate(() => {
+    window.popupState.searchFailure = "timeout";
+  });
+  await search.fill("match");
+  await expect(error).toHaveRole("alert");
+  await expect(error).toHaveClass("error");
+  await expect(retry).toHaveAccessibleDescription(
+    "Error Paw did not respond in time. Try the search again.",
+  );
+  await page.evaluate(() => {
+    window.popupState.searchFailure = "application_busy";
+  });
+  await retry.click();
+  await expect(error).toHaveClass("warning");
+  await page.evaluate(() => {
+    delete window.popupState.searchFailure;
+  });
+  await retry.click();
+  await expect(page.locator(".login-title")).toHaveText("Match");
+  await expect(error).toBeHidden();
+  await expect(retry).toBeHidden();
+});
+
+test("production popup avoids a negative claim for an empty truncated prefix", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  const search = page.getByRole("searchbox");
+  await search.fill("other");
+  await expect(page.locator(".login-title")).toHaveText("Other");
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs = [
+      "shared",
+    ];
+    window.popupState.truncated = true;
+  });
+  await search.clear();
+  await expect(page.locator("#truncated-notice")).toBeVisible();
+  await expect(page.locator("#truncated-notice")).toHaveText("More results");
+  await expect(page.locator("#truncated-notice")).toHaveAttribute(
+    "title",
+    "More results are available. Refine your search.",
+  );
+  await expect(page.locator(".login-title")).toHaveCount(0);
+  await expect(page.locator("#search-status")).toBeEmpty();
+});
+
+test("production popup omits website guidance for an HTTP page", async ({
+  page,
+}) => {
+  await openProductionPopup(page, false, "http://unrelated.example/");
+  await expect(page.locator(".login-title").first()).toBeVisible();
+  await expect(page.locator("#search-status")).toBeEmpty();
+  await expect(page.locator("#search-badges")).toHaveCSS("display", "none");
+  await capturePopup(page, "ordinary");
+  await page.evaluate(() => {
+    window.popupState.extraLogins = 42;
+    window.popupState.truncated = true;
+  });
+  await page.getByRole("searchbox").fill("account");
+  await expect(page.locator(".login-title")).toHaveCount(42);
+  await expect(page.locator("#truncated-notice")).toHaveText("42+ results");
+  await expect(page.locator("#truncated-notice")).toHaveAttribute(
+    "title",
+    "Showing the first 42 logins. Refine your search.",
+  );
+  await expect(page.locator("#locked-notice")).toBeHidden();
+  expect(
+    await page
+      .locator("#results")
+      .evaluate((node) => node.scrollHeight > node.clientHeight),
+  ).toBe(true);
+  await capturePopup(page, "truncated");
+});
+
 test("production popup lists vault lock states and preserves an unlocked selection", async ({
   page,
 }) => {
@@ -634,6 +837,14 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   }
 
   await expect(label).toHaveText("Vault");
+  await expect(
+    page.getByRole("heading", {
+      name: "For this website",
+    }),
+  ).toBeVisible();
+  await expect(status).toHaveText("Multiple logins found. Choose one to fill.");
+  await expect(status).toHaveClass("info");
+  await capturePopup(page, "multiple");
   await expect(selector).toBeHidden();
   await expect(lockedGroup).toHaveCount(0);
   await expect(notice).toBeHidden();
@@ -651,6 +862,7 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   await refresh(personal, work, "match", [
     "Match",
   ]);
+  await capturePopup(page, "locked");
   await expect(label).toHaveText("All vaults");
   await expect(selector).toBeVisible();
   await expect(selector).toHaveJSProperty("value", "");
@@ -677,7 +889,11 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   await expect(personalOption).toBeEnabled();
   await expect(workOption).toBeEnabled();
   await expect(notice).toBeVisible();
-  await expect(notice).toHaveText("Some vaults are locked.");
+  await expect(notice).toHaveText("1 locked");
+  await expect(notice).toHaveAttribute(
+    "title",
+    "1 vault is locked. Unlock it in Paw to access its logins.",
+  );
 
   await page.keyboard.press("ArrowUp");
   await expect(workOption).toBeFocused();
@@ -708,9 +924,10 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   await expect(personalOption).toHaveAttribute("aria-checked", "true");
   await workOption.click();
   await expect(selector).toBeFocused();
-  await expect(page.locator("#copy-feedback")).toHaveText(
+  await expect(page.locator("#action-feedback")).toHaveText(
     "Paw is busy. Try again.",
   );
+  await expect(page.locator("#action-feedback")).toHaveClass("warning");
   await expect(selector).toHaveJSProperty("value", "v");
   await expect(search).toHaveValue("match");
   await expect(logins).toHaveText([
@@ -728,8 +945,16 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   });
   await selector.click();
   await workOption.click();
-  await expect(page.locator("#copy-feedback")).toHaveText(
+  await expect(page.locator("#action-feedback")).toHaveText(
     "Another action is in progress. Try again.",
+  );
+  await page.evaluate(() => {
+    window.popupState.vaultFailure = "timeout";
+  });
+  await selector.click();
+  await workOption.click();
+  await expect(page.locator("#action-feedback.error")).toHaveText(
+    "Could not open vault in Paw.",
   );
   await refresh(
     both,
@@ -850,6 +1075,11 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   await expect(personalOption).toBeEnabled();
   await expect(workOption).toBeEnabled();
   await expect(notice).toBeVisible();
+  await expect(notice).toHaveText("2 locked");
+  await expect(notice).toHaveAttribute(
+    "title",
+    "2 vaults are locked. Unlock them in Paw to access their logins.",
+  );
 
   await refresh(
     [],
@@ -870,6 +1100,13 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   const unlock = page.getByRole("button", {
     name: "Unlock in Paw",
   });
+  await search.clear();
+  await expect(status).toHaveText("This vault is locked. Unlock it in Paw.");
+  await expect(status).toHaveClass("warning");
+  await expect(unlock).toHaveAccessibleDescription(
+    "Warning This vault is locked. Unlock it in Paw.",
+  );
+  await expect(unlock).toBeVisible();
   await page.evaluate(() => {
     window.popupState.success = true;
   });
@@ -942,12 +1179,24 @@ test("production popup anchors the vault menu and dismisses competing actions", 
   const vaults = page.locator("#vault-menu");
   await expect(trigger).toBeVisible();
   await expect(truncated).toBeVisible();
-  await expect(truncated).toHaveText(
-    "Showing some results. Refine your search.",
-  );
+  await expect(truncated).toHaveText("2+ results");
+  await capturePopup(page, "both");
+  await search.press("Tab");
+  await expect(page.locator(".login-fill").first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(search).toBeFocused();
+  await page.evaluate(() => {
+    window.popupState.copyFailure = "request_in_progress";
+  });
+  await actions.focus();
+  await page.keyboard.press("Alt+u");
+  await expect(page.locator("#action-feedback.warning")).toBeVisible();
+  await expect(page.locator("#search-badges > span:visible")).toHaveCount(2);
+  await capturePopup(page, "both-warning");
   await actions.click();
   await expect(copy).toBeVisible();
-  await trigger.click();
+  // In a short popup the menu opens above the row, leaving the vault icon exposed.
+  await trigger.locator(".vault-icon").click();
   await expect(copy).toBeHidden();
   await expect(vaults).toBeVisible();
   const header = await trigger.boundingBox();
@@ -1086,6 +1335,7 @@ test("production popup discards pending searches when the background disconnects
 test("failed fill refreshes the query and drops a newly locked vault", async ({
   page,
 }) => {
+  await page.clock.install();
   await openProductionPopup(page);
   await expect(page.locator(".login-title")).toHaveCount(3);
   await page.evaluate(() => {
@@ -1106,6 +1356,7 @@ test("failed fill refreshes the query and drops a newly locked vault", async ({
     window.popupState.lockedVaultIDs = [
       "work",
     ];
+    window.popupState.truncated = true;
     window.popupState.pauseSearch = true;
   });
   await page.locator(".login-fill").click();
@@ -1130,6 +1381,19 @@ test("failed fill refreshes the query and drops a newly locked vault", async ({
   await expect(search).toHaveValue("match");
   await expect(selector).toHaveJSProperty("value", "");
   await expect(page.locator("#locked-notice")).toBeVisible();
+  const feedback = page.locator("#action-feedback");
+  await page.clock.fastForward(6000);
+  await expect(feedback).toHaveText(
+    "Fill failed. Check the page before retrying.",
+  );
+  await expect(feedback).toHaveClass("error");
+  await expect(page.locator("#search-badges > span:visible")).toHaveText([
+    "1 locked",
+    "1+ results",
+  ]);
+  await capturePopup(page, "fill-failure");
+  await search.clear();
+  await expect(feedback).toBeEmpty();
 });
 
 test("failed fill supersedes a pending search without moving focus from another control", async ({
@@ -1172,7 +1436,7 @@ test("failed fill supersedes a pending search without moving focus from another 
   const disconnect = page.locator("#disconnect-button");
   await disconnect.focus();
   await page.evaluate(() => window.popupState.resumeFill?.());
-  await expect(page.locator("#copy-feedback")).toHaveText(
+  await expect(page.locator("#action-feedback")).toHaveText(
     "Fill failed. Check the page before retrying.",
   );
   await page.evaluate(() => {
@@ -1206,6 +1470,8 @@ test("production popup distinguishes lost authorization from broken fill replies
   await expect(page.locator("#connection-error")).toHaveText(
     "Your connection to Paw ended. Select Connect to continue.",
   );
+  await expect(page.locator("#connection-error")).toHaveRole("alert");
+  await expect(page.locator("#connection-error")).toHaveClass("error");
   await expect(page.locator("#results")).toBeEmpty();
   for (const error of [
     "rejected",
@@ -1477,7 +1743,7 @@ test("production popup replaces transient copy feedback and clears it on schedul
   await openProductionPopup(page);
   const action = page.locator(".login-actions").first();
   await action.focus();
-  const feedback = page.locator("#copy-feedback");
+  const feedback = page.locator("#action-feedback");
   await expect(feedback).toHaveAttribute("role", "status");
   await expect(feedback).toHaveAttribute("aria-atomic", "true");
   await page.clock.pauseAt(new Date(start.getTime() + 60_000));
@@ -1489,8 +1755,23 @@ test("production popup replaces transient copy feedback and clears it on schedul
   await page.keyboard.press("Alt+u");
   await page.keyboard.press("Alt+u");
   await expect(feedback).toHaveText("Copy in progress");
+  await expect(feedback).toHaveClass("warning");
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
   await page.clock.fastForward(1000);
+  const other = page.getByRole("button", {
+    name: "Actions for Other",
+  });
+  const menu = page.locator("#credential-menu");
+  await other.click();
+  // expectAnchored checks the menu above the last row without moving focus.
+  async function expectAnchored(): Promise<void> {
+    const anchor = await other.boundingBox();
+    const box = await menu.boundingBox();
+    if (!anchor || !box) throw new Error("missing credential menu geometry");
+    expect(Math.abs(box.y + box.height - anchor.y)).toBeLessThan(1);
+    await expect(menu.locator("button").first()).toBeFocused();
+  }
+  await expectAnchored();
   await page.evaluate(() => {
     window.popupState.pauseCopy = false;
     window.popupState.resumeCopy?.();
@@ -1499,6 +1780,8 @@ test("production popup replaces transient copy feedback and clears it on schedul
     "Another action is in progress. Try again.",
   );
   await page.clock.fastForward(4000);
+  await expectAnchored();
+  await expect(feedback).toHaveClass("warning");
   await expect(feedback).toHaveText(
     "Another action is in progress. Try again.",
   );
@@ -1508,6 +1791,9 @@ test("production popup replaces transient copy feedback and clears it on schedul
   );
   await page.clock.fastForward(1);
   await expect(feedback).toBeEmpty();
+  await expectAnchored();
+  await page.keyboard.press("Escape");
+  await action.focus();
 
   const commandCount = await page.evaluate(() => {
     window.popupState.copyFailure = "login_unavailable";
@@ -1539,7 +1825,7 @@ test("production popup waits for the clipboard before closing after a menu copy"
   });
   await openProductionPopup(page);
   const action = page.locator(".login-actions").first();
-  const feedback = page.locator("#copy-feedback");
+  const feedback = page.locator("#action-feedback");
   const copy = page.getByRole("menuitem", {
     name: "Copy username",
   });
@@ -1564,6 +1850,8 @@ test("production popup waits for the clipboard before closing after a menu copy"
   ).toHaveLength(1);
   await page.evaluate(() => window.popupState.finishClipboard?.(false));
   await expect(feedback).toHaveText("Clipboard write failed");
+  await expect(feedback).toHaveClass("error");
+  await capturePopup(page, "clipboard-failure");
   await expect(action).toBeFocused();
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
   expect(await page.evaluate(() => window.popupState.copied)).toBeUndefined();
@@ -1589,13 +1877,14 @@ test("production popup stays open when copy retrieval or authorization fails", a
 }) => {
   await openProductionPopup(page);
   const action = page.locator(".login-actions").first();
-  const feedback = page.locator("#copy-feedback");
+  const feedback = page.locator("#action-feedback");
   await action.focus();
   await page.evaluate(() => {
     window.popupState.copyFailure = "send_failed";
   });
   await page.keyboard.press("Alt+u");
   await expect(feedback).toHaveText("Could not copy credential");
+  await expect(feedback).toHaveClass("error");
   await expect(action).toBeFocused();
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
   expect(await page.evaluate(() => window.popupState.copied)).toBeUndefined();
@@ -1610,6 +1899,9 @@ test("production popup stays open when copy retrieval or authorization fails", a
     }),
   ).toBeVisible();
   await expect(action).toHaveCount(0);
+  await expect(feedback).toBeVisible();
+  await expect(feedback).toHaveText("Connection to Paw lost");
+  await expect(feedback).toHaveClass("error");
   expect(await page.evaluate(() => window.popupState.didClose)).toBeUndefined();
   expect(await page.evaluate(() => window.popupState.copied)).toBeUndefined();
 });
@@ -1626,7 +1918,7 @@ test("production popup navigates and copies only from an explicitly focused logi
   const codeFill = page.getByRole("button", {
     name: "Fill With code",
   });
-  const feedback = page.locator("#copy-feedback");
+  const feedback = page.locator("#action-feedback");
   const menu = page.getByRole("menu");
   await expect(search).toBeFocused();
   await expect(actions).toHaveCount(3);
@@ -2082,6 +2374,13 @@ test("production popup opens websites only for the selected login and requires a
     "session.status",
     "login.search",
   ]);
+  await page.evaluate(() => {
+    window.popupState.rejectWebsite = true;
+  });
+  await first.click();
+  await expect(page.locator("#action-feedback.error")).toHaveText(
+    "Could not open this website.",
+  );
 });
 
 for (const build of [
@@ -2111,6 +2410,25 @@ for (const build of [
       const { api, port, onMessage, popup, completed, popupWindows } =
         await productionBackground(build, page);
       const tab = await api.tabs.get();
+      // selection connects the built popup to the same background as the shortcut.
+      const selection =
+        command === "select" && build === "chrome"
+          ? await page.context().newPage()
+          : undefined;
+      if (selection) {
+        await selection.exposeFunction(
+          "sendToBackground",
+          (message: unknown) =>
+            new Promise((resolve) => onMessage.emit(message, popup, resolve)),
+        );
+        const open = api.action.openPopup;
+        // openPopup loads a new document with a different set of available accounts.
+        api.action.openPopup = async (options) => {
+          await open(options);
+          await openProductionPopup(selection);
+        };
+        await page.bringToFront();
+      }
       await page.exposeFunction(
         "redeem",
         (message: unknown) =>
@@ -2274,6 +2592,51 @@ for (const build of [
       }
       expect(await page.evaluate(() => window.submissions)).toBe(0);
       expect(port.sent).toHaveLength(field === undefined && fills ? 3 : 2);
+      if (selection) {
+        await expect(
+          selection.getByRole("heading", {
+            name: "For this website",
+          }),
+        ).toBeVisible();
+        await expect(selection.locator("#search-status")).toHaveText(
+          "Multiple logins found. Choose one to fill.",
+        );
+        await expect(selection.getByRole("searchbox")).toBeFocused();
+        await selection.keyboard.press("ArrowDown");
+        await expect(
+          selection.getByRole("button", {
+            name: "Fill Match",
+            exact: true,
+          }),
+        ).toBeFocused();
+        expect(port.sent).toHaveLength(2);
+        await selection
+          .getByRole("button", {
+            name: "Fill With code",
+            exact: true,
+          })
+          .click();
+        await expect
+          .poll(() => port.sent[2])
+          .toEqual({
+            action: "login.get",
+            params: {
+              mode: "fill",
+              item_id: "code",
+              vault_id: "v",
+              url: origin,
+              fields,
+            },
+          });
+        port.receive({
+          result: values,
+        });
+        await expect
+          .poll(() => selection.evaluate(() => window.popupState.didClose))
+          .toBe(true);
+        await expect(inputs.nth(1)).toHaveValue(values.password);
+        expect(await page.evaluate(() => window.submissions)).toBe(0);
+      }
     });
   }
 

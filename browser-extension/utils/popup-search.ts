@@ -121,6 +121,19 @@ export function vaultPresentation(catalog: SearchVault[], selected: string) {
 }
 
 /**
+ * originMatches checks whether the available matches are complete. Go's
+ * searchBrowser sorts matches first and EncodeSearch keeps a prefix under
+ * both limits. Any unrelated row proves that no match was cut off.
+ */
+export function originMatches({ logins, truncated }: SearchResult) {
+  const matches = logins.filter((login) => login.matches_origin);
+  return {
+    matches,
+    mayBeIncomplete: truncated && matches.length === logins.length,
+  };
+}
+
+/**
  * groupSearchResults groups contextual matches without changing Paw order.
  */
 export function groupSearchResults(
@@ -136,7 +149,7 @@ export function groupSearchResults(
           },
         ];
   }
-  const matching = result.logins.filter((login) => login.matches_origin);
+  const { matches: matching } = originMatches(result);
   const other = result.logins.filter((login) => !login.matches_origin);
   const groups: SearchGroup[] = [];
   if (matching.length > 0) {
@@ -172,19 +185,56 @@ export function faviconDataURL(
 }
 
 /**
- * searchEmptyMessage returns empty-result guidance, including how to access a
- * sole locked vault.
+ * searchBadges describes the returned catalog and result prefix. Paw does
+ * not report a total, so a truncated count is only a lower bound.
  */
-export function searchEmptyMessage(
+export function searchBadges(result: SearchResult, selectedVault: string) {
+  const locked = result.vaults.filter((vault) => vault.locked).length;
+  const count = result.logins.length;
+  return {
+    locked:
+      result.vaults.length > 1 && !selectedVault && locked > 0
+        ? {
+            label: `${locked} locked`,
+            title:
+              locked === 1
+                ? "1 vault is locked. Unlock it in Paw to access its logins."
+                : `${locked} vaults are locked. Unlock them in Paw to access their logins.`,
+          }
+        : undefined,
+    truncated: result.truncated
+      ? {
+          label: count ? `${count}+ results` : "More results",
+          title: count
+            ? `Showing the first ${count} ${count === 1 ? "login" : "logins"}. Refine your search.`
+            : "More results are available. Refine your search.",
+        }
+      : undefined,
+  };
+}
+
+/**
+ * searchStatusMessage describes website matches for unfiltered searches and
+ * preserves the dedicated guidance for a sole locked vault.
+ */
+export function searchStatusMessage(
   query: string,
   result: SearchResult,
+  pageOrigin?: string,
+  selectedVault = "",
 ): string | undefined {
-  if (result.logins.length > 0) {
-    return undefined;
-  }
   if (result.vaults.length === 1 && result.vaults[0]?.locked) {
     return "This vault is locked. Unlock it in Paw.";
   }
+  if (pageOrigin && !query && !selectedVault) {
+    const { matches, mayBeIncomplete } = originMatches(result);
+    if (matches.length >= 2)
+      return "Multiple logins found. Choose one to fill.";
+    return matches.length === 0 && !mayBeIncomplete
+      ? "No available login for this website."
+      : undefined;
+  }
+  if (result.logins.length > 0) return undefined;
   return query.length > 0 ? "No matching logins." : "No logins available.";
 }
 

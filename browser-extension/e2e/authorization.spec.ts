@@ -600,6 +600,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(brand).toBeHidden();
     await expect(label).toHaveText("All vaults");
     await expect(popup.locator("#locked-notice")).toBeVisible();
+    await expect(popup.locator("#locked-notice")).toHaveText("1 locked");
     await expect(label.locator(".vault-icon img:visible")).toHaveAttribute(
       "src",
       /\/vault\.png$/,
@@ -848,6 +849,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(indicator).toBeVisible();
     await expect(popup.locator("#connect-button")).toBeHidden();
     await expect(popup.locator("#locked-notice")).toBeVisible();
+    await expect(popup.locator("#locked-notice")).toHaveText("2 locked");
     await expect(popup.locator('#vault-menu [role="group"] button')).toHaveText(
       [
         "E2E",
@@ -1107,7 +1109,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         name: "Copy password",
       })
       .click();
-    await expect(stale.locator("#copy-feedback")).toHaveText(
+    await expect(stale.locator("#action-feedback")).toHaveText(
       "Credential unavailable",
     );
     await checkClipboard(stale, "sentinel");

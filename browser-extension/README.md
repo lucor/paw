@@ -16,9 +16,16 @@ These shortcuts work from the browser while the Paw popup is closed.
 | Open popup | Alt+Shift+S | Open Paw and focus the login search. |
 | Fill login | Alt+Shift+F | Detect the login form and fill its identified credential fields. |
 
-Fill login uses logins for the current HTTPS origin. If Paw needs you to
-choose an account, it opens the popup for explicit selection. Paw leaves form
-submission to you.
+Fill login fills detected fields directly when exactly one available login
+matches the current HTTPS origin and the match list is complete. Only enabled,
+unlocked vaults contribute logins. A locked vault does not block a unique match.
+Paw sorts exact matches first and trims results from the end, so even a truncated
+search includes every match if it shows an unrelated login.
+
+If there are no matches, several matches, or too few results to confirm
+uniqueness, Paw opens the popup for explicit selection. However you open it,
+the popup searches afresh. With an empty search across all vaults, it tells you
+when no available login matches the website. You choose when to fill and submit.
 
 To customize a browser command, find Paw in your browser's
 extension shortcut settings and enter the key combination next to the command.
