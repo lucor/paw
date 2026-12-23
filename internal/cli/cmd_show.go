@@ -60,7 +60,7 @@ func newShowCommand(base *command) *urfave.Command {
 			},
 			&urfave.BoolFlag{
 				Name:  "totp",
-				Usage: "Generate and display the current TOTP code",
+				Usage: "Generate and display the current OTP",
 			},
 			&urfave.StringFlag{
 				Name:  "field",
@@ -237,10 +237,10 @@ func (cmd *ShowCmd) showItem(ctx context.Context, item *model.Item) error {
 					return err
 				}
 				if cmd.reveal {
-					if err := cmd.Printf("\nTOTP:\n  Secret: %s\n  Algorithm: %s\n  Digits: %d\n  Period: %d seconds\n", safeTerminalText(totp.Secret), safeTerminalText(strings.ToUpper(totp.Algorithm)), totp.Digits, totp.Period); err != nil {
+					if err := cmd.Printf("\nOTP:\n  Secret: %s\n  Algorithm: %s\n  Digits: %d\n  Period: %d seconds\n", safeTerminalText(totp.Secret), safeTerminalText(strings.ToUpper(totp.Algorithm)), totp.Digits, totp.Period); err != nil {
 						return err
 					}
-				} else if err := cmd.Printf("\nTOTP: configured\n"); err != nil {
+				} else if err := cmd.Printf("\nOTP: configured\n"); err != nil {
 					return err
 				}
 			}
@@ -745,7 +745,7 @@ func itemFieldAt(item *model.Item, itemType model.ItemType, name string, now tim
 		if canonicalFieldName(name) == "totp" {
 			code, err := model.GenerateTOTPCode(totp, now)
 			if err != nil {
-				return "", fmt.Errorf("could not generate TOTP code: %w", err)
+				return "", fmt.Errorf("could not generate OTP: %w", err)
 			}
 			add("totp", code)
 		}

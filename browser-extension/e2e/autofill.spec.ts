@@ -1266,7 +1266,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await expect(items).toHaveText([
     "Copy username",
     "Copy password",
-    "Copy TOTP",
+    "Copy OTP",
   ]);
   await page.keyboard.press("Escape");
   const matchActions = page.getByRole("button", {
@@ -1287,11 +1287,28 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await expect(items).toHaveText([
     "Copy username",
     "Copy password",
-    "Copy TOTP",
+    "Copy OTP",
     "Fill username",
     "Fill password",
-    "Fill TOTP",
+    "Fill OTP",
   ]);
+  for (const name of [
+    "Copy OTP",
+    "Fill OTP",
+  ]) {
+    const action = menu.getByRole("menuitem", {
+      name,
+      exact: true,
+    });
+    await expect(action).toBeInViewport({
+      ratio: 1,
+    });
+    expect(
+      await action.evaluate(
+        (button) => button.scrollWidth <= button.clientWidth,
+      ),
+    ).toBe(true);
+  }
   expect(
     await page.evaluate(() =>
       window.popupState.commands.map((command) => command.type),
@@ -1520,7 +1537,7 @@ test("production popup navigates and copies only from an explicitly focused logi
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByText("Copy password")).toBeFocused();
   await page.keyboard.press("Alt+o");
-  await expect(feedback).toHaveText("TOTP copied");
+  await expect(feedback).toHaveText("OTP copied");
   await expect(menu).toBeHidden();
   await expect(actions.nth(1)).toBeFocused();
   expect(await page.evaluate(() => window.popupState.copied)).toBe("123456");

@@ -514,7 +514,7 @@ func (e *LoginEditor) putTOTP(item *model.Item) error {
 		return errors.New("enter a valid secret")
 	}
 	if err := item.SetTOTP(e.totpIndex, credential); err != nil {
-		return errors.New("cannot save TOTP credential")
+		return errors.New("cannot save OTP credential")
 	}
 	return nil
 }

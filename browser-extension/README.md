@@ -13,7 +13,7 @@ configuration.
 | Fill login | Alt+Shift+L | Detect the login form and fill its identified credential fields. |
 | Fill username | Unassigned | Fill the focused input with the username. Alt+Shift+U is recommended. |
 | Fill password | Alt+Shift+K | Fill the focused input with the password. |
-| Fill TOTP | Alt+Shift+O | Fill the focused input with the current one-time code. |
+| Fill OTP | Alt+Shift+O | Fill the focused input with the current OTP. |
 
 Fill shortcuts use logins for the current HTTPS origin. If Paw needs you to
 choose an account, it opens the popup for explicit selection. Paw leaves form
@@ -37,7 +37,7 @@ the combination, choose an available shortcut in the same settings.
 | Arrow Up | Move to the previous login, or return to search from the first login. |
 | Alt+U | Copy the username. |
 | Alt+K | Copy the password. |
-| Alt+O | Copy the current one-time code (TOTP). |
+| Alt+O | Copy the current OTP. |
 | Alt+G | Open a login's website in a new tab, or show its website choices. |
 
 Search has focus when the popup opens. Copy and website shortcuts use the

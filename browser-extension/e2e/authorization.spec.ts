@@ -714,7 +714,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Copy username",
       "Copy password",
-      "Copy TOTP",
+      "Copy OTP",
     ]);
     for (const [index, icon] of [
       "user",
@@ -747,8 +747,8 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await checkClipboard(popup, "password");
     await checkActiveTrigger(popup);
     await actions.click();
-    await menu.getByText("Copy TOTP").click();
-    await expect(feedback).toHaveText("TOTP copied");
+    await menu.getByText("Copy OTP").click();
+    await expect(feedback).toHaveText("OTP copied");
     await checkClipboard(popup, "totp");
     await actions.click();
     await search.click({

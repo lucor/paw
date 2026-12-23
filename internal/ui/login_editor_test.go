@@ -511,6 +511,7 @@ func TestTOTPSettingsDialogLoadsStoredParametersAndPreservesNonFiveInterval(t *t
 	require.Equal(t, uint16(47), decoded.TOTP.Period, "Apply preserves valid intervals that are not a multiple of five")
 }
 
+// TestTOTPSettingsDialogRejectsUnsupportedParameters checks visible OTP validation.
 func TestTOTPSettingsDialogRejectsUnsupportedParameters(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
@@ -520,9 +521,27 @@ func TestTOTPSettingsDialogRejectsUnsupportedParameters(t *testing.T) {
 	popup := totpDialogOverlay(window)
 	fynetest.Tap(totpDialogAction(t, popup, "Apply"))
 	require.NotNil(t, totpDialogOverlay(window), "invalid settings keep the dialog open")
-	require.Contains(t, totpDialogTexts(popup), "select a supported TOTP algorithm")
+	require.Contains(t, totpDialogTexts(popup), "select a supported OTP algorithm")
 	require.Equal(t, "unsupported", editor.totpSettings.Algorithm, "Cancel preserves the editor's current value")
 	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
+
+	editor.totpSettings.Algorithm = "sha1"
+	editor.totpSettings.Digits = 11
+	showTOTPSettingsDialog(editor, window)
+	popup = totpDialogOverlay(window)
+	fynetest.Tap(totpDialogAction(t, popup, "Apply"))
+	require.Contains(t, totpDialogTexts(popup), "select a supported number of OTP digits")
+	fynetest.Tap(totpDialogAction(t, popup, "Cancel"))
+}
+
+// TestLoginEditorReportsOTPSaveFailure checks the error surfaced by the editor.
+func TestLoginEditorReportsOTPSaveFailure(t *testing.T) {
+	fynetest.NewTempApp(t)
+	editor := newTestLoginEditor(t, loginEditorFixture(t), false)
+	editor.TOTPSecret.SetText("MZXW6YTBOI======")
+	editor.totpIndex = len(editor.item.Credentials)
+	_, err := editor.UpdatedItem()
+	require.EqualError(t, err, "cannot save OTP credential")
 }
 
 func TestTOTPSettingsUseSharedParameterRanges(t *testing.T) {

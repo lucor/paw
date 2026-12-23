@@ -76,13 +76,14 @@ func showTOTPSettingsDialog(editor *LoginEditor, window fyne.Window) {
 	d.Show()
 }
 
+// validatedTOTPSettings applies supported settings or returns a dialog validation error.
 func validatedTOTPSettings(current cxf.TOTP, algorithm, digits string, interval int) (cxf.TOTP, error) {
 	if !containsOption(totpHashOptions, algorithm) {
-		return current, fmt.Errorf("select a supported TOTP algorithm")
+		return current, fmt.Errorf("select a supported OTP algorithm")
 	}
 	digitCount, err := strconv.Atoi(digits)
 	if err != nil || !containsOption(totpDigitOptions, digits) {
-		return current, fmt.Errorf("select a supported number of TOTP digits")
+		return current, fmt.Errorf("select a supported number of OTP digits")
 	}
 	if interval < paw.TOTPIntervalMinimum || interval > paw.TOTPIntervalMaximum {
 		return current, fmt.Errorf("interval must be between %d and %d seconds", paw.TOTPIntervalMinimum, paw.TOTPIntervalMaximum)

@@ -187,6 +187,15 @@ func (writer *failingShowWriter) Write([]byte) (int, error) {
 	return 0, writer.err
 }
 
+// TestShowOTPHelp checks the description and flag exposed by the show command.
+func TestShowOTPHelp(t *testing.T) {
+	output, err := execute(t, []string{"show", "--help"}, nil)
+	require.NoError(t, err)
+	require.Contains(t, output, "--totp")
+	require.Contains(t, output, "Generate and display the current OTP")
+}
+
+// TestShowTOTPSecretIsMaskedAndExplicitlySelectable checks masked and revealed OTP output.
 func TestShowTOTPSecretIsMaskedAndExplicitlySelectable(t *testing.T) {
 	item, err := model.NewLogin("GitHub", "developer", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
@@ -194,8 +203,8 @@ func TestShowTOTPSecretIsMaskedAndExplicitlySelectable(t *testing.T) {
 	var output bytes.Buffer
 	cmd := &ShowCmd{command: &command{out: &output}, itemPath: itemPath{itemType: model.LoginItemType}}
 	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Contains(t, output.String(), "\nTOTP: configured\n")
-	require.NotContains(t, output.String(), "TOTP secret:")
+	require.Contains(t, output.String(), "\nOTP: configured\n")
+	require.NotContains(t, output.String(), "OTP secret:")
 	require.NotContains(t, output.String(), "JBSWY3DPEHPK3PXP")
 	value, err := itemField(item, model.LoginItemType, "totp-secret")
 	require.NoError(t, err)
@@ -203,7 +212,7 @@ func TestShowTOTPSecretIsMaskedAndExplicitlySelectable(t *testing.T) {
 	cmd.reveal = true
 	output.Reset()
 	require.NoError(t, cmd.showItem(context.Background(), item))
-	require.Contains(t, output.String(), "\nTOTP:\n  Secret: JBSWY3DPEHPK3PXP\n  Algorithm: SHA1\n  Digits: 6\n  Period: 30 seconds\n")
+	require.Contains(t, output.String(), "\nOTP:\n  Secret: JBSWY3DPEHPK3PXP\n  Algorithm: SHA1\n  Digits: 6\n  Period: 30 seconds\n")
 }
 
 func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
@@ -247,6 +256,7 @@ func TestGenerateTOTPCodeValidatesSupportedParameters(t *testing.T) {
 	require.EqualError(t, err, "illegal base32 data at input byte 0")
 }
 
+// TestShowJSONIncludesSecretsAndSelectedTOTP checks JSON fields and generation errors.
 func TestShowJSONIncludesSecretsAndSelectedTOTP(t *testing.T) {
 	item, err := model.NewLogin("Example", "alice", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)
@@ -268,7 +278,7 @@ func TestShowJSONIncludesSecretsAndSelectedTOTP(t *testing.T) {
 	for _, algorithm := range []string{"SHA1", "Sha256", "md5"} {
 		item.Credentials[1] = jsontext.Value(fmt.Sprintf(`{"type":"totp","secret":"OBQXO","period":30,"digits":6,"algorithm":%q}`, algorithm))
 		output.Reset()
-		require.EqualError(t, cmd.showItem(context.Background(), item), fmt.Sprintf("could not generate TOTP code: unsupported algorithm %q", algorithm))
+		require.EqualError(t, cmd.showItem(context.Background(), item), fmt.Sprintf("could not generate OTP: unsupported algorithm %q", algorithm))
 		require.Empty(t, output.String())
 	}
 }

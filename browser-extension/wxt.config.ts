@@ -59,7 +59,7 @@ export default defineConfig({
         },
       },
       "fill-totp": {
-        description: "Fill TOTP",
+        description: "Fill OTP",
         suggested_key: {
           default: "Alt+Shift+O",
         },

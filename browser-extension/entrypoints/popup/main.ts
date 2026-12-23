@@ -469,7 +469,7 @@ function notify(message: string, duration = 5000): void {
 const fieldLabels = {
   username: "Username",
   password: "Password",
-  totp: "TOTP",
+  totp: "OTP",
 };
 
 // refreshLogins keeps keyboard navigation available when replacing login controls.
@@ -610,7 +610,7 @@ function openCredentialMenu(
               ? "key-round"
               : "otp",
         ),
-        `${action} ${field === "totp" ? "TOTP" : field}`,
+        `${action} ${field === "totp" ? "OTP" : field}`,
       );
       // activate runs the chosen credential action and closes the menu.
       function activate() {
