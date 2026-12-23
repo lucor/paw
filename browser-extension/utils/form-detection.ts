@@ -4,12 +4,13 @@
 import type { CredentialField } from "./browser-protocol.ts";
 
 /**
- * LoginForm holds the original form and its unambiguous credential fields.
+ * LoginForm holds unambiguous credential fields and their shared form association.
+ * JavaScript-managed login steps may have no HTML form.
  * An absent field needs no credential. The submit control is present only
  * when exactly one control can submit the form.
  */
 export type LoginForm = {
-  form: HTMLFormElement;
+  form: HTMLFormElement | null;
   username?: HTMLInputElement;
   password?: HTMLInputElement;
   totp?: HTMLInputElement;
@@ -19,20 +20,29 @@ export type LoginForm = {
 /**
  * detectLoginForm returns one login or undefined if any field is ambiguous,
  * incompatible or belongs to a competing form. Document order includes
- * external controls associated through the form attribute.
+ * external controls associated through the form attribute. An explicit email
+ * can supply the username only when there are no primary candidates.
  */
 export function detectLoginForm(page: Document): LoginForm | undefined {
   const inputs = Array.from(page.getElementsByTagName("input"));
-  const candidates = inputs.filter(isCredentialCandidate);
-  const form = candidates[0]?.form;
-  if (!form) return;
+  const primary = inputs.filter(isCredentialCandidate);
+  const candidates = primary.length
+    ? primary
+    : inputs.filter(
+        (input) =>
+          /^(text|email)$/.test(input.type) &&
+          parseAutocomplete(input)?.purpose === "email",
+      );
+  const first = candidates[0];
+  if (!first) return;
+  const { form } = first;
 
   const login: LoginForm = {
     form,
   };
   for (const input of candidates) {
     if (input.form !== form) return;
-    const field = credentialField(input);
+    const field = primary.length ? credentialField(input) : "username";
     if (!field || login[field]) return;
     login[field] = input;
   }
@@ -42,7 +52,7 @@ export function detectLoginForm(page: Document): LoginForm | undefined {
   return {
     ...login,
     username,
-    submit: findSubmitButton(page, form),
+    submit: form ? findSubmitButton(page, form) : undefined,
   };
 }
 
@@ -67,12 +77,12 @@ function credentialField(input: HTMLInputElement): CredentialField | undefined {
 }
 
 /**
- * findUsernameField prefers an explicit username. Without one, only a single
- * non-hidden text or email input before the password qualifies. A result of
+ * findUsernameField prefers an explicit username. Only an HTML form provides
+ * the scope for a positional fallback before the password. A result of
  * false blocks unsafe guesses. A result of undefined means no username is needed.
  */
 function findUsernameField(login: LoginForm, inputs: HTMLInputElement[]) {
-  if (login.username || !login.password) return login.username;
+  if (login.username || !login.form || !login.password) return login.username;
   let username: HTMLInputElement | undefined;
   const passwordIndex = inputs.indexOf(login.password);
   for (const [index, input] of inputs.entries()) {
@@ -108,17 +118,34 @@ function findSubmitButton(page: Document, form: HTMLFormElement) {
   return submit;
 }
 
+// concealedSelector matches controls or ancestors excluded from filling.
+export const concealedSelector = "[hidden],[inert],[aria-hidden=true i]";
+
+// isRendered checks visual presentation independently of viewport position.
+export function isRendered(input: HTMLInputElement) {
+  return input.checkVisibility({
+    opacityProperty: true,
+    visibilityProperty: true,
+    contentVisibilityAuto: true,
+  });
+}
+
 /**
- * isCredentialCandidate includes invalid credential hints so a competing
- * form or a password change cannot be mistaken for a single login.
+ * isCredentialCandidate skips only unhinted passwords with both structural
+ * and visual concealment. Invalid hints and unusable targets must still
+ * participate in ambiguity and safety checks.
  */
 function isCredentialCandidate(input: HTMLInputElement) {
+  if (input.type === "password") {
+    return (
+      parseAutocomplete(input)?.purpose !== "" ||
+      !input.closest(concealedSelector) ||
+      isRendered(input)
+    );
+  }
   const hint = input.getAttribute("autocomplete") ?? "";
-  return (
-    input.type === "password" ||
-    /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:\s|$)/i.test(
-      hint,
-    )
+  return /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:\s|$)/i.test(
+    hint,
   );
 }
 

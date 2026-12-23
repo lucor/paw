@@ -46,6 +46,7 @@ type FillOptions = {
     | "expire"
     | "remove"
     | "purpose"
+    | "reveal"
     | "action"
     | "owner"
     | "populated"
@@ -53,6 +54,14 @@ type FillOptions = {
     | "restore";
   changeFocus?: "other" | "return";
   changeConstraint?: boolean;
+  usernameMutation?:
+    | "value"
+    | "replace"
+    | "remove"
+    | "owner"
+    | "constraint"
+    | "hidden"
+    | "disabled";
   partial?: false | CredentialResult;
 };
 
@@ -62,6 +71,7 @@ declare global {
     sendToBackground?: (message: unknown) => Promise<unknown>;
     redeem: (message: unknown) => Promise<unknown>;
     submissions: number;
+    fillEvents: string[];
     listeners: Set<StartListener>;
     requests: string[];
     popupState: {
@@ -111,13 +121,14 @@ declare global {
       requests: number;
       fields: unknown;
       events: string[];
+      eventTargets: number[];
       original: string[];
       current: string[];
     }>;
   }
 }
 
-// origin defines the only trusted destination for the local login fixtures.
+// origin defines the document origin trusted by the local login fixtures.
 const origin = "https://accounts.example";
 // url binds the simulated active tab and the injected request to the same page.
 const url = `${origin}/login`;
@@ -129,6 +140,8 @@ const values = {
   password: "synthetic",
   totp: "012345",
 };
+// populatedLogin reproduces a formless login step with an unrelated text field.
+const populatedLogin = `<input id="email" type="email" autocomplete="username" value="${values.username}"><input id="unrelated" autocomplete="off"><input id="password" type="password" autocomplete="current-password">`;
 /**
  * productionBackground runs the built background with an optional live target page.
  * Only browser APIs and the Native Messaging transport are simulated.
@@ -2466,8 +2479,13 @@ for (const build of [
   "chrome",
   "firefox",
 ] as const) {
-  for (const command of [
+  for (const scenario of [
     "login",
+    "populated-shortcut",
+    "populated-popup",
+    "disabled-shortcut",
+    "readonly-popup",
+    "populated-before-retrieval",
     "username",
     "password",
     "totp",
@@ -2477,13 +2495,32 @@ for (const build of [
     "replace",
     "get",
   ] as const) {
-    test(`${build} browser command or manual popup fill retains the original inputs for ${command}`, async ({
+    test(`${build} browser command or manual popup fill retains the original inputs for ${scenario}`, async ({
       page,
     }) => {
+      // command reuses the populated login checks for noneditable usernames.
+      const command =
+        scenario === "disabled-shortcut"
+          ? "populated-shortcut"
+          : scenario === "readonly-popup"
+            ? "populated-popup"
+            : scenario;
+      const populated =
+        command === "populated-shortcut" ||
+        command === "populated-popup" ||
+        command === "populated-before-retrieval";
+      const shortcut = command !== "populated-popup";
+      // action exercises cross-origin submission while login.get stays bound to origin.
+      const action =
+        command === "login" || command === "password"
+          ? ' action="https://auth.example.net/session"'
+          : "";
       await page.route(url, (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: `<!doctype html><form method="${command === "get" ? "get" : "post"}">${login}<input autocomplete="one-time-code"><button>Submit</button></form>`,
+          body: populated
+            ? `<!doctype html>${populatedLogin}`
+            : `<!doctype html><form method="${command === "get" ? "get" : "post"}"${action}>${login}<input autocomplete="one-time-code"><button>Submit</button></form>`,
         }),
       );
       await page.goto(url);
@@ -2492,7 +2529,9 @@ for (const build of [
       const tab = await api.tabs.get();
       // selection connects the built popup to the same background as the shortcut.
       const selection =
-        (command === "select" || command === "unrecognized") &&
+        (command === "select" ||
+          command === "unrecognized" ||
+          command === "populated-popup") &&
         build === "chrome"
           ? await page.context().newPage()
           : undefined;
@@ -2529,6 +2568,14 @@ for (const build of [
       );
       await page.evaluate(() => {
         window.submissions = 0;
+        window.fillEvents = [];
+        // recordEvent records fill events and their original target.
+        function recordEvent(event: Event) {
+          if (event.target instanceof HTMLInputElement)
+            window.fillEvents.push(`${event.type}:${event.target.id}`);
+        }
+        document.addEventListener("input", recordEvent);
+        document.addEventListener("change", recordEvent);
         // preventSubmission records attempts without leaving the fixture.
         function preventSubmission(event: Event) {
           event.preventDefault();
@@ -2554,32 +2601,47 @@ for (const build of [
         });
       });
       const inputs = page.locator("input");
+      if (scenario === "disabled-shortcut" || scenario === "readonly-popup") {
+        await inputs
+          .first()
+          .evaluate(
+            (input, attribute) => input.setAttribute(attribute, ""),
+            scenario === "disabled-shortcut" ? "disabled" : "readonly",
+          );
+      }
       // ambiguous exercises popup selection with an intact or replaced input.
       const ambiguous = command === "select" || command === "replace";
       // fills identifies operations that can write to the original inputs.
       const fills = !ambiguous && command !== "return";
       // field selects the credential requested by a manual popup fill.
-      const field = ambiguous
-        ? undefined
-        : command === "return" || command === "get"
-          ? "password"
-          : command === "login" || command === "unrecognized"
-            ? undefined
-            : command;
+      const field =
+        ambiguous || populated
+          ? undefined
+          : command === "return" || command === "get"
+            ? "password"
+            : command === "login" || command === "unrecognized"
+              ? undefined
+              : command;
       // fields lists only the credentials required by the captured inputs.
       const fields =
         field === undefined
-          ? Object.keys(values)
+          ? Object.keys(values).filter((key) => !populated || key !== "totp")
           : [
               field,
             ];
       await inputs
-        .nth(field === undefined ? 0 : Object.keys(values).indexOf(field))
+        .nth(
+          populated
+            ? 1
+            : field === undefined
+              ? 0
+              : Object.keys(values).indexOf(field),
+        )
         .focus();
       if (command === "unrecognized")
         await page.locator("form").evaluate((form) => form.remove());
       const status =
-        field === undefined
+        field === undefined && (shortcut || selection)
           ? completed.promise
           : new Promise((resolve) =>
               onMessage.emit(
@@ -2590,13 +2652,27 @@ for (const build of [
                   url,
                   vault_id: "v",
                   item_id: "i",
-                  field,
+                  ...(field === undefined
+                    ? {}
+                    : {
+                        field,
+                      }),
                 },
                 popup,
                 resolve,
               ),
             );
-      if (field === undefined) api.commands.onCommand.emit("fill-login", tab);
+      if (field === undefined && shortcut)
+        api.commands.onCommand.emit("fill-login", tab);
+      if (command === "populated-popup" && selection) {
+        await openProductionPopup(selection);
+        await selection
+          .getByRole("button", {
+            name: "Fill Match",
+            exact: true,
+          })
+          .click();
+      }
       if (command === "unrecognized") {
         expect(await status).toBe("unrecognized");
         await expect
@@ -2627,18 +2703,22 @@ for (const build of [
       }
       await expect
         .poll(() => port.sent[1]?.action)
-        .toBe(field === undefined ? "login.search" : "login.get");
+        .toBe(field === undefined && shortcut ? "login.search" : "login.get");
       if (command === "replace") {
         await inputs
           .first()
           .evaluate((input) => input.replaceWith(input.cloneNode()));
       }
+      if (command === "populated-before-retrieval")
+        await page.locator("#email").evaluate((input: HTMLInputElement) => {
+          input.value = "changed@example.org";
+        });
       if (command === "return") {
         await inputs.first().focus();
         await inputs.nth(1).focus();
         expect(await status).toBe("cancelled");
       }
-      if (field === undefined)
+      if (field === undefined && shortcut)
         port.receive({
           result: {
             vaults: [
@@ -2666,9 +2746,18 @@ for (const build of [
             theme: "system",
           },
         });
+      if (command === "populated-before-retrieval") {
+        expect(await status).toBe("denied");
+        expect(port.sent).toHaveLength(2);
+        await expect(page.locator("#password")).toHaveValue("");
+        expect(await page.evaluate(() => window.fillEvents)).toEqual([]);
+        return;
+      }
       if (fills || command === "return") {
         await expect
-          .poll(() => port.sent[field === undefined ? 2 : 1]?.params)
+          .poll(
+            () => port.sent[field === undefined && shortcut ? 2 : 1]?.params,
+          )
           .toEqual({
             mode: "fill",
             item_id: "i",
@@ -2685,6 +2774,23 @@ for (const build of [
       expect(await status).toBe(
         fills ? "filled" : ambiguous ? "denied" : "cancelled",
       );
+      if (populated) {
+        await expect(page.locator("#email")).toHaveValue(values.username);
+        await expect(page.locator("#unrelated")).toBeFocused();
+        await expect(page.locator("#unrelated")).toHaveValue("");
+        await expect(page.locator("#password")).toHaveValue(values.password);
+        expect(await page.evaluate(() => window.fillEvents)).toEqual([
+          "input:password",
+          "change:password",
+        ]);
+        expect(await page.evaluate(() => window.submissions)).toBe(0);
+        expect(port.sent).toHaveLength(shortcut ? 3 : 2);
+        if (selection)
+          await expect
+            .poll(() => selection.evaluate(() => window.popupState.didClose))
+            .toBe(true);
+        return;
+      }
       expect(popupWindows).toEqual(
         command === "select"
           ? [
@@ -2797,8 +2903,35 @@ for (const build of [
             if (opts.outside === "password") last.type = "password";
             if (opts.outside === "hint") last.autocomplete = "one-time-code";
             if (opts.offscreen) last.style.transform = "translateX(110vw)";
+            const username = inputs[0];
+            if (!username) return;
+            switch (opts.usernameMutation) {
+              case "value":
+                username.value = "changed@example.org";
+                break;
+              case "replace":
+                username.replaceWith(username.cloneNode());
+                break;
+              case "remove":
+                username.remove();
+                break;
+              case "owner":
+                username.setAttribute("form", "other");
+                break;
+              case "constraint":
+                username.maxLength = 100;
+                break;
+              case "hidden":
+                username.hidden = true;
+                break;
+              case "disabled":
+                username.disabled = true;
+                break;
+            }
           };
           const events: string[] = [];
+          // eventTargets records original input indices so a write to the wrong field cannot pass.
+          const eventTargets: number[] = [];
           let fields: unknown = [];
           let requests = 0;
           // onsubmit records unexpected submissions without navigating away.
@@ -2807,16 +2940,26 @@ for (const build of [
             events.push("submit");
           };
           // oninput applies synchronous changes before the next field can be filled.
-          document.oninput = () => {
+          document.oninput = (event) => {
             events.push("input");
+            eventTargets.push(
+              event.target instanceof HTMLInputElement
+                ? inputs.indexOf(event.target)
+                : -1,
+            );
             if (opts.rejectValue && inputs[0]) inputs[0].value = "";
             if (opts.react) last.replaceWith(last.cloneNode());
             if (opts.onInput) mutateTarget();
             if (opts.unsafeOn === "input") form?.setAttribute("method", "get");
           };
           // onchange records whether the fill reached the second event for a field.
-          document.onchange = () => {
+          document.onchange = (event) => {
             events.push("change");
+            eventTargets.push(
+              event.target instanceof HTMLInputElement
+                ? inputs.indexOf(event.target)
+                : -1,
+            );
             if (opts.unsafeOn === "change")
               document
                 .querySelector("button")
@@ -2861,7 +3004,7 @@ for (const build of [
                   if (opts.changeConstraint) last.maxLength = 100;
                   switch (opts.mutation) {
                     case "duplicate":
-                      form?.append(last.cloneNode());
+                      (form ?? document.body).append(last.cloneNode());
                       break;
                     case "replace":
                       last.replaceWith(last.cloneNode());
@@ -2878,6 +3021,9 @@ for (const build of [
                       break;
                     case "purpose":
                       last.autocomplete = "new-password";
+                      break;
+                    case "reveal":
+                      last.hidden = false;
                       break;
                     case "action":
                       if (form) form.action = "/other";
@@ -2952,6 +3098,7 @@ for (const build of [
               requests,
               fields,
               events,
+              eventTargets,
               original: inputs.map((i) => i.value),
               current: [
                 ...document.querySelectorAll("input"),
@@ -2969,6 +3116,541 @@ for (const build of [
       if (typeof instanceId !== "string") throw Error("Missing instance ID");
       return page.evaluate((id: string) => window.finish(id), instanceId);
     }
+    // emailStep uses an explicit email hint on a default GET form.
+    const emailStep =
+      '<form><input type="text" name="email" autocomplete="email"></form>';
+    for (const html of [
+      emailStep,
+      '<input type="email" autocomplete="email">',
+    ]) {
+      const result = await run(html, {
+        fullPage: true,
+      });
+      expect(result.status, html).toBe("filled");
+      expect(result.requests).toBe(1);
+      expect(result.fields).toEqual([
+        "username",
+      ]);
+      expect(result.current).toEqual([
+        values.username,
+      ]);
+      expect(result.events).toEqual([
+        "input",
+        "change",
+      ]);
+    }
+
+    for (const mutation of [
+      "replace",
+      "purpose",
+      "owner",
+      "duplicate",
+    ] as const) {
+      const result = await run(emailStep, {
+        fullPage: true,
+        mutation,
+      });
+      expect(result.status, mutation).toBe("unsafe");
+      expect(result.requests).toBe(1);
+      expect(result.events).toEqual([]);
+      expect(result.original).toEqual([
+        "",
+      ]);
+      expect(result.current.every((value) => !value)).toBe(true);
+    }
+
+    // formlessUsername reproduces the first step of a JavaScript-managed login.
+    const formlessUsername = await run(
+      '<input type="email" autocomplete="username"><input autocomplete="off" aria-hidden="true" tabindex="-1" style="position:fixed;left:110vw">',
+      {
+        fullPage: true,
+      },
+    );
+    expect(formlessUsername.status).toBe("filled");
+    expect(formlessUsername.requests).toBe(1);
+    expect(formlessUsername.fields).toEqual([
+      "username",
+    ]);
+    expect(formlessUsername.current).toEqual([
+      values.username,
+      "",
+    ]);
+    expect(formlessUsername.events).toEqual([
+      "input",
+      "change",
+    ]);
+
+    // auxiliaryLogin includes unrelated controls and a concealed password.
+    const auxiliaryLogin =
+      '<input type=text autocomplete="username webauthn"><input type=hidden value=metadata><input value=other><input type=password hidden>';
+    for (const fullPage of [
+      true,
+      false,
+    ]) {
+      const result = await run(auxiliaryLogin, {
+        fullPage,
+      });
+      expect(result.status).toBe("filled");
+      expect(result.requests).toBe(1);
+      expect(result.fields).toEqual([
+        "username",
+      ]);
+      expect(result.current).toEqual([
+        values.username,
+        "metadata",
+        "other",
+        "",
+      ]);
+      expect(result.events).toEqual([
+        "input",
+        "change",
+      ]);
+    }
+
+    for (const mutation of [
+      "reveal",
+      "purpose",
+    ] as const) {
+      const result = await run(auxiliaryLogin, {
+        fullPage: true,
+        mutation,
+      });
+      expect(result.fields).toEqual([
+        "username",
+      ]);
+      expect(result.status).toBe("unsafe");
+      expect(result.events).toEqual([]);
+      expect(result.current).toEqual([
+        "",
+        "metadata",
+        "other",
+        "",
+      ]);
+    }
+    for (const attr of [
+      "inert style=visibility:hidden",
+      "aria-hidden=true style=opacity:0",
+    ]) {
+      const result = await run(
+        `<input autocomplete=username><div ${attr}><input type=password></div>`,
+      );
+      expect(result.status).toBe("filled");
+      expect(result.fields).toEqual([
+        "username",
+      ]);
+    }
+    const alone = await run("<input type=password hidden>");
+    expect(alone.status).toBe("unrecognized");
+    expect(alone.requests).toBe(0);
+
+    // passwordStep uses the existing POST form and positional username detection.
+    const passwordStep = `<input type=email disabled value="${values.username}"><input type=password autocomplete=off>`;
+    for (const attribute of [
+      "disabled style=display:none",
+      "disabled style=opacity:0",
+      "disabled style=position:fixed;left:110vw",
+      "aria-hidden=true",
+      "disabled",
+      "readonly",
+    ]) {
+      for (const fullPage of [
+        false,
+        true,
+      ]) {
+        const html = passwordStep.replace(
+          "disabled",
+          fullPage ? `autocomplete=username ${attribute}` : attribute,
+        );
+        const retained = await run(html, {
+          fullPage,
+        });
+        expect(retained.status).toBe("filled");
+        expect(retained.requests).toBe(1);
+        expect(retained.fields).toEqual([
+          "username",
+          "password",
+        ]);
+        expect(retained.current).toEqual([
+          values.username,
+          values.password,
+        ]);
+        expect(retained.events).toEqual([
+          "input",
+          "change",
+        ]);
+        expect(retained.eventTargets).toEqual([
+          1,
+          1,
+        ]);
+      }
+    }
+
+    for (const usernameMutation of [
+      "value",
+      "replace",
+      "owner",
+    ] as const) {
+      const changed = await run(passwordStep, {
+        usernameMutation,
+      });
+      expect(changed.requests).toBe(1);
+      expect(changed.status).toBe("unsafe");
+      expect(changed.events).toEqual([]);
+    }
+
+    // concealed is still recognized by its explicit username hint.
+    const concealed = await run(
+      `<input autocomplete=username disabled hidden value="${values.username}"><input type=password>`,
+    );
+    expect(concealed.status).toBe("filled");
+    expect(concealed.current).toEqual([
+      values.username,
+      values.password,
+    ]);
+    expect(concealed.eventTargets).toEqual([
+      1,
+      1,
+    ]);
+
+    // populatedWithOTP has two writable credentials after the existing username.
+    const populatedWithOTP = `${populatedLogin}<input autocomplete="one-time-code">`;
+    const matching = await run(populatedWithOTP);
+    expect(matching.status).toBe("filled");
+    expect(matching.requests).toBe(1);
+    expect(matching.fields).toEqual(Object.keys(values));
+    expect(matching.current).toEqual([
+      values.username,
+      "",
+      values.password,
+      values.totp,
+    ]);
+    expect(matching.events).toEqual([
+      "input",
+      "change",
+      "input",
+      "change",
+    ]);
+
+    for (const username of [
+      undefined,
+      "",
+      values.username.toUpperCase(),
+      ` ${values.username}`,
+    ]) {
+      const result = await run(populatedWithOTP, {
+        partial: {
+          password: values.password,
+          totp: values.totp,
+          ...(username === undefined
+            ? {}
+            : {
+                username,
+              }),
+        },
+      });
+      expect(result.status).toBe(username === undefined ? "failed" : "unsafe");
+      expect(result.requests).toBe(1);
+      expect(result.original).toEqual([
+        values.username,
+        "",
+        "",
+        "",
+      ]);
+      expect(result.events).toEqual([]);
+    }
+
+    for (const usernameMutation of [
+      "disabled",
+      "hidden",
+    ] as const) {
+      // blocked starts with an empty username that must remain writable.
+      const blocked = await run(login, {
+        usernameMutation,
+      });
+      expect(blocked.status).toBe("unsafe");
+      expect(blocked.requests).toBe(1);
+      expect(blocked.events).toEqual([]);
+
+      // retained checks the same change on a username used only for comparison.
+      const retained = await run(populatedWithOTP, {
+        usernameMutation,
+      });
+      expect(retained.status).toBe("filled");
+      expect(retained.eventTargets).toEqual([
+        2,
+        2,
+        3,
+        3,
+      ]);
+    }
+
+    for (const usernameMutation of [
+      "value",
+      "replace",
+      "remove",
+      "owner",
+      "constraint",
+    ] as const) {
+      const result = await run(
+        `<form id="other" method="post"></form><form method="post">${populatedWithOTP}</form>`,
+        {
+          fullPage: true,
+          usernameMutation,
+        },
+      );
+      expect(result.status, usernameMutation).toBe("unsafe");
+      expect(result.requests).toBe(1);
+      expect(result.original.slice(1)).toEqual([
+        "",
+        "",
+        "",
+      ]);
+      expect(result.events).toEqual([]);
+    }
+
+    const duringWrite = await run(populatedWithOTP, {
+      onInput: true,
+      usernameMutation: "value",
+    });
+    expect(duringWrite.status).toBe("partial");
+    expect(duringWrite.current).toEqual([
+      "changed@example.org",
+      "",
+      values.password,
+      "",
+    ]);
+    expect(duringWrite.events).toEqual([
+      "input",
+    ]);
+
+    for (const html of [
+      `<input type="email" autocomplete="username" value="${values.username}">`,
+      populatedWithOTP.replace(
+        'id="password"',
+        'id="password" value="existing"',
+      ),
+      populatedWithOTP.replace(
+        'autocomplete="one-time-code"',
+        'autocomplete="one-time-code" value="123456"',
+      ),
+    ]) {
+      const result = await run(html);
+      expect(result.status).toBe("unsafe");
+      expect(result.requests).toBe(0);
+      expect(result.events).toEqual([]);
+    }
+
+    const focusedPopulatedUsername = await run(populatedLogin, {
+      fullPage: true,
+      field: "username",
+      focus: "#email",
+    });
+    expect(focusedPopulatedUsername.status).toBe("unsafe");
+    expect(focusedPopulatedUsername.requests).toBe(0);
+    expect(focusedPopulatedUsername.current).toEqual([
+      values.username,
+      "",
+      "",
+    ]);
+    expect(focusedPopulatedUsername.events).toEqual([]);
+
+    for (const [html, fields] of [
+      [
+        "<input type=email><input type=password><input>",
+        [
+          "password",
+        ],
+      ],
+      [
+        "<input autocomplete=one-time-code>",
+        [
+          "totp",
+        ],
+      ],
+      [
+        "<input autocomplete=username><input type=password>",
+        [
+          "username",
+          "password",
+        ],
+      ],
+      [
+        "<input autocomplete=username><input type=password><input autocomplete=one-time-code>",
+        [
+          "username",
+          "password",
+          "totp",
+        ],
+      ],
+    ] satisfies [
+      string,
+      CredentialField[],
+    ][]) {
+      const result = await run(html, {
+        fullPage: true,
+      });
+      expect(result.status, html).toBe("filled");
+      expect(result.requests).toBe(1);
+      expect(result.fields).toEqual(fields);
+      expect(result.current).toEqual(
+        fields.length === 1 && fields[0] === "password"
+          ? [
+              "",
+              values.password,
+              "",
+            ]
+          : fields.map((field) => values[field]),
+      );
+      expect(result.events).toEqual(
+        fields.flatMap(() => [
+          "input",
+          "change",
+        ]),
+      );
+    }
+
+    for (const html of [
+      "<input type=email><input>",
+      "<input autocomplete=username><input autocomplete=username>",
+      "<input type=password autocomplete=new-password>",
+      "<input type=tel autocomplete=username>",
+      '<input autocomplete="section-a username"><input autocomplete="section-b one-time-code">',
+      "<input autocomplete=username><form><input type=password></form>",
+      "<form><input autocomplete=username></form><input type=password>",
+      ...[
+        "hidden",
+        "style=position:fixed;left:110vw",
+        "disabled",
+        "readonly",
+        "value=user",
+      ].map((attribute) => `<input autocomplete=username ${attribute}>`),
+    ]) {
+      const result = await run(html, {
+        fullPage: true,
+      });
+      expect(
+        [
+          "unrecognized",
+          "unsafe",
+        ],
+        html,
+      ).toContain(result.status);
+      expect(result.requests).toBe(0);
+      expect(result.events).toEqual([]);
+    }
+
+    for (const mutation of [
+      "duplicate",
+      "replace",
+      "remove",
+      "owner",
+    ] as const) {
+      const result = await run(
+        '<form id="other" method="post"></form><input autocomplete=username>',
+        {
+          fullPage: true,
+          mutation,
+        },
+      );
+      expect(result.status, mutation).toBe("unsafe");
+      expect(result.requests).toBe(1);
+      expect(result.original).toEqual([
+        "",
+      ]);
+      expect(result.events).toEqual([]);
+    }
+
+    for (const [action, override, safe] of [
+      [
+        "/session",
+        "/continue",
+        true,
+      ],
+      [
+        "https://sub.accounts.example/session",
+        "/continue",
+        true,
+      ],
+      [
+        "https://auth.example.net/session",
+        "/continue",
+        true,
+      ],
+      [
+        "/session",
+        "https://auth.example.net/continue",
+        true,
+      ],
+      [
+        "http://accounts.example/session",
+        "/continue",
+        false,
+      ],
+      [
+        "ftp://accounts.example/session",
+        "/continue",
+        false,
+      ],
+      [
+        "/session",
+        "http://auth.example.net/continue",
+        false,
+      ],
+      [
+        "/session",
+        "javascript:void(0)",
+        false,
+      ],
+    ] as const) {
+      const html = `<form id="session" method="post" action="${action}"><input id="chosen" type="password"></form><button form="session" formaction="${override}">Continue</button>`;
+      for (const options of [
+        {},
+        {
+          field: "password",
+          focus: "#chosen",
+        },
+      ] satisfies FillOptions[]) {
+        const result = await run(html, {
+          fullPage: true,
+          ...options,
+        });
+        expect(result.status, html).toBe(safe ? "filled" : "unsafe");
+        expect(result.requests).toBe(safe ? 1 : 0);
+        expect(result.fields).toEqual(
+          safe
+            ? [
+                "password",
+              ]
+            : [],
+        );
+        expect(result.current).toEqual([
+          safe ? values.password : "",
+        ]);
+        expect(result.events).toEqual(
+          safe
+            ? [
+                "input",
+                "change",
+              ]
+            : [],
+        );
+
+        if (safe) {
+          const changed = await run(html, {
+            fullPage: true,
+            ...options,
+            mutation: "action",
+          });
+          expect(changed.status, html).toBe("unsafe");
+          expect(changed.requests).toBe(1);
+          expect(changed.current).toEqual([
+            "",
+          ]);
+          expect(changed.events).toEqual([]);
+        }
+      }
+    }
+
     // fixture reproduces a login with hidden metadata and unrelated hidden text.
     const fixture = readFileSync(
       new URL("./login.html", import.meta.url),
@@ -3130,6 +3812,20 @@ for (const build of [
     for (const html of [
       "<input>",
       "<input type=email>",
+      "<input name=email>",
+      "<input type=tel autocomplete=email>",
+      '<input autocomplete="email extra">',
+      "<input autocomplete=email><input type=email autocomplete=email>",
+      "<input autocomplete=email><input autocomplete=email hidden>",
+      "<input autocomplete=email><input autocomplete=username disabled>",
+      "<input autocomplete=email><input autocomplete=username><input autocomplete=username>",
+      '<input autocomplete=email><input autocomplete="username extra">',
+      '<input autocomplete=email><button formaction="http://other.example/">Submit</button>',
+      "<input autocomplete=email hidden>",
+      "<input autocomplete=email disabled>",
+      "<input autocomplete=email readonly>",
+      "<input autocomplete=email style=opacity:0>",
+      "<input autocomplete=email value=existing>",
       "<input type=hidden autocomplete=username><input type=password>",
       '<input autocomplete="section-a username"><input type=password autocomplete="section-b current-password">',
       "<input type=password><input>",
@@ -3138,15 +3834,28 @@ for (const build of [
       "<input type=password><input type=password autocomplete=new-password>",
       '<input autocomplete="username current-password"><input type=password>',
       "<input type=password><input type=password>",
-      `${login}<button></button></form><input type=image form=login formaction="https://other.example/">`,
-      `${login}<button formaction="https://other.example/"></button><input type=submit>`,
+      ...[
+        "disabled",
+        "readonly",
+        "style=position:fixed;left:110vw",
+        "style=display:none",
+        "aria-hidden=true",
+        "inert",
+        "hidden style=display:block",
+        "hidden autocomplete=current-password",
+        "hidden autocomplete=new-password",
+        'hidden autocomplete="username current-password"',
+      ].map(
+        (attr) => `<input autocomplete=username><input type=password ${attr}>`,
+      ),
+      `${login}<button></button></form><input type=image form=login formaction="http://other.example/">`,
+      `${login}<button formaction="http://other.example/"></button><input type=submit>`,
       '<input autocomplete="  section-a  username "><input type=password autocomplete="  section-b   current-password ">',
-      `${login}</form><input type=image form=login formaction="https://other.example/">`,
+      `${login}</form><input type=image form=login formaction="http://other.example/">`,
       `<input>${login}`,
       `${login}</form><form method="post">${login}`,
-      `${login}<button formaction="https://other.example/">Submit</button>`,
+      `${login}<button formaction="http://other.example/">Submit</button>`,
       `</form><form method="post" action="http://accounts.example/">${login}`,
-      `</form><form method="post" action="https://sub.accounts.example/">${login}`,
       ...[
         "hidden autocomplete=username",
         "disabled",
@@ -3157,7 +3866,6 @@ for (const build of [
         "style=position:fixed;right:100vw",
         "style=position:fixed;top:100vh",
         "style=position:fixed;bottom:100vh",
-        "value=user",
       ].map((attr) => `<input ${attr}><input type=password>`),
     ]) {
       const result = await run(html);
@@ -3171,6 +3879,16 @@ for (const build of [
       expect(result.requests, html).toBe(0);
       expect(result.events).toStrictEqual([]);
     }
+    const differentFallback = await run(
+      "<input value=user><input type=password>",
+    );
+    expect(differentFallback.status).toBe("unsafe");
+    expect(differentFallback.requests).toBe(1);
+    expect(differentFallback.original).toEqual([
+      "user",
+      "",
+    ]);
+    expect(differentFallback.events).toEqual([]);
     for (const html of [
       `${login}<button>Continue</button><button formmethod=GeT>Search</button>`,
       `${login}<input type=submit formmethod="">`,
@@ -3497,8 +4215,8 @@ for (const build of [
       ].map(
         (attribute) => `<input id="other"><input id="chosen" ${attribute}>`,
       ),
-      '<form action="https://other.example/"><input id="chosen"></form>',
-      '<form id="login"><input id="chosen"></form><button form="login" formaction="https://other.example/">Submit</button>',
+      '<form action="http://other.example/"><input id="chosen"></form>',
+      '<form id="login"><input id="chosen"></form><button form="login" formaction="http://other.example/">Submit</button>',
     ]) {
       const result = await run(html, {
         fullPage: true,

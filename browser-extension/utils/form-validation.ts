@@ -3,7 +3,9 @@
 
 import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
 import {
+  concealedSelector,
   detectLoginForm,
+  isRendered,
   type LoginForm,
   parseAutocomplete,
 } from "./form-detection.ts";
@@ -30,14 +32,18 @@ type FillTarget = {
 };
 
 /**
- * FillPlan records the validated form, submission destinations and write order
- * before Paw requests credentials. Revalidation must never replace a target.
+ * FillPlan records the validated login, submission destinations and write order
+ * before Paw requests credentials. A populated username is for validation
+ * only. Revalidation must never replace an input reference.
  */
 export type FillPlan = {
   context: FillContext;
   login: LoginForm;
   destinations: string[];
   targets: FillTarget[];
+  populatedUsername?: FillTarget & {
+    value: string;
+  };
 };
 
 // focusedInputTypes lists the HTML input types allowed for each manual credential.
@@ -107,16 +113,18 @@ export function isCurrentDocument({
 
 /**
  * prepareFill checks submission safety and records the original automatic fill targets.
- * Mixed sections, populated fields and unusable targets block retrieval.
+ * A populated username is retained for validation. Populated passwords or OTPs
+ * block retrieval, as do mixed sections, unusable inputs and plans with no writes.
  */
 export function prepareFill(
   context: FillContext,
   login: LoginForm,
 ): FillPlan | undefined {
-  if (!isCurrentDocument(context) || !login.form.isConnected) return;
+  if (!isCurrentDocument(context) || login.form?.isConnected === false) return;
   const destinations = submissionDestinations(context, login.form);
   if (!destinations) return;
   const targets: FillTarget[] = [];
+  let populatedUsername: FillPlan["populatedUsername"];
   let section: string | undefined;
   for (const field of [
     "username",
@@ -128,8 +136,19 @@ export function prepareFill(
     const hint = parseAutocomplete(input);
     if (!hint || (section !== undefined && section !== hint.section)) return;
     section = hint.section;
-    if (input.value || !isEligible(context.originalDocument, input)) return;
-    targets.push(recordTarget(field, input));
+    const value = input.value;
+    const mode = field === "username" && value ? "validate" : "write";
+    if (!isEligible(context.originalDocument, input, mode)) return;
+    const target = recordTarget(field, input);
+    if (value) {
+      if (field !== "username") return;
+      populatedUsername = {
+        ...target,
+        value,
+      };
+    } else {
+      targets.push(target);
+    }
   }
   if (!targets.length || !hasSafeMethods(context, login.form, targets)) return;
   return {
@@ -137,6 +156,7 @@ export function prepareFill(
     login,
     destinations,
     targets,
+    populatedUsername,
   };
 }
 
@@ -156,7 +176,7 @@ export function prepareFocusedFill(
   )
     return;
   const form = input.form;
-  const destinations = form ? submissionDestinations(context, form) : [];
+  const destinations = submissionDestinations(context, form);
   const targets: FocusedFillPlan["targets"] = [
     recordTarget(field, input),
   ];
@@ -184,20 +204,25 @@ function recordTarget(
   };
 }
 
-// isEligible requires a visible, editable input in the original document.
-function isEligible(originalDocument: Document, input: HTMLInputElement) {
+/**
+ * isEligible requires every input to remain in the original document.
+ * Only write targets need to be visible and editable because Paw compares
+ * a retained username without interacting with the input.
+ */
+function isEligible(
+  originalDocument: Document,
+  input: HTMLInputElement,
+  mode: "write" | "validate" = "write",
+) {
   return (
     input.isConnected &&
     input.ownerDocument === originalDocument &&
-    !input.matches(":disabled") &&
-    !input.readOnly &&
-    !input.closest("[hidden],[inert],[aria-hidden=true i]") &&
-    input.checkVisibility({
-      opacityProperty: true,
-      visibilityProperty: true,
-      contentVisibilityAuto: true,
-    }) &&
-    intersectsViewport(input.getBoundingClientRect())
+    (mode === "validate" ||
+      (!input.matches(":disabled") &&
+        !input.readOnly &&
+        !input.closest(concealedSelector) &&
+        isRendered(input) &&
+        intersectsViewport(input.getBoundingClientRect())))
   );
 }
 
@@ -215,13 +240,15 @@ function intersectsViewport(rect: DOMRect) {
 
 /**
  * submissionDestinations returns the form action and all associated overrides.
- * Every destination must use HTTPS and match the original origin, even when
- * the form has several submit buttons.
+ * A formless step has no HTML destinations. Every declared destination must
+ * use HTTPS. Exact origin matching authorizes the document that receives the
+ * credentials, where page scripts can already read the inserted values.
  */
 function submissionDestinations(
-  { originalDocument, url, origin }: FillContext,
-  form: HTMLFormElement,
+  { originalDocument, url }: FillContext,
+  form: HTMLFormElement | null,
 ): string[] | undefined {
+  if (!form) return [];
   // Named form controls can shadow form properties and methods.
   const action = Element.prototype.getAttribute.call(form, "action");
   const urls = [
@@ -235,7 +262,7 @@ function submissionDestinations(
   }
   for (const destination of urls) {
     const parsed = new URL(destination);
-    if (parsed.protocol !== "https:" || parsed.origin !== origin) return;
+    if (parsed.protocol !== "https:") return;
   }
   return urls;
 }
@@ -278,15 +305,17 @@ function isSafeMethod(attribute: string | null) {
 /**
  * validateLoginForm rejects unsafe methods, changed destinations and ambiguous or replaced controls.
  * Detection runs again only to compare references. Writes always use the original targets.
- * Without credentials it checks the empty targets before account selection.
+ * A retained username must keep its original value and match the credential
+ * exactly once credentials are available.
  */
 export function validateLoginForm(
   plan: FillPlan,
   credentials?: CredentialResult,
   written = 0,
 ) {
-  const { context, login } = plan;
-  if (!isCurrentDocument(context) || !login.form.isConnected) return false;
+  const { context, login, populatedUsername } = plan;
+  if (!isCurrentDocument(context) || login.form?.isConnected === false)
+    return false;
   const live = detectLoginForm(context.originalDocument);
   if (
     !live ||
@@ -300,6 +329,14 @@ export function validateLoginForm(
   if (
     !hasUnchangedDestinations(context, login.form, plan.destinations) ||
     !hasSafeMethods(context, login.form, plan.targets)
+  )
+    return false;
+
+  if (
+    populatedUsername &&
+    (!isUnchangedTarget(context, populatedUsername, login.form, "validate") ||
+      populatedUsername.input.value !== populatedUsername.value ||
+      (credentials && credentials.username !== populatedUsername.value))
   )
     return false;
 
@@ -337,7 +374,7 @@ export function validateFocusedFill(
     focusedConstraints.every(
       (name, index) => input.getAttribute(name) === plan.constraints[index],
     ) &&
-    (!form || hasUnchangedDestinations(context, form, plan.destinations)) &&
+    hasUnchangedDestinations(context, form, plan.destinations) &&
     hasSafeMethods(context, form, plan.targets) &&
     (!credentials || canWriteValue(target, value)) &&
     input.value === (written ? value : "")
@@ -347,7 +384,7 @@ export function validateFocusedFill(
 // hasUnchangedDestinations checks that all original submission URLs remain valid and unchanged.
 function hasUnchangedDestinations(
   context: FillContext,
-  form: HTMLFormElement,
+  form: HTMLFormElement | null,
   original: string[],
 ) {
   const destinations = submissionDestinations(context, form);
@@ -360,12 +397,14 @@ function hasUnchangedDestinations(
 
 /**
  * isUnchangedTarget requires the original input to remain eligible and keep
- * its form association and recorded constraints.
+ * its form association and recorded constraints. The original plan determines
+ * its role even if the page changes its visibility or editability.
  */
 function isUnchangedTarget(
   context: FillContext,
   target: FillTarget,
   form: HTMLFormElement | null,
+  mode: "write" | "validate" = "write",
 ) {
   const { input } = target;
   return (
@@ -373,7 +412,7 @@ function isUnchangedTarget(
     input.type === target.type &&
     input.getAttribute("autocomplete") === target.autocomplete &&
     input.maxLength === target.maxLength &&
-    isEligible(context.originalDocument, input)
+    isEligible(context.originalDocument, input, mode)
   );
 }
 

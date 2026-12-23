@@ -147,6 +147,7 @@ function listenForFill(runtime: typeof browser.runtime) {
         });
       }
       const fields: CredentialField[] = [];
+      if ("login" in plan && plan.populatedUsername) fields.push("username");
       for (const target of plan.targets) fields.push(target.field);
       const cancelled = Promise.withResolvers<false>();
       // stopWaiting releases the response channel when the document leaves.

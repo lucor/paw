@@ -14,7 +14,7 @@ These shortcuts work from the browser while the Paw popup is closed.
 | Command | Default shortcut | What it does |
 | --- | --- | --- |
 | Open popup | Alt+Shift+S | Open Paw and focus the login search. |
-| Fill login | Alt+Shift+F | Detect the login form and fill its identified credential fields. |
+| Fill login | Alt+Shift+F | Detect and fill the login's credential fields. |
 
 Fill login fills detected fields directly when exactly one available login
 matches the current HTTPS origin and the match list is complete. Only enabled,
@@ -26,6 +26,21 @@ If there are no matches, several matches, or too few results to confirm
 uniqueness, Paw opens the popup for explicit selection. However you open it,
 the popup searches afresh. With an empty search across all vaults, it tells you
 when no available login matches the website. You choose when to fill and submit.
+
+Fill login also supports pages that manage sign-in without an HTML form.
+On those pages a username needs an explicit `autocomplete="username"` hint
+when filling it alongside a password or one-time code.
+Paw checks that recognized credential fields share the same form association.
+For both Fill login and focused Fill, the saved login must match the page's
+exact HTTPS origin. An HTML form may submit to another origin over HTTPS.
+Paw checks the form's action and its associated overrides, and requires POST
+or dialog for forms receiving a password or one-time code.
+
+Fill login compares an existing username with the selected login without
+changing the input. The username must match exactly, and the original input
+must remain in the same document with its form association and recorded
+constraints unchanged. It may be disabled, read-only, hidden or offscreen.
+Only fields Paw fills must be empty, visible and editable.
 
 To customize a browser command, find Paw in your browser's
 extension shortcut settings and enter the key combination next to the command.

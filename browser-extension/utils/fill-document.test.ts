@@ -12,8 +12,12 @@ type Field = {
   type?: string;
   autocomplete?: string;
   maxLength?: number;
+  value?: string;
+  disabled?: boolean;
+  readOnly?: boolean;
   hidden?: boolean;
   otherForm?: boolean;
+  formless?: boolean;
 };
 
 /**
@@ -53,24 +57,29 @@ async function fill(
       type = "text",
       autocomplete = "",
       maxLength = -1,
+      value = "",
+      disabled = false,
+      readOnly = false,
       hidden,
       otherForm,
+      formless,
     }) => ({
       type,
       autocomplete,
       maxLength,
-      form: otherForm ? {} : form,
-      value: "",
+      form: formless ? null : otherForm ? {} : form,
+      value,
+      readOnly,
       ownerDocument: document,
       isConnected: true,
       // getAttribute supplies the raw autocomplete text for token parsing.
       getAttribute: () => autocomplete,
-      // matches treats every test input as enabled.
-      matches: () => false,
+      // matches models the disabled state used by eligibility checks.
+      matches: () => disabled,
       // closest simulates a hidden ancestor for both detection and validation.
       closest: () => (hidden ? form : null),
-      // checkVisibility leaves visibility restrictions to the hidden fixture flag.
-      checkVisibility: () => true,
+      // checkVisibility models the default rendering of hidden controls.
+      checkVisibility: () => !hidden,
       // getBoundingClientRect places each input inside the simulated viewport.
       getBoundingClientRect: () => ({
         left: 10,
@@ -115,7 +124,10 @@ async function fill(
         login,
       );
     if (plan) {
-      requests.push(plan.targets.map((target) => target.field));
+      // The document also requests the retained username for an exact match.
+      const requested = plan.targets.map((target) => target.field);
+      if (plan.populatedUsername) requested.unshift("username");
+      requests.push(requested);
       result =
         validateLoginForm(plan, credentials) &&
         fillFields(plan, credentials) === "filled";
@@ -173,6 +185,274 @@ async function expectRequest(controls: Field[], ...fields: CredentialField[]) {
   ]);
   expect(outcome.result).toBe(true);
 }
+
+test("only concealed passwords with an empty parsed purpose allow a username-only fill", async () => {
+  // identifier and auxiliary share the default autocomplete section.
+  const identifier = {
+    autocomplete: "username webauthn",
+  };
+  // auxiliary models a password in a concealed part of the page.
+  const auxiliary = {
+    type: "password",
+    hidden: true,
+  };
+  for (const autocomplete of [
+    "",
+    "on",
+    "off",
+  ]) {
+    await expectRequest(
+      [
+        identifier,
+        {
+          ...auxiliary,
+          autocomplete,
+        },
+      ],
+      "username",
+    );
+  }
+  for (const autocomplete of [
+    "current-password",
+    "new-password",
+    "current-password extra",
+    "email",
+    "username",
+    "one-time-code",
+  ]) {
+    const outcome = await fill(
+      [
+        identifier,
+        {
+          ...auxiliary,
+          autocomplete,
+        },
+      ],
+      credentials,
+    );
+    expect(outcome.requests).toEqual([]);
+  }
+});
+
+test("formless steps request only explicitly identified usernames and codes or password fields", async () => {
+  await expectRequest(
+    [
+      {
+        type: "email",
+        autocomplete: "username",
+        formless: true,
+      },
+      {
+        formless: true,
+      },
+    ],
+    "username",
+  );
+  await expectRequest(
+    [
+      {
+        type: "email",
+        formless: true,
+      },
+      {
+        ...current,
+        formless: true,
+      },
+    ],
+    "password",
+  );
+  await expectRequest(
+    [
+      {
+        ...otp,
+        formless: true,
+      },
+    ],
+    "totp",
+  );
+  await expectRequest(
+    [
+      {
+        ...username,
+        formless: true,
+      },
+      {
+        ...password,
+        formless: true,
+      },
+    ],
+    "username",
+    "password",
+  );
+});
+
+test("credential candidates with and without a form cannot be combined", async () => {
+  const outcome = await fill(
+    [
+      {
+        ...username,
+        formless: true,
+      },
+      password,
+    ],
+    credentials,
+  );
+  expect(outcome.requests).toEqual([]);
+  expect(outcome.values).toEqual([
+    "",
+    "",
+  ]);
+});
+
+test("explicit email supplies a username only without primary candidates", async () => {
+  // email exercises section and WebAuthn parsing on a standalone login.
+  const email = {
+    autocomplete: "section-login EMAIL webauthn",
+  };
+  await expectRequest(
+    [
+      email,
+    ],
+    "username",
+  );
+  await expectRequest(
+    [
+      {
+        ...email,
+        type: "email",
+        formless: true,
+      },
+    ],
+    "username",
+  );
+  await expectRequest(
+    [
+      email,
+      password,
+    ],
+    "username",
+    "password",
+  );
+  for (const [primary, field] of [
+    [
+      username,
+      "username",
+    ],
+    [
+      current,
+      "password",
+    ],
+    [
+      otp,
+      "totp",
+    ],
+  ] as const) {
+    const result = await fill(
+      [
+        {
+          ...email,
+          otherForm: true,
+        },
+        primary,
+      ],
+      credentials,
+    );
+    expect(result.requests).toEqual([
+      [
+        field,
+      ],
+    ]);
+    expect(result.values).toEqual([
+      "",
+      credentials[field],
+    ]);
+  }
+});
+
+test("a hidden or noneditable username can confirm the account but cannot be filled", async () => {
+  for (const state of [
+    {
+      disabled: true,
+    },
+    {
+      readOnly: true,
+    },
+    {
+      hidden: true,
+    },
+  ]) {
+    // email needs an explicit hint when hidden because positional detection skips it.
+    const email = {
+      ...state,
+      type: "email",
+      autocomplete: state.hidden ? "username" : "",
+      value: credentials.username,
+    };
+    const result = await fill(
+      [
+        email,
+        current,
+      ],
+      credentials,
+    );
+    expect(result.result).toBe(true);
+    expect(result.requests).toEqual([
+      [
+        "username",
+        "password",
+      ],
+    ]);
+    expect(result.values).toEqual([
+      credentials.username,
+      credentials.password,
+    ]);
+    const mismatch = await fill(
+      [
+        email,
+        current,
+      ],
+      {
+        ...credentials,
+        username: credentials.username.toUpperCase(),
+      },
+    );
+    expect(mismatch.result).toBe(false);
+    expect(mismatch.requests).toEqual(result.requests);
+    expect(mismatch.values).toEqual([
+      credentials.username,
+      "",
+    ]);
+
+    for (const controls of [
+      [
+        email,
+      ],
+      [
+        {
+          ...email,
+          value: "",
+        },
+        current,
+      ],
+      [
+        email,
+        {
+          ...current,
+          ...state,
+        },
+      ],
+      [
+        email,
+        {
+          ...otp,
+          ...state,
+        },
+      ],
+    ]) {
+      expect((await fill(controls, credentials)).requests).toEqual([]);
+    }
+  }
+});
 
 test("single-field steps request only the matching credential", async () => {
   await expectRequest(

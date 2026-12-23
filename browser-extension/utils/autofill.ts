@@ -94,10 +94,13 @@ class FillOperation implements FillGuard {
     return (await this.api.windows.get(this.target.windowId)).focused;
   }
 
-  // verifyTarget also checks the retained shortcut plan once the page has requested credentials.
+  // verifyTarget checks the retained automatic plan once the page requests credentials.
   async verifyTarget() {
     if (!this.valid() || !(await this.verifyPage())) return false;
-    if (this.consumed && this.target.type === "shortcut") {
+    if (
+      this.consumed &&
+      (this.target.type === "shortcut" || this.target.field === undefined)
+    ) {
       try {
         const valid: unknown = await this.api.tabs.sendMessage(
           this.target.tabId,
