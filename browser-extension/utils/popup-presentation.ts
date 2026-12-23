@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { isObject } from "./browser-protocol.ts";
 import type { SessionState } from "./session.ts";
 
 type PopupDisconnectedState = Extract<
@@ -36,17 +37,13 @@ export type PopupPresentation = {
   showDisconnect: boolean;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * isPopupSessionState validates a response from the extension background.
  */
 export function isPopupSessionState(
   value: unknown,
 ): value is PopupSessionState {
-  if (!isRecord(value) || typeof value.status !== "string") {
+  if (!isObject(value) || typeof value.status !== "string") {
     return false;
   }
   if (value.status === "authorizing" || value.status === "authorized") {
@@ -62,7 +59,7 @@ export function isPopupSessionState(
   if (!("failure" in value)) {
     return true;
   }
-  if (!isRecord(value.failure)) {
+  if (!isObject(value.failure)) {
     return false;
   }
   const failureKeys = Object.keys(value.failure);

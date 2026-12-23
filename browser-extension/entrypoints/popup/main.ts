@@ -46,6 +46,7 @@ type SessionCommand = Exclude<
   }
 >;
 
+// getElement requires a popup element of the expected type and fails fast on inconsistent markup.
 function getElement<T extends HTMLElement>(
   id: string,
   elementType: {
@@ -81,8 +82,8 @@ const retryButton = getElement("retry-button", HTMLButtonElement);
 const lockedNotice = getElement("locked-notice", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
-const copyMenu = getElement("copy-menu", HTMLElement);
-let menu = copyMenu;
+const credentialMenu = getElement("credential-menu", HTMLElement);
+let menu = credentialMenu;
 const feedback = getElement("copy-feedback", HTMLElement);
 // rowLogins associates rendered rows with their login without storing selection.
 const rowLogins = new WeakMap<Element, LoginSummary>();
@@ -223,6 +224,7 @@ function leaveAuthorizedView(): void {
   authorizedView.hidden = true;
 }
 
+// renderSessionState updates the visible connection controls and enters or leaves the authorized view.
 function renderSessionState(
   state: PopupSessionState,
   localCommandInFlight: boolean,
@@ -254,6 +256,7 @@ async function sendCommand(
   return response;
 }
 
+// sendSearch submits the query and vault filter with the page origin when available and validates the reply.
 async function sendSearch(query: string, vaultID: string) {
   const searchOrigin = await pageOriginPromise;
   const params: SearchRequest["params"] = {};
@@ -471,7 +474,7 @@ function refreshLogins(): void {
   if (
     focus === document.body ||
     results.contains(focus) ||
-    copyMenu.contains(focus)
+    credentialMenu.contains(focus)
   ) {
     searchInput.focus();
   }
@@ -542,7 +545,7 @@ function closeMenu(restore = true): void {
     });
   menuTrigger = undefined;
   menu.hidden = true;
-  copyMenu.replaceChildren();
+  credentialMenu.replaceChildren();
 }
 
 // toggleMenu keeps a single active trigger for dismissal and shortcut routing.
@@ -576,9 +579,12 @@ function openVaultMenu(event: MouseEvent | KeyboardEvent): void {
   buttons[last ? buttons.length - 1 : 0]?.focus();
 }
 
-// openMenu offers copy actions and shows fill actions only for the active page's matches.
-function openMenu(login: LoginSummary, trigger: HTMLButtonElement): void {
-  if (!toggleMenu(trigger, copyMenu)) return;
+// openCredentialMenu offers copy actions and shows fill actions only for the active page's matches.
+function openCredentialMenu(
+  login: LoginSummary,
+  trigger: HTMLButtonElement,
+): void {
+  if (!toggleMenu(trigger, credentialMenu)) return;
   for (const action of [
     "Copy",
     "Fill",
@@ -658,7 +664,7 @@ function navigateMenu(event: KeyboardEvent): void {
   buttons[next]?.focus();
 }
 
-copyMenu.addEventListener("keydown", navigateMenu);
+credentialMenu.addEventListener("keydown", navigateMenu);
 vaultMenu.addEventListener("keydown", navigateMenu);
 
 document.addEventListener("pointerdown", (event) => {
@@ -735,14 +741,14 @@ function createLoginRow(
   trigger.setAttribute("aria-label", `Actions for ${login.title}`);
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
-  trigger.setAttribute("aria-controls", "copy-menu");
+  trigger.setAttribute("aria-controls", "credential-menu");
   trigger.append(createThemedIcon("ellipsis-vertical"));
   for (const target of [
     icon,
     copy,
     trigger,
   ]) {
-    target.addEventListener("click", () => openMenu(login, trigger));
+    target.addEventListener("click", () => openCredentialMenu(login, trigger));
   }
   row.append(icon, copy);
 

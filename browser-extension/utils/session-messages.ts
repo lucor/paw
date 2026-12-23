@@ -5,10 +5,13 @@ import type { Browser } from "wxt/browser";
 import {
   ACTION_LOGIN_GET,
   type CopyRequest,
+  isObject,
+  PROTOCOL_ERROR_CODES,
   type SearchRequest,
   type VaultOpenRequest,
   validateRequest,
 } from "./browser-protocol.ts";
+import type { NativeMessagingErrorCode } from "./native-messaging.ts";
 import type {
   AuthorizationSession,
   CopyOutcome,
@@ -43,8 +46,36 @@ export type SessionMessage =
       params: SearchRequest["params"];
     };
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+// isRequestFailure validates a request failure at the popup boundary.
+export function isRequestFailure(value: unknown): value is Extract<
+  SearchOutcome,
+  {
+    kind: "failure";
+  }
+> {
+  return (
+    isObject(value) &&
+    Object.keys(value).length === 2 &&
+    Object.hasOwn(value, "kind") &&
+    value.kind === "failure" &&
+    Object.hasOwn(value, "code") &&
+    (PROTOCOL_ERROR_CODES.some((code) => code === value.code) ||
+      isNativeMessagingErrorCode(value.code))
+  );
+}
+
+// isNativeMessagingErrorCode recognizes local request failure codes.
+function isNativeMessagingErrorCode(
+  value: unknown,
+): value is NativeMessagingErrorCode {
+  return (
+    value === "invalid_request" ||
+    value === "request_in_progress" ||
+    value === "disconnected" ||
+    value === "timeout" ||
+    value === "send_failed" ||
+    value === "invalid_response"
+  );
 }
 
 /**

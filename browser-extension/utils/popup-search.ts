@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {
+  isObject,
   isSearchResult,
   type LoginSummary,
-  PROTOCOL_ERROR_CODES,
   type SearchResult,
   type SearchVault,
 } from "./browser-protocol.ts";
-import type { NativeMessagingErrorCode } from "./native-messaging.ts";
 import { isPopupSessionState } from "./popup-presentation.ts";
 import type { SearchOutcome } from "./session.ts";
+import { isRequestFailure } from "./session-messages.ts";
 
 /**
  * SearchGroup represents an ordered group of login summaries for display.
@@ -59,7 +59,7 @@ export function extractPageOrigin(value: unknown): string | undefined {
  * isPopupSearchOutcome validates every search response before presentation.
  */
 export function isPopupSearchOutcome(value: unknown): value is SearchOutcome {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return false;
   }
   const outcome = value;
@@ -78,34 +78,9 @@ export function isPopupSearchOutcome(value: unknown): value is SearchOutcome {
     );
   }
   if (outcome.kind === "failure") {
-    return (
-      Object.keys(outcome).length === 2 &&
-      Object.hasOwn(outcome, "code") &&
-      (PROTOCOL_ERROR_CODES.some((code) => code === outcome.code) ||
-        isNativeMessagingErrorCode(outcome.code))
-    );
+    return isRequestFailure(outcome);
   }
   return outcome.kind === "superseded" && Object.keys(outcome).length === 1;
-}
-
-function isNativeMessagingErrorCode(
-  value: unknown,
-): value is NativeMessagingErrorCode {
-  return (
-    value === "invalid_request" ||
-    value === "request_in_progress" ||
-    value === "disconnected" ||
-    value === "timeout" ||
-    value === "send_failed" ||
-    value === "invalid_response"
-  );
-}
-
-/**
- * isRecord reports whether a value has an object shape suitable for checks.
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // allVaults represents the aggregate option in the vault selector.

@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { type CopyRequest, decodeResponse } from "./browser-protocol.ts";
-import { isPopupSearchOutcome } from "./popup-search.ts";
+import {
+  type CopyRequest,
+  decodeResponse,
+  isObject,
+} from "./browser-protocol.ts";
+import { isRequestFailure } from "./session-messages.ts";
 
 /**
  * finishCopy validates the requested field again at the popup boundary and
@@ -13,27 +17,23 @@ export async function finishCopy(
   response: unknown,
   clipboard: Pick<Clipboard, "writeText">,
 ) {
-  if (isPopupSearchOutcome(response)) {
-    if (response.kind === "failure") {
-      switch (response.code) {
-        case "login_unavailable":
-          return "login_unavailable";
-        case "credential_unavailable":
-          return "Credential unavailable";
-        case "request_in_progress":
-          return "Copy in progress";
-        case "authorization_required":
-        case "browser_integration_unavailable":
-          return "disconnected";
-        default:
-          return "Could not copy credential";
-      }
+  if (isRequestFailure(response)) {
+    switch (response.code) {
+      case "login_unavailable":
+        return "login_unavailable";
+      case "credential_unavailable":
+        return "Credential unavailable";
+      case "request_in_progress":
+        return "Copy in progress";
+      case "authorization_required":
+      case "browser_integration_unavailable":
+        return "disconnected";
+      default:
+        return "Could not copy credential";
     }
-    return "disconnected";
   }
   if (
-    !response ||
-    typeof response !== "object" ||
+    !isObject(response) ||
     Object.keys(response).length !== 2 ||
     !("kind" in response) ||
     response.kind !== "success" ||

@@ -18,6 +18,57 @@ import {
   searchTheme,
   vaultPresentation,
 } from "./popup-search.ts";
+import { isRequestFailure, isSessionMessage } from "./session-messages.ts";
+
+test("shared validators reject unsupported prototypes and malformed failures", () => {
+  expect(
+    isSessionMessage(
+      Object.assign(Object.create(null), {
+        type: "session.status",
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    isSessionMessage(
+      Object.assign(new Date(), {
+        type: "session.status",
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    isRequestFailure({
+      kind: "failure",
+      code: "timeout",
+    }),
+  ).toBe(true);
+  expect(
+    isRequestFailure({
+      kind: "failure",
+      code: "login_unavailable",
+    }),
+  ).toBe(true);
+  expect(
+    isRequestFailure({
+      kind: "failure",
+      code: "unknown",
+    }),
+  ).toBe(false);
+  expect(
+    isRequestFailure({
+      kind: "failure",
+      code: "timeout",
+      extra: true,
+    }),
+  ).toBe(false);
+  expect(
+    isPopupSearchOutcome(
+      Object.assign(new Date(), {
+        kind: "failure",
+        code: "timeout",
+      }),
+    ),
+  ).toBe(false);
+});
 
 // login builds a summary with optional field overrides.
 const login = (

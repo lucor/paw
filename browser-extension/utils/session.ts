@@ -80,9 +80,13 @@ export type CopyOutcome = RequestOutcome<CredentialResult>;
 // VaultOpenOutcome reports navigation without exposing credentials.
 export type VaultOpenOutcome = RequestOutcome<VaultOpenResponse["result"]>;
 
+// FillGuard lets the session revalidate a pending fill against its original connection and target.
 export interface FillGuard {
+  // connection identifies the lifetime of the connection that started the fill.
   readonly connection: AbortSignal;
+  // valid reports whether the fill operation is still current.
   valid(): boolean;
+  // verifyTarget asynchronously checks whether the original fill target is still eligible.
   verifyTarget(): Promise<boolean>;
 }
 

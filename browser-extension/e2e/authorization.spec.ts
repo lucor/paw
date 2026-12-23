@@ -1124,7 +1124,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     markProgress("extension-disconnected");
     await stale.bringToFront();
     await expect(stale.locator("#connect-button")).toBeVisible();
-    await expect(stale.locator("#copy-menu")).toBeEmpty();
+    await expect(stale.locator("#credential-menu")).toBeEmpty();
     await expect(stale.locator("#vault-menu")).toBeEmpty();
     await expect(stale.locator(".vault-badge")).toHaveCount(0);
     await expect(stale.locator("#locked-notice")).toBeHidden();

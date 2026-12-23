@@ -145,7 +145,9 @@ func (v *Vault) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Login contains the fields used to choose a login. It contains no credentials.
+// Login contains search display metadata, which may include usernames and
+// other sensitive text. It has no dedicated password or OTP value fields.
+// Explicit credential retrieval uses login.get.
 type Login struct {
 	VaultID       string   `json:"vault_id"`
 	ItemID        string   `json:"item_id"`

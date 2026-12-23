@@ -36,9 +36,10 @@ func (a *app) searchBrowserForAgent(ctx context.Context, generation uint64, para
 }
 
 // searchBrowser reads enabled vault metadata and unlocked login summaries on
-// the Fyne thread. It returns no credentials. Subtitle is display text and may not
-// be the actual username. It exports only eligible HTTPS websites in stored order.
-// A matching origin changes result order; it does not enable autofill.
+// the Fyne thread. Display metadata may contain sensitive text, including
+// usernames in subtitles. Summaries omit dedicated password and OTP value fields.
+// Explicit credential retrieval uses login.get. Search exports only eligible
+// HTTPS websites in stored order. A matching origin affects result ordering only.
 func (a *app) searchBrowser(ctx context.Context, generation uint64, params browser.SearchParams) (browser.SearchResult, string) {
 	result := browser.SearchResult{
 		Vaults: []browser.Vault{},

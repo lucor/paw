@@ -217,7 +217,9 @@ export type Favicon = {
 };
 
 /**
- * LoginSummary represents credential-free information returned by search.
+ * LoginSummary contains search display metadata, which may include usernames
+ * and other sensitive text. It has no dedicated password or OTP value fields.
+ * Explicit credential retrieval uses login.get.
  */
 export type LoginSummary = {
   vault_id: string;
@@ -385,8 +387,8 @@ function validFavicon(value: unknown): value is Favicon {
 }
 
 /**
- * validLoginSummary validates every summary field and excludes credentials
- * from search results.
+ * validLoginSummary validates the allowed search summary fields and their
+ * types. It rejects extra fields and permits sensitive text in display metadata.
  */
 function validLoginSummary(value: unknown): value is LoginSummary {
   if (

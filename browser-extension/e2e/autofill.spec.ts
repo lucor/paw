@@ -900,7 +900,7 @@ test("production popup anchors the vault menu and dismisses competing actions", 
     name: "Vault: All vaults",
   });
   const actions = page.locator(".login-actions").first();
-  const copy = page.locator("#copy-menu");
+  const copy = page.locator("#credential-menu");
   const vaults = page.locator("#vault-menu");
   await expect(trigger).toBeVisible();
   await expect(truncated).toBeVisible();
