@@ -106,7 +106,7 @@ export function isCurrentDocument({
 }
 
 /**
- * prepareFill checks destinations and records the original automatic fill targets.
+ * prepareFill checks submission safety and records the original automatic fill targets.
  * Mixed sections, populated fields and unusable targets block retrieval.
  */
 export function prepareFill(
@@ -131,7 +131,7 @@ export function prepareFill(
     if (input.value || !isEligible(context.originalDocument, input)) return;
     targets.push(recordTarget(field, input));
   }
-  if (!targets.length) return;
+  if (!targets.length || !hasSafeMethods(context, login.form, targets)) return;
   return {
     context,
     login,
@@ -140,7 +140,7 @@ export function prepareFill(
   };
 }
 
-// prepareFocusedFill records only the active input, using the credential selected in the popup.
+// prepareFocusedFill checks submission safety and records only the active input.
 export function prepareFocusedFill(
   context: FillContext,
   field: CredentialField,
@@ -157,15 +157,16 @@ export function prepareFocusedFill(
     return;
   const form = input.form;
   const destinations = form ? submissionDestinations(context, form) : [];
-  if (!destinations) return;
+  const targets: FocusedFillPlan["targets"] = [
+    recordTarget(field, input),
+  ];
+  if (!destinations || !hasSafeMethods(context, form, targets)) return;
   return {
     context,
     form,
     destinations,
     constraints: focusedConstraints.map((name) => input.getAttribute(name)),
-    targets: [
-      recordTarget(field, input),
-    ],
+    targets,
   };
 }
 
@@ -240,7 +241,42 @@ function submissionDestinations(
 }
 
 /**
- * validateLoginForm rejects changed destinations, replacement controls and new ambiguity.
+ * hasSafeMethods reports whether the form's methods permit filling the targets.
+ * The form method applies when submitting without a submitter or with a
+ * submitter that omits formmethod. Each associated override must also be safe.
+ */
+function hasSafeMethods(
+  { originalDocument }: FillContext,
+  form: HTMLFormElement | null,
+  targets: readonly FillTarget[],
+) {
+  if (!form || targets.every(({ field }) => field === "username")) return true;
+
+  // Named form controls can shadow form properties and methods.
+  if (!isSafeMethod(Element.prototype.getAttribute.call(form, "method")))
+    return false;
+  const submitters = originalDocument.querySelectorAll<
+    HTMLInputElement | HTMLButtonElement
+  >("input[formmethod],button[formmethod]");
+  for (const button of submitters) {
+    if (
+      button.form === form &&
+      (button.type === "submit" || button.type === "image") &&
+      !isSafeMethod(button.getAttribute("formmethod"))
+    )
+      return false;
+  }
+  return true;
+}
+
+// isSafeMethod allows POST and dialog. Missing form methods and invalid values default to GET.
+function isSafeMethod(attribute: string | null) {
+  const method = attribute?.toLowerCase();
+  return method === "post" || method === "dialog";
+}
+
+/**
+ * validateLoginForm rejects unsafe methods, changed destinations and ambiguous or replaced controls.
  * Detection runs again only to compare references. Writes always use the original targets.
  * Without credentials it checks the empty targets before account selection.
  */
@@ -261,7 +297,10 @@ export function validateLoginForm(
     live.submit !== login.submit
   )
     return false;
-  if (!hasUnchangedDestinations(context, login.form, plan.destinations))
+  if (
+    !hasUnchangedDestinations(context, login.form, plan.destinations) ||
+    !hasSafeMethods(context, login.form, plan.targets)
+  )
     return false;
 
   for (const [index, target] of plan.targets.entries()) {
@@ -276,7 +315,7 @@ export function validateLoginForm(
   return true;
 }
 
-// validateFocusedFill checks the original focused input before and after credential retrieval.
+// validateFocusedFill rechecks the focused input and its form before and during writes.
 export function validateFocusedFill(
   plan: FocusedFillPlan,
   credentials?: CredentialResult,
@@ -299,6 +338,7 @@ export function validateFocusedFill(
       (name, index) => input.getAttribute(name) === plan.constraints[index],
     ) &&
     (!form || hasUnchangedDestinations(context, form, plan.destinations)) &&
+    hasSafeMethods(context, form, plan.targets) &&
     (!credentials || canWriteValue(target, value)) &&
     input.value === (written ? value : "")
   );

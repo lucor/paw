@@ -20,7 +20,11 @@ type Field = {
  * fill runs detection, validation and filling against a fake form and reports its status,
  * credential requests and final values. Browser tests cover layout and events.
  */
-async function fill(fields: Field[], credentials: CredentialResult) {
+async function fill(
+  fields: Field[],
+  credentials: CredentialResult,
+  method: string | null = "post",
+) {
   const location = new URL("https://accounts.example/login");
   // TestWindow supplies the viewport and top-level identity used by the script.
   class TestWindow extends EventTarget {
@@ -88,11 +92,11 @@ async function fill(fields: Field[], credentials: CredentialResult) {
       window,
       document,
       location,
-      // Element models an unshadowed form that submits to the current document.
+      // Element supplies form attributes without relying on instance properties.
       Element: class {
-        // getAttribute returns no action override.
-        getAttribute() {
-          return null;
+        // getAttribute supplies the method and leaves the action unset.
+        getAttribute(name: string) {
+          return name === "method" ? method : null;
         }
       },
     });
@@ -197,6 +201,71 @@ test("single-field steps request only the matching credential", async () => {
     ],
     "totp",
   );
+});
+
+test.each([
+  "get",
+  "GeT",
+  null,
+  "",
+  "put",
+  "post ",
+])(
+  "automatic fill rejects the whole plan for form method %p",
+  async (method) => {
+    const outcome = await fill(
+      [
+        {
+          autocomplete: "username",
+        },
+        current,
+        otp,
+      ],
+      credentials,
+      method,
+    );
+    expect(outcome.result).toBe(false);
+    expect(outcome.requests).toEqual([]);
+    expect(outcome.values).toEqual([
+      "",
+      "",
+      "",
+    ]);
+  },
+);
+
+test("a GET form can receive a username-only fill", async () => {
+  const outcome = await fill(
+    [
+      username,
+    ],
+    credentials,
+    "get",
+  );
+  expect(outcome.result).toBe(true);
+  expect(outcome.requests).toEqual([
+    [
+      "username",
+    ],
+  ]);
+  expect(outcome.values).toEqual([
+    credentials.username,
+  ]);
+});
+
+test("a GET form cannot receive a code-only fill", async () => {
+  const outcome = await fill(
+    [
+      otp,
+    ],
+    credentials,
+    "get",
+  );
+  expect(outcome.result).toBe(false);
+  expect(outcome.requests).toEqual([]);
+  expect(outcome.values).toEqual([
+    "",
+  ]);
 });
 
 test("generic hidden text is ignored on either side of the password", async () => {

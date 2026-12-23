@@ -34,6 +34,7 @@ type FillOptions = {
   offscreen?: boolean;
   react?: boolean;
   onInput?: boolean;
+  unsafeOn?: "credentials" | "input" | "change";
   mutation?:
     | "duplicate"
     | "replace"
@@ -1503,6 +1504,7 @@ for (const build of [
     "return",
     "select",
     "replace",
+    "get",
   ] as const) {
     test(`${build} shortcut retains the original inputs for ${command}`, async ({
       page,
@@ -1510,7 +1512,7 @@ for (const build of [
       await page.route(url, (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: `<!doctype html><form>${login}<input autocomplete="one-time-code"><button>Submit</button></form>`,
+          body: `<!doctype html><form method="${command === "get" ? "get" : "post"}">${login}<input autocomplete="one-time-code"><button>Submit</button></form>`,
         }),
       );
       await page.goto(url);
@@ -1563,12 +1565,12 @@ for (const build of [
       const inputs = page.locator("input");
       // ambiguous exercises popup selection with an intact or replaced input.
       const ambiguous = command === "select" || command === "replace";
-      // fills excludes cancelled operations and those awaiting user selection.
+      // fills identifies operations that can write to the original inputs.
       const fills = !ambiguous && command !== "return";
-      // field selects automatic detection for the account selection scenarios.
+      // field selects the credential requested by the shortcut.
       const field = ambiguous
         ? "login"
-        : command === "return"
+        : command === "return" || command === "get"
           ? "password"
           : command;
       // fields lists only the credentials required by the captured inputs.
@@ -1582,6 +1584,12 @@ for (const build of [
         .nth(field === "login" ? 0 : Object.keys(values).indexOf(field))
         .focus();
       api.commands.onCommand.emit(`fill-${field}`, tab);
+      if (command === "get") {
+        expect(await completed.promise).toBe(false);
+        expect(port.sent).toHaveLength(1);
+        await expect(inputs.nth(1)).toHaveValue("");
+        return;
+      }
       await expect.poll(() => port.sent[1]?.action).toBe("login.search");
       if (command === "replace") {
         await inputs
@@ -1676,7 +1684,7 @@ for (const build of [
         async ({ html, opts, values }) => {
           document.body.innerHTML = opts.fullPage
             ? html
-            : `<form id="login">${html}</form>`;
+            : `<form id="login" method="post">${html}</form>`;
           const form = document.querySelector("form");
           // inputs retains the original nodes so replacements cannot hide a write.
           const inputs = [
@@ -1720,9 +1728,16 @@ for (const build of [
             events.push("input");
             if (opts.react) last.replaceWith(last.cloneNode());
             if (opts.onInput) mutateTarget();
+            if (opts.unsafeOn === "input") form?.setAttribute("method", "get");
           };
           // onchange records whether the fill reached the second event for a field.
-          document.onchange = () => events.push("change");
+          document.onchange = () => {
+            events.push("change");
+            if (opts.unsafeOn === "change")
+              document
+                .querySelector("button")
+                ?.setAttribute("formmethod", "get");
+          };
           const listeners = new Set<StartListener>();
           const id = crypto.randomUUID();
           Object.assign(window, {
@@ -1753,6 +1768,8 @@ for (const build of [
                     throw Error();
                   fields = message.fields;
                   if (!opts.onInput) mutateTarget();
+                  if (opts.unsafeOn === "credentials")
+                    form?.removeAttribute("method");
                   if (opts.changeFocus) {
                     document.querySelector<HTMLElement>("#other")?.focus();
                     if (opts.changeFocus === "return") last.focus();
@@ -2040,10 +2057,10 @@ for (const build of [
       '<input autocomplete="  section-a  username "><input type=password autocomplete="  section-b   current-password ">',
       `${login}</form><input type=image form=login formaction="https://other.example/">`,
       `<input>${login}`,
-      `${login}</form><form>${login}`,
+      `${login}</form><form method="post">${login}`,
       `${login}<button formaction="https://other.example/">Submit</button>`,
-      `</form><form action="http://accounts.example/">${login}`,
-      `</form><form action="https://sub.accounts.example/">${login}`,
+      `</form><form method="post" action="http://accounts.example/">${login}`,
+      `</form><form method="post" action="https://sub.accounts.example/">${login}`,
       ...[
         "hidden autocomplete=username",
         "disabled",
@@ -2062,6 +2079,74 @@ for (const build of [
       expect(result.requests, html).toBe(0);
       expect(result.events).toStrictEqual([]);
     }
+    for (const html of [
+      `${login}<button>Continue</button><button formmethod=GeT>Search</button>`,
+      `${login}<input type=submit formmethod="">`,
+      `${login}<button formmethod=put>Continue</button>`,
+      `${login}</form><input type=image form=login formmethod=get>`,
+    ]) {
+      const result = await run(html);
+      expect(result.status, html).toBe(false);
+      expect(result.requests).toBe(0);
+      expect(result.events).toEqual([]);
+      expect(result.original.slice(0, 2)).toEqual([
+        "",
+        "",
+      ]);
+    }
+
+    const dialog = await run(
+      `<dialog open><form method=DiAlOg>${login}<button>Continue</button></form></dialog>`,
+      {
+        fullPage: true,
+      },
+    );
+    expect(dialog.status).toBe(true);
+    expect(dialog.current).toEqual([
+      values.username,
+      values.password,
+    ]);
+
+    const namedControls = await run(
+      `<form method=PoSt>${login}<input type=hidden name=method><input type=hidden name=getAttribute><input type=hidden name=ownerDocument><button type=button formmethod=get>Other</button><button formmethod=DiAlOg>Continue</button></form><form><button formmethod=get>Unrelated</button></form>`,
+      {
+        fullPage: true,
+      },
+    );
+    expect(namedControls.status).toBe(true);
+    expect(namedControls.current.slice(0, 2)).toEqual([
+      values.username,
+      values.password,
+    ]);
+
+    for (const unsafeOn of [
+      "credentials",
+      "input",
+      "change",
+    ] as const) {
+      const result = await run(`${login}<button>Continue</button>`, {
+        unsafeOn,
+      });
+      expect(result.status, unsafeOn).toBe(false);
+      expect(result.requests).toBe(1);
+      expect(result.events).toEqual(
+        unsafeOn === "credentials"
+          ? []
+          : unsafeOn === "input"
+            ? [
+                "input",
+              ]
+            : [
+                "input",
+                "change",
+              ],
+      );
+      expect(result.current).toEqual([
+        unsafeOn === "credentials" ? "" : values.username,
+        "",
+      ]);
+    }
+
     for (const mutation of [
       "expire",
       "duplicate",
@@ -2242,6 +2327,41 @@ for (const build of [
       values.password,
     ]);
 
+    for (const field of [
+      "password",
+      "totp",
+    ] as const) {
+      for (const method of [
+        "post",
+        "get",
+      ]) {
+        const result = await run(
+          `<form method="${method}"><input id="chosen"><button>Continue</button></form>`,
+          {
+            fullPage: true,
+            field,
+            focus: "#chosen",
+          },
+        );
+        expect(result.status, `${field} in ${method}`).toBe(method === "post");
+        expect(result.requests).toBe(method === "post" ? 1 : 0);
+        expect(result.current).toEqual([
+          method === "post" ? values[field] : "",
+        ]);
+      }
+    }
+    const unsafeFocused = await run('<input id="chosen">', {
+      field: "totp",
+      focus: "#chosen",
+      unsafeOn: "credentials",
+    });
+    expect(unsafeFocused.status).toBe(false);
+    expect(unsafeFocused.requests).toBe(1);
+    expect(unsafeFocused.events).toEqual([]);
+    expect(unsafeFocused.current).toEqual([
+      "",
+    ]);
+
     for (const html of [
       '<input id="other">',
       '<textarea id="chosen"></textarea><input id="other">',
@@ -2353,7 +2473,7 @@ test("only a live matching instance can consume a start once", async ({
   await page.route(url, (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: "<form><input type=password></form>",
+      body: "<form method=post><input type=password></form>",
     }),
   );
   await page.goto(url);
