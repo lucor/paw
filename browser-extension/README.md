@@ -31,10 +31,15 @@ Fill login also supports pages that manage sign-in without an HTML form.
 On those pages a username needs an explicit `autocomplete="username"` hint
 when filling it alongside a password or one-time code.
 Paw checks that recognized credential fields share the same form association.
-For both Fill login and focused Fill, the saved login must match the page's
-exact HTTPS origin. An HTML form may submit to another origin over HTTPS.
-Paw checks the form's action and its associated overrides, and requires POST
-or dialog for forms receiving a password or one-time code.
+For both Fill login and focused Fill, Paw trusts the original HTTPS document
+only when its origin exactly matches the saved login. Form actions and their
+overrides must use HTTPS and may point to another origin.
+
+To reduce the risk of placing credentials in URLs, Paw refuses to fill a
+password or one-time code if the form or any associated submit button
+explicitly declares GET. Username-only fills are exempt. Paw allows missing,
+empty or unrecognized methods even though browsers may default to GET.
+Paw never submits the form and cannot guarantee how the site sends credentials.
 
 Fill login compares an existing username with the selected login without
 changing the input. The username must match exactly, and the original input

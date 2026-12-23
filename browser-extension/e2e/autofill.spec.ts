@@ -2996,7 +2996,7 @@ for (const build of [
                   fields = message.fields;
                   if (!opts.onInput) mutateTarget();
                   if (opts.unsafeOn === "credentials")
-                    form?.removeAttribute("method");
+                    form?.setAttribute("method", "GeT");
                   if (opts.changeFocus) {
                     document.querySelector<HTMLElement>("#other")?.focus();
                     if (opts.changeFocus === "return") last.focus();
@@ -3890,9 +3890,7 @@ for (const build of [
     ]);
     expect(differentFallback.events).toEqual([]);
     for (const html of [
-      `${login}<button>Continue</button><button formmethod=GeT>Search</button>`,
-      `${login}<input type=submit formmethod="">`,
-      `${login}<button formmethod=put>Continue</button>`,
+      `${login}<button formmethod=post>Continue</button><button formmethod=GeT>Search</button>`,
       `${login}</form><input type=image form=login formmethod=get>`,
     ]) {
       const result = await run(html);
@@ -3904,6 +3902,66 @@ for (const build of [
         "",
       ]);
     }
+
+    for (const html of [
+      `${login}<input type=submit formmethod="">`,
+      `${login}<button formmethod=put>Continue</button>`,
+      `${login}<button formmethod=" get ">Continue</button>`,
+    ]) {
+      const result = await run(html);
+      expect(result.status, html).toBe("filled");
+      expect(result.fields).toEqual([
+        "username",
+        "password",
+      ]);
+    }
+
+    // explicitGet applies to the form even when its button declares POST.
+    const explicitGet = await run(
+      `<form method=GET>${login}<button formmethod=post>Continue</button></form>`,
+      {
+        fullPage: true,
+      },
+    );
+    expect(explicitGet.status).toBe("unsafe");
+    expect(explicitGet.requests).toBe(0);
+
+    const usernameOnly = await run(
+      "<form method=get><input autocomplete=username><button formmethod=get>Continue</button></form>",
+      {
+        fullPage: true,
+      },
+    );
+    expect(usernameOnly.status).toBe("filled");
+    expect(usernameOnly.fields).toEqual([
+      "username",
+    ]);
+
+    // implicitMethod models a password step managed by the page without a declared method.
+    const implicitMethod = await run(
+      `<form><input type=email disabled style=display:none value="${values.username}"><input type=password></form>`,
+      {
+        fullPage: true,
+      },
+    );
+    expect(implicitMethod.status).toBe("filled");
+    expect(implicitMethod.requests).toBe(1);
+    expect(implicitMethod.fields).toEqual([
+      "username",
+      "password",
+    ]);
+    expect(implicitMethod.current).toEqual([
+      values.username,
+      values.password,
+    ]);
+    expect(implicitMethod.events).toEqual([
+      "input",
+      "change",
+    ]);
+    expect(implicitMethod.eventTargets).toEqual([
+      1,
+      1,
+    ]);
 
     const dialog = await run(
       `<dialog open><form method=DiAlOg>${login}<button>Continue</button></form></dialog>`,
@@ -4166,24 +4224,57 @@ for (const build of [
       "password",
       "totp",
     ] as const) {
-      for (const method of [
-        "post",
-        "get",
-      ]) {
+      for (const [attributes, override, allowed] of [
+        [
+          "",
+          "",
+          true,
+        ],
+        [
+          'method=""',
+          'formmethod=""',
+          true,
+        ],
+        [
+          "method=post",
+          "",
+          true,
+        ],
+        [
+          "method=dialog",
+          "formmethod=put",
+          true,
+        ],
+        [
+          "method=put",
+          "formmethod=post",
+          true,
+        ],
+        [
+          "method=GeT",
+          "formmethod=post",
+          false,
+        ],
+        [
+          "method=post",
+          "formmethod=gEt",
+          false,
+        ],
+      ] as const) {
         const result = await run(
-          `<form method="${method}"><input id="chosen"><button>Continue</button></form>`,
+          `<form ${attributes}><input id="chosen"><button ${override}>Continue</button></form>`,
           {
             fullPage: true,
             field,
             focus: "#chosen",
           },
         );
-        expect(result.status, `${field} in ${method}`).toBe(
-          method === "post" ? "filled" : "unsafe",
+        expect(result.status, `${field} in ${attributes} ${override}`).toBe(
+          allowed ? "filled" : "unsafe",
         );
-        expect(result.requests).toBe(method === "post" ? 1 : 0);
+        expect(result.requests).toBe(allowed ? 1 : 0);
         expect(result.current).toEqual([
-          method === "post" ? values[field] : "",
+          allowed ? values[field] : "",
         ]);
       }
     }

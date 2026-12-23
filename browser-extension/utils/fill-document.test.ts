@@ -487,10 +487,6 @@ test("single-field steps request only the matching credential", async () => {
 test.each([
   "get",
   "GeT",
-  null,
-  "",
-  "put",
-  "post ",
 ])(
   "automatic fill rejects the whole plan for form method %p",
   async (method) => {
@@ -514,6 +510,38 @@ test.each([
     ]);
   },
 );
+
+test("automatic fill allows password and code writes without an explicit GET", async () => {
+  for (const method of [
+    null,
+    "",
+    "post",
+    "DiAlOg",
+    "put",
+    "post ",
+    " get ",
+  ]) {
+    const outcome = await fill(
+      [
+        current,
+        otp,
+      ],
+      credentials,
+      method,
+    );
+    expect(outcome.result).toBe(true);
+    expect(outcome.requests).toEqual([
+      [
+        "password",
+        "totp",
+      ],
+    ]);
+    expect(outcome.values).toEqual([
+      credentials.password,
+      credentials.totp,
+    ]);
+  }
+});
 
 test("a GET form can receive a username-only fill", async () => {
   const outcome = await fill(

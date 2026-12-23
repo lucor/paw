@@ -268,9 +268,8 @@ function submissionDestinations(
 }
 
 /**
- * hasSafeMethods reports whether the form's methods permit filling the targets.
- * The form method applies when submitting without a submitter or with a
- * submitter that omits formmethod. Each associated override must also be safe.
+ * hasSafeMethods blocks password and code writes if the form or any associated
+ * submitter explicitly declares GET, which can put credentials in the URL.
  */
 function hasSafeMethods(
   { originalDocument }: FillContext,
@@ -296,10 +295,12 @@ function hasSafeMethods(
   return true;
 }
 
-// isSafeMethod allows POST and dialog. Missing form methods and invalid values default to GET.
+/**
+ * isSafeMethod checks the declared attribute. Missing or invalid methods can
+ * default to GET, but Paw never submits the form or predicts how scripts send it.
+ */
 function isSafeMethod(attribute: string | null) {
-  const method = attribute?.toLowerCase();
-  return method === "post" || method === "dialog";
+  return attribute?.toLowerCase() !== "get";
 }
 
 /**
