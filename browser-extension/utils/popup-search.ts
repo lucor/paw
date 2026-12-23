@@ -194,7 +194,9 @@ export function searchEmptyMessage(
 export function searchFailureMessage(code: string): string {
   switch (code) {
     case "request_in_progress":
-      return "Paw is busy with another request. Try again in a moment.";
+      return "Another action is in progress. Try again.";
+    case "application_busy":
+      return "Paw is busy. Try again.";
     case "timeout":
     case "request_timeout":
       return "Paw did not respond in time. Try the search again.";

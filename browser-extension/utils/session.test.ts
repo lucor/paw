@@ -401,10 +401,13 @@ describe("credential copy", () => {
     await auth;
     const first = session.search({});
     const copy = session.copy(params);
-    expect(await session.copy(params)).toEqual({
-      kind: "failure",
-      code: "request_in_progress",
-    });
+    const writeText = jest.fn();
+    expect(
+      await finishCopy(request, await session.copy(params), {
+        writeText,
+      }),
+    ).toBe("Another action is in progress. Try again.");
+    expect(writeText).not.toHaveBeenCalled();
     expect(port.sent).toHaveLength(2);
     port.receive(empty);
     expect((await first).kind).toBe("success");
@@ -418,7 +421,6 @@ describe("credential copy", () => {
         password: "  synthetic\n!",
       },
     });
-    const writeText = jest.fn();
     expect(
       await finishCopy(request, await copy, {
         writeText,

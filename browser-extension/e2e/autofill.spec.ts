@@ -82,6 +82,10 @@ declare global {
       fillError?: "malformed" | "rejected";
       success?: boolean;
       copied?: string;
+      pauseCopy?: boolean;
+      resumeCopy?: () => void;
+      copyFailure?: "request_in_progress" | "login_unavailable";
+      vaultFailure?: "request_in_progress";
       truncated?: boolean;
       lockedVaultIDs: string[];
       unlockedVaultIDs: string[];
@@ -403,7 +407,7 @@ async function openProductionPopup(
                   }
                 : {
                     kind: "failure",
-                    code: "application_busy",
+                    code: window.popupState.vaultFailure ?? "application_busy",
                   };
             }
             if (message.type === "session.status")
@@ -535,6 +539,17 @@ async function openProductionPopup(
               return window.popupState.success === true;
             }
             if (message.type === "login.copy") {
+              if (window.popupState.pauseCopy) {
+                await new Promise<void>((resolve) => {
+                  window.popupState.resumeCopy = resolve;
+                });
+              }
+              if (window.popupState.copyFailure) {
+                return {
+                  kind: "failure",
+                  code: window.popupState.copyFailure,
+                };
+              }
               const { fields, item_id } = message.params;
               if (item_id === "j" && fields[0] === "password") {
                 return {
@@ -693,6 +708,14 @@ test("production popup lists vault lock states and preserves an unlocked selecti
       vault_id: "work",
     },
   });
+  await page.evaluate(() => {
+    window.popupState.vaultFailure = "request_in_progress";
+  });
+  await selector.click();
+  await workOption.click();
+  await expect(page.locator("#copy-feedback")).toHaveText(
+    "Another action is in progress. Try again.",
+  );
   await refresh(
     both,
     [
@@ -1160,6 +1183,63 @@ test("production popup distinguishes lost authorization from broken fill replies
   }
 });
 
+test("production popup aligns login actions with keyboard order", async ({
+  page,
+}) => {
+  await openProductionPopup(page);
+  const fill = page.getByRole("button", {
+    name: "Fill Match",
+  });
+  const website = page.getByRole("button", {
+    name: `Open website for Match: ${url}`,
+  });
+  const actions = page.getByRole("button", {
+    name: "Actions for Match",
+  });
+  const otherWebsite = page.getByRole("button", {
+    name: `Open website for Other: ${url}`,
+  });
+  const otherActions = page.getByRole("button", {
+    name: "Actions for Other",
+  });
+  await expect(actions).toBeVisible();
+  const fillBox = await fill.boundingBox();
+  const websiteBox = await website.boundingBox();
+  const actionsBox = await actions.boundingBox();
+  const otherWebsiteBox = await otherWebsite.boundingBox();
+  const otherActionsBox = await otherActions.boundingBox();
+  expect(fillBox).not.toBeNull();
+  expect(websiteBox).not.toBeNull();
+  expect(actionsBox).not.toBeNull();
+  expect(otherWebsiteBox).not.toBeNull();
+  expect(otherActionsBox).not.toBeNull();
+  if (
+    !fillBox ||
+    !websiteBox ||
+    !actionsBox ||
+    !otherWebsiteBox ||
+    !otherActionsBox
+  )
+    throw new Error("login actions are not visible");
+  expect(fillBox.x).toBeLessThan(websiteBox.x);
+  expect(websiteBox.x).toBeLessThan(actionsBox.x);
+  expect(otherWebsiteBox.x).toBeLessThan(otherActionsBox.x);
+  await fill.focus();
+  await page.keyboard.press("Tab");
+  await expect(website).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(actions).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(website).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(fill).toBeFocused();
+  await otherWebsite.focus();
+  await page.keyboard.press("Tab");
+  await expect(otherActions).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(otherWebsite).toBeFocused();
+});
+
 test("production popup offers explicit fill and copy actions for the selected login", async ({
   page,
 }) => {
@@ -1316,6 +1396,76 @@ test("production popup offers explicit fill and copy actions for the selected lo
     .toBe(true);
 });
 
+test("production popup replaces transient copy feedback and clears it on schedule", async ({
+  page,
+}) => {
+  const start = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({
+    time: start,
+  });
+  await openProductionPopup(page);
+  const action = page.locator(".login-actions").first();
+  await action.focus();
+  const feedback = page.locator("#copy-feedback");
+  await expect(feedback).toHaveAttribute("role", "status");
+  await expect(feedback).toHaveAttribute("aria-atomic", "true");
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+
+  await page.keyboard.press("Alt+u");
+  await expect(feedback).toHaveText("Username copied");
+  await page.clock.fastForward(1999);
+  await expect(feedback).toHaveText("Username copied");
+  await page.clock.fastForward(1);
+  await expect(feedback).toBeEmpty();
+
+  await page.keyboard.press("Alt+u");
+  await expect(feedback).toHaveText("Username copied");
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => {
+    window.popupState.pauseCopy = true;
+    window.popupState.copyFailure = "request_in_progress";
+  });
+  await page.keyboard.press("Alt+u");
+  await page.keyboard.press("Alt+u");
+  await expect(feedback).toHaveText("Copy in progress");
+  await page.evaluate(() => {
+    window.popupState.pauseCopy = false;
+    window.popupState.resumeCopy?.();
+  });
+  await expect(feedback).toHaveText(
+    "Another action is in progress. Try again.",
+  );
+  await page.clock.fastForward(2001);
+  await expect(feedback).toHaveText(
+    "Another action is in progress. Try again.",
+  );
+  await page.clock.fastForward(2998);
+  await expect(feedback).toHaveText(
+    "Another action is in progress. Try again.",
+  );
+  await page.clock.fastForward(1);
+  await expect(feedback).toBeEmpty();
+
+  const commandCount = await page.evaluate(() => {
+    window.popupState.copyFailure = "login_unavailable";
+    return window.popupState.commands.length;
+  });
+  await page.keyboard.press("Alt+u");
+  await expect(feedback).toHaveText("Credential unavailable");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await expect(page.locator(".login-actions")).toHaveCount(3);
+  expect(
+    await page.evaluate(
+      (offset) =>
+        window.popupState.commands.slice(offset).map(({ type }) => type),
+      commandCount,
+    ),
+  ).toEqual([
+    "login.copy",
+    "login.search",
+  ]);
+});
+
 test("production popup navigates and copies only from an explicitly focused login", async ({
   page,
 }) => {
@@ -1416,6 +1566,20 @@ test("production popup opens websites only for the selected login and requires a
   const actions = page.locator(".login-actions");
   const menu = page.getByRole("menu");
   await expect(actions).toHaveCount(3);
+  const noWebsite = page.getByRole("button", {
+    name: "Actions for Other",
+  });
+  const matchActions = page.getByRole("button", {
+    name: "Actions for Match",
+  });
+  await expect(noWebsite.locator("..").locator(".website-action")).toHaveCount(
+    0,
+  );
+  const noWebsiteBox = await noWebsite.boundingBox();
+  const matchActionsBox = await matchActions.boundingBox();
+  if (!noWebsiteBox || !matchActionsBox)
+    throw new Error("login actions are not visible");
+  expect(noWebsiteBox.x).toBeCloseTo(matchActionsBox.x, 0);
   await expect(search).toBeFocused();
   await page.keyboard.press("Alt+g");
   await page

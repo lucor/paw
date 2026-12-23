@@ -24,7 +24,9 @@ export async function finishCopy(
       case "credential_unavailable":
         return "Credential unavailable";
       case "request_in_progress":
-        return "Copy in progress";
+        return "Another action is in progress. Try again.";
+      case "application_busy":
+        return "Paw is busy. Try again.";
       case "authorization_required":
       case "browser_integration_unavailable":
         return "disconnected";

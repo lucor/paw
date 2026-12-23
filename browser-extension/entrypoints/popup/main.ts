@@ -436,7 +436,11 @@ async function openVault(id: string): Promise<void> {
         (outcome.code === "application_busy" ||
           outcome.code === "request_in_progress")
       ) {
-        notify("Paw is busy. Try again.");
+        notify(
+          outcome.code === "application_busy"
+            ? "Paw is busy. Try again."
+            : "Another action is in progress. Try again.",
+        );
         return;
       }
     }
@@ -453,12 +457,13 @@ async function openVault(id: string): Promise<void> {
   if (generation === lifecycle) notify("Could not open vault in Paw.");
 }
 
-function notify(message: string): void {
+// notify displays transient feedback, replacing any previous message.
+function notify(message: string, duration = 5000): void {
   window.clearTimeout(feedbackTimer);
   feedback.textContent = message;
   feedbackTimer = window.setTimeout(() => {
     feedback.textContent = "";
-  }, 1800);
+  }, duration);
 }
 
 const fieldLabels = {
@@ -527,7 +532,8 @@ async function copyField(
       notify("Credential unavailable");
       return;
     }
-    notify(status === "copied" ? `${fieldLabels[field]} copied` : status);
+    if (status === "copied") notify(`${fieldLabels[field]} copied`, 2000);
+    else notify(status);
   } catch {
     if (generation === lifecycle) renderCommunicationFailure();
   } finally {

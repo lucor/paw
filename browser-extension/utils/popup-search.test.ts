@@ -551,7 +551,12 @@ describe("popup search presentation", () => {
   });
 
   test("maps common recoverable failures to safe copy", () => {
-    expect(searchFailureMessage("request_in_progress")).toContain("busy");
+    expect(searchFailureMessage("request_in_progress")).toBe(
+      "Another action is in progress. Try again.",
+    );
+    expect(searchFailureMessage("application_busy")).toBe(
+      "Paw is busy. Try again.",
+    );
     expect(searchFailureMessage("request_timeout")).toContain("in time");
     expect(searchFailureMessage("invalid_request")).toContain("process");
     expect(searchFailureMessage("response_too_large")).toContain("Refine");
