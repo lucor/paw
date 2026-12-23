@@ -31,6 +31,7 @@ describe("popup session presentation", () => {
       ),
     ).toMatchObject({
       heading: "Confirm access in Paw",
+      detail: "Choose Allow or Deny in Paw.",
       showConnect: false,
       showCheckStatus: true,
       showDisconnect: false,
@@ -72,27 +73,31 @@ describe("popup session presentation", () => {
     ][] = [
       [
         "browser_integration_unavailable",
-        "integration is unavailable",
+        "Open Paw and try again. If it’s already open, check Browser integration in your vault settings.",
       ],
       [
         "no_eligible_unlocked_vault",
-        "Unlock an eligible vault",
+        "In Paw, unlock a vault with Browser integration enabled, then select Connect.",
       ],
       [
         "authorization_denied",
-        "Access was denied",
+        "Access denied. Select Connect to request access again.",
+      ],
+      [
+        "authorization_required",
+        "Your connection to Paw ended. Select Connect to continue.",
       ],
       [
         "authorization_cancelled",
-        "request was cancelled",
+        "The authorization request was cancelled. Connect again when you’re ready.",
       ],
       [
         "authorization_timeout",
-        "did not respond in time",
+        "Paw did not respond in time. Try connecting again.",
       ],
       [
         "application_busy",
-        "Paw is busy",
+        "Paw is busy. Wait a moment, then try again.",
       ],
     ];
     for (const [code, expected] of cases) {
@@ -106,7 +111,7 @@ describe("popup session presentation", () => {
         },
         false,
       );
-      expect(presentation.error).toContain(expected);
+      expect(presentation.error).toBe(expected);
       expect(presentation.showConnect).toBe(true);
     }
 
@@ -134,6 +139,25 @@ describe("popup session presentation", () => {
         false,
       ).error,
     ).toContain("connection to Paw closed");
+    for (const code of [
+      "connection_failed",
+      "send_failed",
+    ] as const) {
+      expect(
+        presentSessionState(
+          {
+            status: "disconnected",
+            failure: {
+              kind: "transport",
+              code,
+            },
+          },
+          false,
+        ).error,
+      ).toBe(
+        "Could not communicate with Paw. Make sure it’s open, then try again.",
+      );
+    }
   });
 
   test("uses a generic safe message for unknown failure codes", () => {

@@ -517,7 +517,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       })
       .click();
     await expect(popup.getByRole("alert")).toHaveText(
-      "Unlock an eligible vault in Paw, then try connecting again.",
+      "In Paw, unlock a vault with Browser integration enabled, then select Connect.",
     );
     markProgress("locked-vault-rejected");
     await expect.poll(pawHasFocus).toBe(true);
@@ -1153,6 +1153,9 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     ).toBeVisible();
     await expect.poll(pawHasFocus).toBe(true);
     markProgress("denial-dialog-visible");
+    await expect(popup.locator("#connection-detail")).toHaveText(
+      "Choose Allow or Deny in Paw.",
+    );
     activateAuthorizationButton("Deny");
     markProgress("deny-clicked");
     await expect(
@@ -1161,7 +1164,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       }),
     ).toBeVisible();
     await expect(popup.getByRole("alert")).toHaveText(
-      "Access was denied. Connect again and approve the request in Paw.",
+      "Access denied. Select Connect to request access again.",
     );
     markProgress("extension-denial-confirmed");
   } finally {

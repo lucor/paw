@@ -1164,7 +1164,7 @@ test("production popup distinguishes lost authorization from broken fill replies
   await page.locator(".login-fill").first().click();
   await expect(page.locator("#connect-button")).toBeVisible();
   await expect(page.locator("#connection-error")).toHaveText(
-    "Paw needs you to connect again before searching logins.",
+    "Your connection to Paw ended. Select Connect to continue.",
   );
   await expect(page.locator("#results")).toBeEmpty();
   for (const error of [
@@ -1179,6 +1179,17 @@ test("production popup distinguishes lost authorization from broken fill replies
     await expect(page.locator("#connection-heading")).toHaveText(
       "Connection status unavailable",
     );
+    await expect(page.locator("#connection-detail")).toHaveText(
+      "Select Check status to try again.",
+    );
+    await expect(page.locator("#connection-error")).toHaveText(
+      "Could not communicate with the Paw extension.",
+    );
+    await expect(
+      page.getByRole("button", {
+        name: "Check status",
+      }),
+    ).toBeVisible();
     await expect(page.locator("#results")).toBeEmpty();
   }
 });

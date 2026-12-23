@@ -175,14 +175,13 @@ function setCommandsDisabled(disabled: boolean): void {
   disconnectButton.disabled = disabled;
 }
 
+// renderCommunicationFailure leaves the popup ready to check connection status.
 function renderCommunicationFailure(): void {
   leaveAuthorizedView();
   connectionView.hidden = false;
   heading.textContent = "Connection status unavailable";
-  detail.textContent =
-    "Check your connection to Paw, then check the status again.";
-  connectionError.textContent =
-    "Could not communicate with the Paw extension background.";
+  detail.textContent = "Select Check status to try again.";
+  connectionError.textContent = "Could not communicate with the Paw extension.";
   connectionError.hidden = false;
   connectButton.hidden = true;
   checkButton.hidden = false;

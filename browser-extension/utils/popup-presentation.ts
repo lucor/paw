@@ -72,6 +72,7 @@ export function isPopupSessionState(
   );
 }
 
+// failureMessage maps session failure codes to safe recovery guidance.
 function failureMessage(
   failure:
     | NonNullable<PopupDisconnectedState["failure"]>
@@ -83,18 +84,18 @@ function failureMessage(
   if (failure.kind === "backend") {
     switch (failure.code) {
       case "browser_integration_unavailable":
-        return "Paw’s browser integration is unavailable. Check the integration setting in Paw, then try again.";
+        return "Open Paw and try again. If it’s already open, check Browser integration in your vault settings.";
       case "no_eligible_unlocked_vault":
-        return "Unlock an eligible vault in Paw, then try connecting again.";
+        return "In Paw, unlock a vault with Browser integration enabled, then select Connect.";
       case "authorization_denied":
-        return "Access was denied. Connect again and approve the request in Paw.";
+        return "Access denied. Select Connect to request access again.";
       case "authorization_cancelled":
         return "The authorization request was cancelled. Connect again when you’re ready.";
       case "authorization_timeout":
       case "request_timeout":
         return "Paw did not respond in time. Try connecting again.";
       case "authorization_required":
-        return "Paw needs you to connect again before searching logins.";
+        return "Your connection to Paw ended. Select Connect to continue.";
       case "application_busy":
         return "Paw is busy. Wait a moment, then try again.";
       default:
@@ -109,7 +110,7 @@ function failureMessage(
       return "The connection to Paw closed. Connect again to retry.";
     case "connection_failed":
     case "send_failed":
-      return "The native connection to Paw failed. Check Paw’s browser integration, then try again.";
+      return "Could not communicate with Paw. Make sure it’s open, then try again.";
     default:
       return "Paw could not complete the request. Try connecting again.";
   }
@@ -139,7 +140,7 @@ export function presentSessionState(
     case "authorizing":
       return {
         heading: "Confirm access in Paw",
-        detail: "Respond to the consent dialog in Paw to finish connecting.",
+        detail: "Choose Allow or Deny in Paw.",
         showConnect: false,
         showCheckStatus: !localCommandInFlight,
         showDisconnect: false,

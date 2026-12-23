@@ -250,10 +250,6 @@ button:disabled {
   outline-offset: -2px;
 }
 
-.login-fill {
-  padding: 0.375rem;
-}
-
 .login-row + .login-row {
   border-top: 1px solid var(--separator);
 }
