@@ -186,7 +186,7 @@ async function expectRequest(controls: Field[], ...fields: CredentialField[]) {
   expect(outcome.result).toBe(true);
 }
 
-test("only concealed passwords with an empty parsed purpose allow a username-only fill", async () => {
+test("concealed passwords without a purpose or with current-password allow a username-only fill", async () => {
   // identifier and auxiliary share the default autocomplete section.
   const identifier = {
     autocomplete: "username webauthn",
@@ -200,6 +200,8 @@ test("only concealed passwords with an empty parsed purpose allow a username-onl
     "",
     "on",
     "off",
+    "current-password",
+    "section-login CURRENT-PASSWORD webauthn",
   ]) {
     await expectRequest(
       [
@@ -213,7 +215,6 @@ test("only concealed passwords with an empty parsed purpose allow a username-onl
     );
   }
   for (const autocomplete of [
-    "current-password",
     "new-password",
     "current-password extra",
     "email",

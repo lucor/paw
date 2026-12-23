@@ -3180,6 +3180,28 @@ for (const build of [
       "change",
     ]);
 
+    // emailFirst keeps the password for a later step in the same form.
+    const emailFirst = await run(
+      '<input type=email autocomplete="email webauthn"><div aria-hidden=true style=display:none><input type=password autocomplete=current-password></div>',
+    );
+    expect(emailFirst.status).toBe("filled");
+    expect(emailFirst.requests).toBe(1);
+    expect(emailFirst.fields).toEqual([
+      "username",
+    ]);
+    expect(emailFirst.current).toEqual([
+      values.username,
+      "",
+    ]);
+    expect(emailFirst.events).toEqual([
+      "input",
+      "change",
+    ]);
+    expect(emailFirst.eventTargets).toEqual([
+      0,
+      0,
+    ]);
+
     // auxiliaryLogin includes unrelated controls and a concealed password.
     const auxiliaryLogin =
       '<input type=text autocomplete="username webauthn"><input type=hidden value=metadata><input value=other><input type=password hidden>';
@@ -3842,7 +3864,9 @@ for (const build of [
         "aria-hidden=true",
         "inert",
         "hidden style=display:block",
-        "hidden autocomplete=current-password",
+        "aria-hidden=true autocomplete=current-password",
+        "style=display:none autocomplete=current-password",
+        "hidden autocomplete=one-time-code",
         "hidden autocomplete=new-password",
         'hidden autocomplete="username current-password"',
       ].map(

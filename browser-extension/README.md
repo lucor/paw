@@ -31,6 +31,13 @@ Fill login also supports pages that manage sign-in without an HTML form.
 On those pages a username needs an explicit `autocomplete="username"` hint
 when filling it alongside a password or one-time code.
 Paw checks that recognized credential fields share the same form association.
+
+Some email-first pages include a password input for a later step. Fill login
+ignores it during detection only when it has no explicit autocomplete purpose
+or uses `current-password`, and it is both structurally concealed (by
+`hidden`, `inert` or `aria-hidden="true"`) and not visibly rendered.
+This lets Paw fill the email alone without relaxing checks on fields it writes.
+
 For both Fill login and focused Fill, Paw trusts the original HTTPS document
 only when its origin exactly matches the saved login. Form actions and their
 overrides must use HTTPS and may point to another origin.

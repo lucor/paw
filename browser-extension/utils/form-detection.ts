@@ -131,14 +131,15 @@ export function isRendered(input: HTMLInputElement) {
 }
 
 /**
- * isCredentialCandidate skips only unhinted passwords with both structural
- * and visual concealment. Invalid hints and unusable targets must still
- * participate in ambiguity and safety checks.
+ * isCredentialCandidate skips passwords reserved for a later step only
+ * when both structural and visual concealment agree. Other purposes and
+ * invalid hints still participate in ambiguity and safety checks.
  */
 function isCredentialCandidate(input: HTMLInputElement) {
   if (input.type === "password") {
+    const purpose = parseAutocomplete(input)?.purpose;
     return (
-      parseAutocomplete(input)?.purpose !== "" ||
+      (purpose !== "" && purpose !== "current-password") ||
       !input.closest(concealedSelector) ||
       isRendered(input)
     );
