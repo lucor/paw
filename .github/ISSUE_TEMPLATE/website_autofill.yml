@@ -1,0 +1,55 @@
+name: Website autofill issue
+description: Report a website where Paw cannot correctly fill login fields.
+labels: [unverified, autofill]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, personal information, sensitive URL parameters, or unredacted screenshots.
+        Report security vulnerabilities through the [security policy](https://lucor.dev/projects/#security).
+  - type: input
+    id: website
+    attributes:
+      label: Website URL
+      placeholder: https://example.com/login
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: Extension version
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: e.g. Firefox 140
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: e.g. macOS 15.2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: false
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional information
+    validations:
+      required: false

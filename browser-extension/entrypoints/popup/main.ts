@@ -791,7 +791,8 @@ function showFillFailure(code: FillFailure, manual = false) {
   const help = document.createElement("small");
   const report = document.createElement("a");
   report.textContent = "reporting a website issue";
-  report.href = "https://github.com/lucor/paw/issues/new/choose";
+  report.href =
+    "https://github.com/lucor/paw/issues/new?template=website_autofill.yml";
   report.target = "_blank";
   report.rel = "noopener noreferrer";
   help.append("Help us improve autofill by ", report, ".");

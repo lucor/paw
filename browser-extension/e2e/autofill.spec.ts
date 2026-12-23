@@ -1346,13 +1346,14 @@ test("website issue link sends only the fixed destination after explicit activat
   page,
   context,
 }) => {
-  const destination = "https://github.com/lucor/paw/issues/new/choose";
+  const destination =
+    "https://github.com/lucor/paw/issues/new?template=website_autofill.yml";
   const requests: string[] = [];
   await context.route("https://github.com/**", async (route) => {
     requests.push(route.request().url());
     expect(route.request().headers().referer).toBeUndefined();
     await route.fulfill({
-      body: "Issue chooser",
+      body: "Website autofill issue",
     });
   });
   await openProductionPopup(page);
