@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   buildFillParams,
   type FillCommand,
@@ -171,6 +171,159 @@ test("redemption checks the exact tab URL and sender origin independently of sen
       origin,
     ),
   ).toBe(false);
+});
+
+test("sender diagnostics include redacted comparisons only for URL mismatches", () => {
+  // target and sender use the same parameter names with different sensitive values.
+  const target = {
+    ...command,
+    url: `${origin}/login?step=target-secret#target-fragment`,
+  };
+  const sender = {
+    frameId: 0,
+    origin,
+    url: target.url,
+  };
+  const tab = {
+    ...tabDefaults,
+    id: command.tabId,
+    windowId: command.windowId,
+    active: true,
+    url: target.url,
+  };
+  const debug = spyOn(console, "debug").mockImplementation(() => {});
+  try {
+    expect(
+      isTargetDocument(
+        {
+          ...sender,
+          tab,
+        },
+        target,
+        origin,
+      ),
+    ).toBe(true);
+    expect(debug).not.toHaveBeenCalled();
+    expect(isTargetDocument(sender, target, origin)).toBe(false);
+    expect(
+      isTargetDocument(
+        {
+          ...sender,
+          tab,
+          frameId: 1,
+          url: "https://user:password@accounts.example:8443/login?step=sender-secret#sender-fragment",
+          origin: "null",
+          documentLifecycle: "cached",
+        },
+        target,
+        origin,
+      ),
+    ).toBe(false);
+    // redacted is identical for all three URLs despite the differing search and hash.
+    const redacted = {
+      origin,
+      pathname: "/login",
+      query_names: [
+        "step",
+      ],
+      has_fragment: true,
+    };
+    expect(debug.mock.calls).toEqual([
+      [
+        "[Paw Fill] sender_mismatch",
+        {
+          frame_match: true,
+          tab_id_match: false,
+          tab_active: false,
+          window_id_match: false,
+          tab_url_match: false,
+          sender_url_match: true,
+          origin_match: true,
+          document_lifecycle_valid: true,
+        },
+      ],
+      [
+        "[Paw Fill] sender_mismatch",
+        {
+          frame_match: false,
+          tab_id_match: true,
+          tab_active: true,
+          window_id_match: true,
+          tab_url_match: true,
+          sender_url_match: false,
+          origin_match: false,
+          document_lifecycle_valid: false,
+          urls: {
+            target: redacted,
+            sender: redacted,
+            tab: redacted,
+            matches: {
+              origin: true,
+              pathname: true,
+              search: false,
+              hash: false,
+            },
+          },
+        },
+      ],
+    ]);
+    expect(
+      isTargetDocument(
+        {
+          ...sender,
+          url: "malformed?token=private#fragment",
+        },
+        target,
+        origin,
+      ),
+    ).toBe(false);
+    expect(debug.mock.calls[2]?.[1]).toHaveProperty("urls", {
+      target: redacted,
+      sender: null,
+      tab: null,
+      matches: null,
+    });
+    debug.mockClear();
+    expect(
+      isTargetDocument(
+        {
+          ...sender,
+          tab,
+          url: `${origin}/login?step=target-secret#previous`,
+        },
+        target,
+        origin,
+      ),
+    ).toBe(true);
+    expect(debug.mock.calls).toEqual([
+      [
+        "[Paw Fill] sender_url_info",
+        {
+          frame_match: true,
+          tab_id_match: true,
+          tab_active: true,
+          window_id_match: true,
+          tab_url_match: true,
+          sender_url_match: false,
+          origin_match: true,
+          document_lifecycle_valid: true,
+          urls: {
+            target: redacted,
+            sender: redacted,
+            tab: redacted,
+            matches: {
+              origin: true,
+              pathname: true,
+              search: true,
+              hash: false,
+            },
+          },
+        },
+      ],
+    ]);
+  } finally {
+    debug.mockRestore();
+  }
 });
 
 test("native fill uses the bound login, canonical origin and only validated fields", () => {

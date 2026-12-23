@@ -786,6 +786,7 @@ function showFillFailure(code: FillFailure, manual = false) {
   };
   const busy = code === "application_busy" || code === "request_in_progress";
   notify(messages[code], busy ? "warning" : "error", !busy);
+  console.debug("[Paw Fill] feedback_rendered", code);
   if (code !== "unrecognized" && code !== "write_failed") return;
   const text = document.createElement("span");
   const help = document.createElement("small");
@@ -803,7 +804,11 @@ function showFillFailure(code: FillFailure, manual = false) {
 
 // fillLogin requests an explicit fill and closes the popup only after success.
 async function fillLogin(login: LoginSummary, field?: CredentialField) {
-  if (!pageTarget || !login.matches_origin) return;
+  if (!pageTarget || !login.matches_origin) {
+    console.debug("[Paw Fill] popup_target_unavailable");
+    return;
+  }
+  console.debug("[Paw Fill] popup_start", field ?? "login");
   clearFeedback();
   const generation = lifecycle;
   const outcome: unknown = await browser.runtime
@@ -819,9 +824,16 @@ async function fillLogin(login: LoginSummary, field?: CredentialField) {
         : {}),
     } satisfies FillCommand)
     .catch(() => undefined);
-  if (generation !== lifecycle) return;
-  if (outcome === "cancelled") return;
+  if (generation !== lifecycle) {
+    console.debug("[Paw Fill] feedback_lifecycle_changed");
+    return;
+  }
+  if (outcome === "cancelled") {
+    console.debug("[Paw Fill] feedback_cancelled");
+    return;
+  }
   if (outcome === "disconnected") {
+    console.debug("[Paw Fill] popup_disconnected");
     leaveAuthorizedView();
     await runCommand({
       type: "session.status",
@@ -833,6 +845,7 @@ async function fillLogin(login: LoginSummary, field?: CredentialField) {
     return;
   }
   if (!isFillFailure(outcome)) {
+    console.debug("[Paw Fill] popup_communication_failure");
     renderCommunicationFailure();
     return;
   }
@@ -1183,6 +1196,7 @@ async function runCommand(
         .catch(() => undefined);
     }
     while (statusInvalidated && state.status === "authorized") {
+      if (failure) console.debug("[Paw Fill] feedback_status_invalidated");
       failure = undefined;
       statusInvalidated = false;
       state = await sendCommand({
@@ -1192,6 +1206,8 @@ async function runCommand(
     renderSessionState(state, false);
     if (state.status === "authorized" && isFillFailure(failure))
       showFillFailure(failure);
+    else if (failure)
+      console.debug("[Paw Fill] feedback_unauthorized_or_invalid");
   } catch {
     renderCommunicationFailure();
   } finally {

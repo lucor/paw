@@ -19,6 +19,12 @@ import { REQUEST_TIMEOUT_MS } from "./native-messaging.ts";
 import { extractPageOrigin, originMatches } from "./popup-search.ts";
 import type { AuthorizationSession, FillGuard } from "./session.ts";
 
+// blockedCheck labels the first failed browser guard without repeating browser queries.
+function blockedCheck(code: string): false {
+  console.debug("[Paw Fill]", code);
+  return false;
+}
+
 // requestFailure keeps native errors separate from website failures.
 function requestFailure(code: string): FillFailure {
   switch (code) {
@@ -68,12 +74,18 @@ class FillOperation implements FillGuard {
 
   // live includes the original deadline even while showing connection guidance.
   live() {
-    return !this.cancelled && Date.now() < this.expires;
+    return (
+      !this.cancelled && (Date.now() < this.expires || blockedCheck("expired"))
+    );
   }
 
   // valid guards native requests and the final reply to the document.
   valid() {
-    return this.running && this.live() && !this.connection.aborted;
+    return (
+      (this.running || blockedCheck("ended")) &&
+      this.live() &&
+      (!this.connection.aborted || blockedCheck("disconnected"))
+    );
   }
 
   /**
@@ -112,9 +124,9 @@ class FillOperation implements FillGuard {
             frameId: 0,
           },
         );
-        if (valid !== true) return false;
+        if (valid !== true) return blockedCheck("preflight_rejected");
       } catch {
-        return false;
+        return blockedCheck("preflight_unreachable");
       }
     }
     return this.valid();
@@ -128,28 +140,31 @@ class FillOperation implements FillGuard {
         this.api.windows.get(this.target.windowId),
       ]);
       return (
-        (await this.hasWindowFocus(win)) &&
+        ((await this.hasWindowFocus(win)) || blockedCheck("window_focus")) &&
         this.live() &&
-        win.id === this.target.windowId &&
-        tab.active &&
-        tab.windowId === win.id &&
-        tab.id === this.target.tabId &&
-        tab.url === this.target.url &&
-        tab.status === "complete" &&
-        !tab.pendingUrl
+        (win.id === this.target.windowId || blockedCheck("window_identity")) &&
+        (tab.active || blockedCheck("inactive_tab")) &&
+        (tab.windowId === win.id || blockedCheck("tab_window")) &&
+        (tab.id === this.target.tabId || blockedCheck("tab_identity")) &&
+        (tab.url === this.target.url || blockedCheck("tab_url")) &&
+        (tab.status === "complete" || blockedCheck("tab_loading")) &&
+        (!tab.pendingUrl || blockedCheck("navigation_pending"))
       );
     } catch {
-      return false;
+      return blockedCheck("page_query_failed");
     }
   }
 
   // disconnect stops credential work while leaving browser cancellation guards active.
   private disconnect = () => {
+    console.debug("[Paw Fill] connection_aborted");
     this.stopped.resolve(false);
   };
 
   /** cancel ends the fill and releases anyone waiting for its result. */
-  private cancel = () => {
+  private cancel = (reason = "timeout") => {
+    if (!this.cancelled && reason !== "dispose")
+      console.debug("[Paw Fill] cancel", reason);
     this.cancelled = true;
     this.stopped.resolve(false);
   };
@@ -160,12 +175,12 @@ class FillOperation implements FillGuard {
     windowId,
   }: Browser.tabs.OnActivatedInfo) => {
     if (windowId === this.target.windowId && tabId !== this.target.tabId)
-      this.cancel();
+      this.cancel("tab_switch");
   };
 
   /** onWindowFocusChanged cancels when focus leaves the target window. */
   private onWindowFocusChanged = (id: number) => {
-    if (id !== this.target.windowId) this.cancel();
+    if (id !== this.target.windowId) this.cancel("window_focus");
   };
 
   /** onTabUpdated cancels on reload because the document can change at the same URL. */
@@ -174,12 +189,12 @@ class FillOperation implements FillGuard {
       id === this.target.tabId &&
       (change.status === "loading" || change.url !== undefined)
     )
-      this.cancel();
+      this.cancel("navigation");
   };
 
   /** onTabRemoved cancels when the target tab closes or leaves its window. */
   private onTabRemoved = (id: number) => {
-    if (id === this.target.tabId) this.cancel();
+    if (id === this.target.tabId) this.cancel("tab_removed_or_detached");
   };
 
   // resolveLogin requires one confirmed match or opens a fresh search in the verified window.
@@ -191,13 +206,22 @@ class FillOperation implements FillGuard {
     const outcome = await session.search({
       url: this.origin,
     });
-    if (!this.valid() || session.connection !== this.connection) return;
+    if (!this.valid() || session.connection !== this.connection) {
+      console.debug("[Paw Fill] search_stale");
+      return;
+    }
     if (outcome.kind !== "success") {
+      console.debug("[Paw Fill] search", outcome.kind);
       if (outcome.kind === "failure")
         this.denial = requestFailure(outcome.code);
       return;
     }
     const { matches, mayBeIncomplete } = originMatches(outcome.result);
+    console.debug(
+      "[Paw Fill] matches_incomplete",
+      matches.length,
+      mayBeIncomplete,
+    );
     if (matches.length !== 1 || mayBeIncomplete) {
       // The popup starts fresh. Never resume this operation after selection.
       if (
@@ -206,18 +230,28 @@ class FillOperation implements FillGuard {
         session.connection === this.connection
       ) {
         this.denial = "selection";
-        await this.api.action.openPopup({
-          windowId: target.windowId,
-        });
-      }
+        console.debug("[Paw Fill] selection_open");
+        try {
+          await this.api.action.openPopup({
+            windowId: target.windowId,
+          });
+        } catch (error) {
+          console.debug("[Paw Fill] selection_open_failed");
+          throw error;
+        }
+        console.debug("[Paw Fill] selection_open_resolved");
+      } else console.debug("[Paw Fill] selection_stale");
       return;
     }
+    console.debug("[Paw Fill] direct");
     const [login] = matches;
     if (!login?.urls.some((url) => extractPageOrigin(url) === this.origin)) {
+      console.debug("[Paw Fill] origin_mismatch");
       this.denial = "failed";
       return;
     }
     if (!login.has_totp && Array.isArray(fields) && fields.includes("totp")) {
+      console.debug("[Paw Fill] totp_unavailable");
       this.denial = "credential_unavailable";
       return;
     }
@@ -241,28 +275,36 @@ class FillOperation implements FillGuard {
       this.consumed ||
       message.id !== this.id
     )
-      return false;
+      return blockedCheck("invalid_redemption");
     if (!isTargetDocument(sender, this.target, this.origin)) return false;
 
     let target = this.target;
     if (target.type === "shortcut") {
       this.consumed = true;
       const selected = await this.resolveLogin(target, session, message.fields);
-      if (!selected || !this.valid() || session.connection !== this.connection)
+      if (
+        !selected ||
+        !this.valid() ||
+        session.connection !== this.connection
+      ) {
+        if (selected) console.debug("[Paw Fill] selected_login_stale");
         return false;
+      }
       target = selected;
     }
     const params = buildFillParams(target, this.origin, message.fields);
-    if (!params) return false;
+    if (!params) return blockedCheck("invalid_fields");
     this.consumed = true;
 
     // Stop the document from waiting as soon as the fill is cancelled.
     // Paw's connection still waits for the reply or timeout before sending the next request.
+    console.debug("[Paw Fill] credential_request");
     const outcome = await Promise.race([
       session.fill(params, this),
       this.stopped.promise,
     ]);
-    if (outcome === false) return false;
+    if (outcome === false) return blockedCheck("request_stopped");
+    console.debug("[Paw Fill] credential_response", outcome.kind);
     if (outcome.kind === "failure") this.denial = requestFailure(outcome.code);
     if (outcome.kind !== "success") return false;
     // The operation may expire or lose authorization during the browser query.
@@ -272,13 +314,15 @@ class FillOperation implements FillGuard {
       !this.valid() ||
       session.connection !== this.connection
     )
-      return false;
+      return blockedCheck("delivery_stale");
+    console.debug("[Paw Fill] delivery_valid");
     this.delivered = true;
     return outcome.result;
   }
 
   // reject stops unexpected redemption errors from being mistaken for a page failure.
   reject() {
+    console.debug("[Paw Fill] redemption_exception");
     if (this.denial !== "selection") this.denial = "failed";
     return false as const;
   }
@@ -295,7 +339,10 @@ class FillOperation implements FillGuard {
     tabs.onUpdated.addListener(this.onTabUpdated);
     tabs.onRemoved.addListener(this.onTabRemoved);
     tabs.onDetached.addListener(this.onTabRemoved);
-    if (blocked) return blocked;
+    if (blocked) {
+      console.debug("[Paw Fill] blocked", blocked);
+      return blocked;
+    }
     this.running = true;
     try {
       const result = await Promise.race([
@@ -307,6 +354,7 @@ class FillOperation implements FillGuard {
       if (this.connection.aborted) return "disconnected";
       return result || "cancelled";
     } catch {
+      console.debug("[Paw Fill] injection_or_message_failed");
       if (this.denial === "selection") return "selection";
       return this.delivered ? "partial" : "failed";
     } finally {
@@ -319,7 +367,7 @@ class FillOperation implements FillGuard {
   // dispose releases all guards once the caller finishes handling the result.
   dispose() {
     const { tabs, windows } = this.api;
-    this.cancel();
+    this.cancel("dispose");
     clearTimeout(this.timer);
     this.connection.removeEventListener("abort", this.disconnect);
     tabs.onActivated.removeListener(this.onTabActivated);
@@ -355,9 +403,12 @@ class FillOperation implements FillGuard {
       results.length !== 1 ||
       results[0]?.frameId !== 0 ||
       !isFillId(instanceId)
-    )
+    ) {
+      console.debug("[Paw Fill] invalid_injection");
       return "failed";
+    }
     if (!(await this.verifyTarget()) || !this.valid()) return "cancelled";
+    console.debug("[Paw Fill] injected");
     this.started = true;
     const field =
       this.target.type === "login.fill" ? this.target.field : undefined;
@@ -424,14 +475,20 @@ export class Autofill {
       !tab.url ||
       tab.pendingUrl ||
       tab.status !== "complete"
-    )
+    ) {
+      if (command === "fill-login")
+        console.debug("[Paw Fill] shortcut_tab_unavailable");
       return;
+    }
     void this.start({
       type: "shortcut",
       tabId: tab.id,
       windowId: tab.windowId,
       url: tab.url,
-    }).catch(() => false);
+    }).catch(() => {
+      console.debug("[Paw Fill] shortcut_exception");
+      return false;
+    });
   };
 
   // onMessage limits Fill commands and one-time feedback to the popup and redemption to the target document.
@@ -446,26 +503,33 @@ export class Autofill {
       // Even an unrelated popup consumes the slot so it cannot reappear later.
       const failure = this.pending;
       this.pending = undefined;
-      respond(
+      const feedback =
         failure &&
-          Date.now() < failure.expires &&
-          failure.connection === this.session.connection &&
-          failure.target.tabId === message.tabId &&
-          failure.target.windowId === message.windowId &&
-          failure.target.url === message.url
+        (Date.now() < failure.expires || blockedCheck("feedback_expired")) &&
+        (failure.connection === this.session.connection ||
+          blockedCheck("feedback_connection")) &&
+        (failure.target.tabId === message.tabId ||
+          blockedCheck("feedback_tab")) &&
+        (failure.target.windowId === message.windowId ||
+          blockedCheck("feedback_window")) &&
+        (failure.target.url === message.url || blockedCheck("feedback_url"))
           ? failure.code
-          : false,
-      );
+          : false;
+      if (feedback) console.debug("[Paw Fill] feedback_forwarded");
+      respond(feedback);
       return;
     }
     if (isFillCommand(message)) {
       if (sender.url !== this.api.runtime.getURL("/popup.html")) return;
       // The popup receives only completion status and may close at any point.
       void this.start(message)
-        .catch((): FillFailure => "failed")
+        .catch((): FillFailure => {
+          console.debug("[Paw Fill] popup_operation_failed");
+          return "failed";
+        })
         .then(respond)
         .catch(() => {
-          // The popup may have closed while the operation was running.
+          console.debug("[Paw Fill] popup_reply_failed");
         });
       return true;
     }
@@ -483,7 +547,7 @@ export class Autofill {
         respond(operation?.valid() ? credentials : false);
       })
       .catch(() => {
-        // The tab may have left the page that asked for credentials.
+        console.debug("[Paw Fill] document_reply_failed");
       });
     return true;
   };
@@ -493,9 +557,23 @@ export class Autofill {
     target: FillCommand | ShortcutTarget,
   ): Promise<FillOutcome> {
     this.pending = undefined;
+    console.debug(
+      "[Paw Fill] start",
+      target.type === "shortcut"
+        ? "shortcut"
+        : target.field === undefined
+          ? "popup_login"
+          : "popup_focused",
+    );
     const origin = extractPageOrigin(target.url);
-    if (!origin) return "cancelled";
-    if (this.current) return "request_in_progress";
+    if (!origin) {
+      console.debug("[Paw Fill] cancel_invalid_origin");
+      return "cancelled";
+    }
+    if (this.current) {
+      console.debug("[Paw Fill] request_in_progress");
+      return "request_in_progress";
+    }
     const connection = this.session.beginFill();
     const active = this.session.connection;
     // An aborted signal makes a disconnected operation ineligible for any credentials.
@@ -514,22 +592,30 @@ export class Autofill {
             ? "request_in_progress"
             : "disconnected",
       );
+      console.debug("[Paw Fill] outcome", outcome);
       if (
         target.type === "shortcut" &&
         outcome !== "filled" &&
         outcome !== "selection" &&
         outcome !== "cancelled"
       ) {
-        if (!(await operation.verifyPage()) || !operation.live())
+        if (!(await operation.verifyPage()) || !operation.live()) {
+          console.debug("[Paw Fill] feedback_stale_page");
           return "cancelled";
+        }
         if (outcome === "disconnected") {
-          if (this.session.connection) return "cancelled";
+          if (this.session.connection) {
+            console.debug("[Paw Fill] feedback_reconnected");
+            return "cancelled";
+          }
         } else {
           if (
             operation.connection.aborted ||
             operation.connection !== this.session.connection
-          )
+          ) {
+            console.debug("[Paw Fill] feedback_stale_connection");
             return "cancelled";
+          }
           this.pending = {
             code: outcome,
             target,
@@ -541,10 +627,13 @@ export class Autofill {
           await this.api.action.openPopup({
             windowId: target.windowId,
           });
+          console.debug("[Paw Fill] feedback_popup_resolved");
         } catch {
+          console.debug("[Paw Fill] feedback_popup_failed");
           this.pending = undefined;
         }
-      }
+      } else if (target.type === "shortcut")
+        console.debug("[Paw Fill] no_failure_feedback", outcome);
       return outcome;
     } finally {
       operation.dispose();

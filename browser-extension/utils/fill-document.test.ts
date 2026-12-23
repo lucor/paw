@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
 import { fillFields } from "./field-filling.ts";
 import { detectLoginForm } from "./form-detection.ts";
@@ -185,6 +185,47 @@ async function expectRequest(controls: Field[], ...fields: CredentialField[]) {
   ]);
   expect(outcome.result).toBe(true);
 }
+
+test("fill diagnostics report fixed codes and roles without credential values", async () => {
+  const debug = spyOn(console, "debug").mockImplementation(() => {});
+  try {
+    await expectRequest(
+      [
+        current,
+      ],
+      "password",
+    );
+    await fill(
+      [
+        {
+          ...current,
+          maxLength: 1,
+        },
+      ],
+      credentials,
+    );
+    expect(debug.mock.calls).toEqual([
+      [
+        "[Paw Fill] before_write_valid",
+        true,
+      ],
+      [
+        "[Paw Fill] write",
+        "password",
+      ],
+      [
+        "[Paw Fill] write_ok",
+        "password",
+      ],
+      [
+        "[Paw Fill]",
+        "too_long",
+      ],
+    ]);
+  } finally {
+    debug.mockRestore();
+  }
+});
 
 test("concealed passwords without a purpose or with current-password allow a username-only fill", async () => {
   // identifier and auxiliary share the default autocomplete section.

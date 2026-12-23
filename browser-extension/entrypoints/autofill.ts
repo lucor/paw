@@ -65,8 +65,27 @@ function listenForFill(runtime: typeof browser.runtime) {
   runtime.onMessage.addListener(start);
   return instanceId;
 
-  // cancel releases both the waiting listener and any pending credential request.
-  function cancel() {
+  /**
+   * cancel releases the listener and request. Timers pass undefined, while
+   * explicit cleanup passes null to avoid reporting a timeout.
+   */
+  function cancel(event?: Event | null) {
+    if (event) {
+      const reason = event.type;
+      switch (reason) {
+        case "focusout":
+        case "pagehide":
+        case "pageshow":
+        case "popstate":
+        case "hashchange":
+        case "visibilitychange":
+        case "freeze":
+        case "resume":
+        case "navigate":
+          console.debug("[Paw Fill] cancel", reason);
+      }
+    } else if (event === undefined && !signal.aborted)
+      console.debug("[Paw Fill] deadline");
     clearTimeout(timeout);
     runtime.onMessage.removeListener(start);
     lifetime.abort();
@@ -93,7 +112,8 @@ function listenForFill(runtime: typeof browser.runtime) {
     runtime.onMessage.removeListener(start);
     const remaining = message.expires - Date.now();
     if (remaining <= 0 || message.expires > limit) {
-      cancel();
+      console.debug("[Paw Fill] invalid_deadline");
+      cancel(null);
       respond("cancelled");
       return;
     }
@@ -102,7 +122,7 @@ function listenForFill(runtime: typeof browser.runtime) {
     void fillDocument(message)
       .then(respond)
       .catch(() => {
-        // Navigation can close the response channel.
+        console.debug("[Paw Fill] response_channel_closed");
       });
     return true;
   }
@@ -119,6 +139,7 @@ function listenForFill(runtime: typeof browser.runtime) {
     expires,
     field,
   }: FillStart): Promise<DocumentOutcome> {
+    console.debug("[Paw Fill] document_start", field ?? "automatic");
     let writing = false;
     try {
       const context = {
@@ -131,7 +152,7 @@ function listenForFill(runtime: typeof browser.runtime) {
       if (!isCurrentDocument(context)) return "cancelled";
       let plan: FillPlan | FocusedFillPlan | undefined;
       if (field === undefined) {
-        const login = detectLoginForm(originalDocument);
+        const login = detectLoginForm(originalDocument, true);
         if (!login) return "unrecognized";
         plan = prepareFill(context, login);
       } else {
@@ -172,9 +193,10 @@ function listenForFill(runtime: typeof browser.runtime) {
           !plan
         )
           return;
-        respond(
-          "login" in plan ? validateLoginForm(plan) : validateFocusedFill(plan),
-        );
+        const valid =
+          "login" in plan ? validateLoginForm(plan) : validateFocusedFill(plan);
+        console.debug("[Paw Fill] preflight", valid);
+        respond(valid);
       }
       runtime.onMessage.addListener(checkTarget);
       // removeCheck releases the temporary listener even if the request never settles.
@@ -184,6 +206,7 @@ function listenForFill(runtime: typeof browser.runtime) {
       signal.addEventListener("abort", removeCheck, {
         once: true,
       });
+      console.debug("[Paw Fill] request", ...fields);
       const response: Promise<unknown> = runtime.sendMessage({
         type: "fill.credentials",
         id,
@@ -194,24 +217,38 @@ function listenForFill(runtime: typeof browser.runtime) {
         cancelled.promise,
       ]);
       if (!isCurrentDocument(context)) return "cancelled";
-      if (reply === false) return "denied";
-      if (!isObject(reply)) return "failed";
-      if (field !== undefined && Object.keys(reply).length !== 1)
+      if (reply === false) {
+        console.debug("[Paw Fill] denied");
+        return "denied";
+      }
+      if (!isObject(reply)) {
+        console.debug("[Paw Fill] invalid_reply");
         return "failed";
+      }
+      if (field !== undefined && Object.keys(reply).length !== 1) {
+        console.debug("[Paw Fill] unexpected_fields");
+        return "failed";
+      }
       const credentials: CredentialResult = {};
       for (const field of fields) {
         const value = reply[field];
-        if (typeof value !== "string") return "failed";
+        if (typeof value !== "string") {
+          console.debug("[Paw Fill] missing", field);
+          return "failed";
+        }
         credentials[field] = value;
       }
+      console.debug("[Paw Fill] credentials_received");
       writing = true;
       const result = fillFields(plan, credentials);
+      console.debug("[Paw Fill] write_result", result);
       return isCurrentDocument(context) ? result : "cancelled";
     } catch {
+      console.debug("[Paw Fill] document_exception_writing", writing);
       if (signal.aborted) return "cancelled";
       return writing ? "partial" : "failed";
     } finally {
-      cancel();
+      cancel(null);
     }
   }
 

@@ -280,10 +280,12 @@ export class AuthorizationSession {
           !(await guard.verifyTarget()) ||
           !guard.valid())
       ) {
+        console.debug("[Paw Fill] session_guard_rejected");
         return {
           kind: "superseded",
         };
       }
+      if (guard) console.debug("[Paw Fill] session_request");
       const response = await client.request(request);
       if (!this.isCurrent(attempt, client)) {
         return {

@@ -23,9 +23,14 @@ export type LoginForm = {
  * external controls associated through the form attribute. An explicit email
  * can supply the username only when there are no primary candidates.
  */
-export function detectLoginForm(page: Document): LoginForm | undefined {
+export function detectLoginForm(
+  page: Document,
+  initial = false,
+): LoginForm | undefined {
   const inputs = Array.from(page.getElementsByTagName("input"));
-  const primary = inputs.filter(isCredentialCandidate);
+  const primary = inputs.filter((input) =>
+    isCredentialCandidate(input, initial),
+  );
   const candidates = primary.length
     ? primary
     : inputs.filter(
@@ -34,21 +39,43 @@ export function detectLoginForm(page: Document): LoginForm | undefined {
           parseAutocomplete(input)?.purpose === "email",
       );
   const first = candidates[0];
-  if (!first) return;
+  if (!first) {
+    console.debug("[Paw Fill] no_candidates");
+    return;
+  }
   const { form } = first;
+  if (initial)
+    console.debug("[Paw Fill] candidates_form", candidates.length, !!form);
 
   const login: LoginForm = {
     form,
   };
   for (const input of candidates) {
-    if (input.form !== form) return;
+    if (input.form !== form) {
+      console.debug("[Paw Fill] competing_forms");
+      return;
+    }
     const field = primary.length ? credentialField(input) : "username";
-    if (!field || login[field]) return;
+    if (!field) {
+      console.debug("[Paw Fill] incompatible_role");
+      return;
+    }
+    if (login[field]) {
+      console.debug("[Paw Fill] duplicate", field);
+      return;
+    }
+    if (initial) console.debug("[Paw Fill] role", field);
     login[field] = input;
   }
 
+  if (initial && !primary.length) console.debug("[Paw Fill] email_only");
   const username = findUsernameField(login, inputs);
-  if (username === false) return;
+  if (username === false) {
+    console.debug("[Paw Fill] ambiguous_username");
+    return;
+  }
+  if (initial && username && !login.username)
+    console.debug("[Paw Fill] fallback_username");
   return {
     ...login,
     username,
@@ -135,14 +162,15 @@ export function isRendered(input: HTMLInputElement) {
  * when both structural and visual concealment agree. Other purposes and
  * invalid hints still participate in ambiguity and safety checks.
  */
-function isCredentialCandidate(input: HTMLInputElement) {
+function isCredentialCandidate(input: HTMLInputElement, initial: boolean) {
   if (input.type === "password") {
     const purpose = parseAutocomplete(input)?.purpose;
-    return (
+    const candidate =
       (purpose !== "" && purpose !== "current-password") ||
       !input.closest(concealedSelector) ||
-      isRendered(input)
-    );
+      isRendered(input);
+    if (initial && !candidate) console.debug("[Paw Fill] ignored_auxiliary");
+    return candidate;
   }
   const hint = input.getAttribute("autocomplete") ?? "";
   return /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:\s|$)/i.test(
