@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"go.lucor.dev/paw/internal/browser"
@@ -239,7 +240,7 @@ func (c *client) BrowserRequest(payload []byte) ([]byte, error) {
 		return nil, err
 	}
 	if response.Error == nil {
-		if requestErr != nil || !browserResponseMatches(request.Action, response.Result) {
+		if requestErr != nil || !browserResponseMatches(request, response.Result) {
 			_ = c.Close()
 			if request.Action == browser.ActionAuthorize {
 				return nil, errors.New("invalid browser authorization response")
@@ -250,17 +251,34 @@ func (c *client) BrowserRequest(payload []byte) ([]byte, error) {
 	return reply, nil
 }
 
-// browserResponseMatches checks that a validated result matches its action.
-func browserResponseMatches(action string, result *browser.Result) bool {
-	switch action {
+// browserResponseMatches checks that a validated result matches the request's action and parameters.
+func browserResponseMatches(request browser.Request, result *browser.Result) bool {
+	switch request.Action {
 	case browser.ActionAuthorize:
 		return result.Authorized
 	case browser.ActionVaultOpen:
 		return result.Opened
 	case browser.ActionLoginSearch:
-		return result.Search != nil
+		params, err := browser.DecodeSearchParams(request)
+		if err != nil || result.Search == nil {
+			return false
+		}
+		if params.VaultID != "" {
+			for _, login := range result.Search.Logins {
+				if login.VaultID != params.VaultID {
+					return false
+				}
+			}
+		}
+		return true
 	case browser.ActionLoginGet:
-		return result.Get != nil
+		params, err := browser.DecodeLoginGetParams(request)
+		if err != nil || result.Get == nil {
+			return false
+		}
+		return (result.Get.Username == "" || slices.Contains(params.Fields, browser.LoginFieldUsername)) &&
+			(result.Get.Password == "" || slices.Contains(params.Fields, browser.LoginFieldPassword)) &&
+			(result.Get.TOTP == "" || slices.Contains(params.Fields, browser.LoginFieldTOTP))
 	default:
 		return false
 	}

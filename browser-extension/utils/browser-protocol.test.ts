@@ -265,6 +265,27 @@ describe("outgoing browser protocol", () => {
       ).toThrow();
     }
     if (!vault) throw new Error("missing fixture vault");
+    const selectedResult = {
+      ...result,
+      vaults: [
+        ...result.vaults,
+        {
+          ...vault,
+          id: "locked",
+          locked: true,
+        },
+      ],
+      logins: [
+        login,
+      ],
+    };
+    expect(
+      decodeResponse(selected, {
+        result: selectedResult,
+      }),
+    ).toEqual({
+      result: selectedResult,
+    });
     const lockedCatalog = {
       ...result,
       vaults: [
@@ -291,16 +312,34 @@ describe("outgoing browser protocol", () => {
         },
       }),
     ).toThrow();
-    expect(() =>
-      decodeResponse(selected, {
-        result: searchResult([
-          {
-            ...login,
-            vault_id: "vault",
-          },
-        ]),
+    const otherLogin = {
+      ...login,
+      item_id: "j",
+      vault_id: "vault",
+    };
+    const mixedResult = searchResult([
+      login,
+      otherLogin,
+    ]);
+    expect(
+      decodeResponse(search, {
+        result: mixedResult,
       }),
-    ).toThrow();
+    ).toEqual({
+      result: mixedResult,
+    });
+    for (const result of [
+      searchResult([
+        otherLogin,
+      ]),
+      mixedResult,
+    ]) {
+      expect(() =>
+        decodeResponse(selected, {
+          result,
+        }),
+      ).toThrow();
+    }
   });
   test("accepts authorization, search, copy, and fill requests", () => {
     for (const request of [
@@ -418,6 +457,20 @@ describe("outgoing browser protocol", () => {
         params: {
           ...copy.params,
           url: "",
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          url: "https://example.com",
+        },
+      },
+      {
+        ...copy,
+        params: {
+          ...copy.params,
+          url: null,
         },
       },
       {
@@ -761,6 +814,10 @@ describe("incoming browser protocol", () => {
         password: "",
       },
       {
+        username: "user",
+      },
+      {
+        password: "x",
         username: "user",
       },
       {

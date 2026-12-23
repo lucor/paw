@@ -70,9 +70,9 @@ func TestCLIProcessHelper(t *testing.T) {
 						Theme: model.DefaultTheme,
 					}, ""
 				},
+				// GetLogin returns only the password requested by the copy operation.
 				GetLogin: func(_ context.Context, _ uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 					return browser.LoginGetResult{
-						Username: "alice",
 						Password: "process-secret",
 					}, ""
 				},
@@ -151,6 +151,7 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 		case 1:
 			require.Equal(t, "Example", response.Result.Search.Logins[0].Title)
 		case 2:
+			require.Empty(t, response.Result.Get.Username)
 			require.Equal(t, "process-secret", response.Result.Get.Password)
 		case 3:
 			require.Equal(t, browser.CodeUnsupportedAction, response.Error.Code)

@@ -13,43 +13,130 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/browser"
-	"go.lucor.dev/paw/internal/model"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
-// TestBrowserRequestRejectsUnrelatedSuccess prevents a search result from granting consent.
-func TestBrowserRequestRejectsUnrelatedSuccess(t *testing.T) {
-	serverConn, clientConn := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer serverConn.Close()
-		var size [4]byte
-		if _, err := io.ReadFull(serverConn, size[:]); err != nil {
-			return
-		}
-		if _, err := io.CopyN(io.Discard, serverConn, int64(binary.BigEndian.Uint32(size[:]))); err != nil {
-			return
-		}
-		payload, err := browser.EncodeSearch(browser.SearchResult{Logins: []browser.Login{}, Theme: model.DefaultTheme})
-		if err != nil {
-			return
-		}
-		binary.BigEndian.PutUint32(size[:], uint32(len(payload)))
-		_, _ = serverConn.Write(size[:])
-		_, _ = serverConn.Write(payload)
-		_, _ = io.Copy(io.Discard, serverConn)
-	}()
-	t.Cleanup(func() {
-		_ = clientConn.Close()
-		_ = serverConn.Close()
-		<-done
-	})
-	c := &client{sshclient: sshagent.NewClient(clientConn), conn: clientConn}
-	_, err := c.BrowserRequest(mustBrowserRequest(t))
-	require.ErrorContains(t, err, "invalid browser authorization response")
-	_, err = c.Type()
-	require.ErrorIs(t, err, ErrConnection, "an unrelated successful response must close the client connection")
+// TestBrowserRequestMatchesResponse checks that only matching responses reach the host.
+func TestBrowserRequestMatchesResponse(t *testing.T) {
+	copyUsername := `{"action":"login.get","params":{"vault_id":"v","item_id":"i","mode":"copy","fields":["username"]}}`
+	fill := `{"action":"login.get","params":{"vault_id":"v","item_id":"i","mode":"fill","url":"https://example.com","fields":["username","password","totp"]}}`
+	search := `{"action":"login.search","params":{}}`
+	selected := `{"action":"login.search","params":{"vault_id":"v"}}`
+	catalog := `{"id":"v","name":"Selected","icon":"paw","color":"none","locked":false},{"id":"vault","name":"Other","icon":"paw","color":"none","locked":false},{"id":"locked","name":"Locked","icon":"paw","color":"none","locked":true}`
+	searchStart := `{"result":{"vaults":[` + catalog + `],"theme":"system","truncated":false,"logins":[`
+	searchEnd := `]}}`
+	first := `{"vault_id":"v","item_id":"i","title":"First","urls":[],"matches_origin":false,"has_totp":false}`
+	second := `{"vault_id":"vault","item_id":"j","title":"Second","urls":[],"matches_origin":false,"has_totp":false}`
+	for _, tc := range []struct {
+		name     string
+		request  string
+		response string
+		wantErr  string
+	}{
+		{
+			name:     "unrelated success cannot authorize",
+			request:  string(mustBrowserRequest(t)),
+			response: searchStart + searchEnd,
+			wantErr:  "invalid browser authorization response",
+		},
+		{
+			name:     "exact requested credentials",
+			request:  fill,
+			response: `{"result": {"username":"  Jöhn\n","password":"  pass 🔐\n","totp":"001234"}}`,
+		},
+		{
+			name:     "partial credentials",
+			request:  fill,
+			response: `{"result": {"username":"  Jöhn\n","totp":"001234"}}`,
+		},
+		{
+			name:     "unrequested credential",
+			request:  copyUsername,
+			response: `{"result":{"password":"secret"}}`,
+			wantErr:  "invalid browser response for requested action",
+		},
+		{
+			name:     "requested and unrequested credentials",
+			request:  copyUsername,
+			response: `{"result":{"username":"user","password":"secret"}}`,
+			wantErr:  "invalid browser response for requested action",
+		},
+		{
+			name:     "empty credentials",
+			request:  copyUsername,
+			response: `{"result":{"username":""}}`,
+			wantErr:  "invalid browser response",
+		},
+		{
+			name:     "selected vault with complete catalog",
+			request:  selected,
+			response: searchStart + first + searchEnd,
+		},
+		{
+			name:     "different unlocked vault",
+			request:  selected,
+			response: searchStart + second + searchEnd,
+			wantErr:  "invalid browser response for requested action",
+		},
+		{
+			name:     "mixed results with a selected vault",
+			request:  selected,
+			response: searchStart + first + "," + second + searchEnd,
+			wantErr:  "invalid browser response for requested action",
+		},
+		{
+			name:     "mixed results without a vault filter",
+			request:  search,
+			response: searchStart + first + "," + second + searchEnd,
+		},
+		{
+			name:     "empty search results",
+			request:  selected,
+			response: searchStart + searchEnd,
+		},
+	} {
+		// Check the reply and connection state through the host's client API.
+		t.Run(tc.name, func(t *testing.T) {
+			serverConn, clientConn := net.Pipe()
+			done := make(chan struct{})
+			// Reply once, then keep the peer open so only the client can end the connection.
+			go func() {
+				defer close(done)
+				defer serverConn.Close()
+				var size [4]byte
+				if _, err := io.ReadFull(serverConn, size[:]); err != nil {
+					return
+				}
+				if _, err := io.CopyN(io.Discard, serverConn, int64(binary.BigEndian.Uint32(size[:]))); err != nil {
+					return
+				}
+				payload := []byte(tc.response)
+				binary.BigEndian.PutUint32(size[:], uint32(len(payload)))
+				_, _ = serverConn.Write(size[:])
+				_, _ = serverConn.Write(payload)
+				_, _ = io.Copy(io.Discard, serverConn)
+			}()
+			t.Cleanup(func() {
+				_ = clientConn.Close()
+				_ = serverConn.Close()
+				<-done
+			})
+			c := &client{
+				sshclient: sshagent.NewClient(clientConn),
+				conn:      clientConn,
+			}
+			reply, err := c.BrowserRequest([]byte(tc.request))
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				require.Equal(t, tc.response, string(reply))
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Nil(t, reply)
+			_, err = c.Type()
+			require.ErrorIs(t, err, ErrConnection, "an invalid response must close the client connection")
+		})
+	}
 }
 
 // TestBrowserRequestAllowsAgentTimeoutResponse leaves time for the server's protocol error.
@@ -57,9 +144,9 @@ func TestBrowserRequestAllowsAgentTimeoutResponse(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	trackedConn := &deadlineTrackingConn{Conn: clientConn}
 	serverDone := make(chan struct{})
+	// Keep the pipe open until cleanup so the client can clear its deadline.
 	go func() {
 		defer close(serverDone)
-		defer serverConn.Close()
 		var size [4]byte
 		if _, err := io.ReadFull(serverConn, size[:]); err != nil {
 			return

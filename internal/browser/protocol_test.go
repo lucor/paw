@@ -265,6 +265,9 @@ func TestLoginGetProtocol(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{LoginFieldUsername, LoginFieldPassword}, params.Fields)
 
+	_, err = Decode([]byte(`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":["password"]}}`))
+	require.NoError(t, err)
+
 	for _, input := range []string{
 		`{"action":"login.get","params":{"item_id":"item","mode":"copy","fields":["password"]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"","mode":"copy","fields":["password"]}}`,
@@ -272,6 +275,8 @@ func TestLoginGetProtocol(t *testing.T) {
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":[]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":["password","password"]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","url":"https://example.com","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","url":"","fields":["password"]}}`,
+		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","url":null,"fields":["password"]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","fields":["password"]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"fill","url":"https://example.com","fields":["password","notes"]}}`,
 		`{"action":"login.get","params":{"vault_id":"vault","item_id":"item","mode":"copy","fields":["password"],"extra":true}}`,

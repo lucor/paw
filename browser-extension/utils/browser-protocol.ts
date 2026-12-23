@@ -602,7 +602,7 @@ export function validateRequest(value: unknown): value is BrowserRequest {
     seenFields.add(field);
   }
   if (params.mode === "copy") {
-    // Go treats an empty URL as omitted; the frontend requires copy to omit the property entirely.
+    // Copy requests must omit the URL property entirely.
     return params.fields.length === 1 && !("url" in params);
   }
   return (

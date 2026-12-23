@@ -300,7 +300,7 @@ func DecodeLoginGetParams(request Request) (LoginGetParams, error) {
 	}
 	switch params.Mode {
 	case LoginModeCopy:
-		if len(params.Fields) != 1 || params.URL != "" {
+		if _, hasURL := fields["url"]; len(params.Fields) != 1 || hasURL {
 			return LoginGetParams{}, ErrInvalidRequest
 		}
 	case LoginModeFill:
