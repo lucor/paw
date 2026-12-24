@@ -735,7 +735,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await checkActiveTrigger(popup, actions);
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Copy usernameAlt+U",
-      "Copy passwordAlt+K",
+      "Copy passwordAlt+P",
       "Copy OTPAlt+O",
     ]);
     for (const [index, icon] of [
@@ -973,7 +973,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await checkActiveTrigger(popup, other.locator(".login-actions"));
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Copy usernameAlt+U",
-      "Copy passwordAlt+K",
+      "Copy passwordAlt+P",
     ]);
     await checkMenuBounds(popup);
     await menu.getByText("Copy username").click();

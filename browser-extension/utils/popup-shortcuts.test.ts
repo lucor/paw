@@ -45,7 +45,7 @@ test("recognizes plain arrows and the exact Copy, Fill and website modifiers", (
       "username",
     ],
     [
-      "k",
+      "p",
       "password",
     ],
     [
@@ -53,6 +53,33 @@ test("recognizes plain arrows and the exact Copy, Fill and website modifiers", (
       "totp",
     ],
   ] as const) {
+    const control = keydown({
+      key,
+      ctrlKey: true,
+    });
+    expect(popupShortcut(control, true)).toEqual({
+      action: "Copy",
+      field,
+    });
+    expect(popupShortcut(control, false)).toBeUndefined();
+    expect(
+      popupShortcut(
+        keydown({
+          key,
+          altKey: true,
+        }),
+        true,
+      ),
+    ).toBeUndefined();
+    expect(
+      popupShortcut(
+        keydown({
+          ...control,
+          shiftKey: true,
+        }),
+        true,
+      ),
+    ).toBeUndefined();
     expect(
       popupShortcut(
         keydown({
@@ -69,7 +96,6 @@ test("recognizes plain arrows and the exact Copy, Fill and website modifiers", (
       popupShortcut(
         keydown({
           key: key.toUpperCase(),
-          altKey: true,
           shiftKey: true,
         }),
         false,
@@ -103,25 +129,50 @@ test("recognizes plain arrows and the exact Copy, Fill and website modifiers", (
   ).toBeUndefined();
 });
 
-test("recognizes macOS Option and Option+Shift symbols and prefers logical letters", () => {
-  for (const [key, shiftedKey, code, field] of [
+// checkModifiers keeps combined modifiers and obsolete aliases out of popup actions.
+test("ignores Alt+Shift and unrelated Shift combinations", function checkModifiers() {
+  for (const key of [
+    "U",
+    "P",
+    "O",
+    "K",
+    "G",
+  ]) {
+    const combined = keydown({
+      key,
+      altKey: true,
+      shiftKey: true,
+    });
+    expect(popupShortcut(combined, false)).toBeUndefined();
+    expect(popupShortcut(combined, true)).toBeUndefined();
+  }
+  for (const key of [
+    "G",
+    "K",
+    "Dead",
+  ]) {
+    const shifted = keydown({
+      key,
+      code: "KeyP",
+      shiftKey: true,
+    });
+    expect(popupShortcut(shifted, true)).toBeUndefined();
+  }
+});
+
+test("reserves macOS Option for websites and prefers logical letters", () => {
+  for (const [key, code] of [
     [
       "Dead",
-      "¨",
       "KeyU",
-      "username",
     ],
     [
-      "˚",
-      "",
-      "KeyK",
-      "password",
+      "π",
+      "KeyP",
     ],
     [
       "ø",
-      "Ø",
       "KeyO",
-      "totp",
     ],
   ] as const) {
     const event = keydown({
@@ -131,36 +182,31 @@ test("recognizes macOS Option and Option+Shift symbols and prefers logical lette
       // getModifierState reports Option as AltGraph in Firefox.
       getModifierState: (modifier) => modifier === "AltGraph",
     });
-    expect(popupShortcut(event, true)).toEqual({
-      action: "Copy",
-      field,
-    });
+    expect(popupShortcut(event, true)).toBeUndefined();
     expect(popupShortcut(event, false)).toBeUndefined();
     expect(
       popupShortcut(
         keydown({
           ...event,
-          key: shiftedKey,
           shiftKey: true,
         }),
         true,
       ),
-    ).toEqual({
-      action: "Fill",
-      field,
-    });
+    ).toBeUndefined();
   }
   const website = keydown({
     key: "©",
     code: "KeyG",
     altKey: true,
+    // getModifierState models Firefox reporting Option as AltGraph.
+    getModifierState: (modifier) => modifier === "AltGraph",
   });
   expect(popupShortcut(website, true)).toBe("website");
   expect(popupShortcut(website, false)).toBeUndefined();
   const remapped = keydown({
-    key: "k",
+    key: "p",
     code: "KeyU",
-    altKey: true,
+    ctrlKey: true,
   });
   expect(popupShortcut(remapped, true)).toEqual({
     action: "Copy",
@@ -180,7 +226,7 @@ test("ignores repeats, composition, handled events and unrelated modifiers or ke
       defaultPrevented: true,
     },
     {
-      ctrlKey: true,
+      altKey: true,
     },
     {
       metaKey: true,
@@ -200,7 +246,7 @@ test("ignores repeats, composition, handled events and unrelated modifiers or ke
       code: "KeyU",
     },
     {
-      key: "p",
+      key: "k",
     },
     {
       key: "Dead",
@@ -216,7 +262,7 @@ test("ignores repeats, composition, handled events and unrelated modifiers or ke
       popupShortcut(
         keydown({
           key: "u",
-          altKey: true,
+          ctrlKey: true,
           ...init,
         }),
         true,

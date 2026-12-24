@@ -96,7 +96,7 @@ const lockedCount = getElement("locked-count", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
 const credentialMenu = getElement("credential-menu", HTMLElement);
-// mac uses the same platform convention for Option recognition and labels.
+// mac selects Control for Copy in both shortcut recognition and menu labels.
 const mac = navigator.platform.startsWith("Mac");
 let menu = credentialMenu;
 const feedback = getElement("action-feedback", HTMLElement);
@@ -111,6 +111,8 @@ let commandInFlight = false;
 // statusInvalidated prevents an older command reply from restoring a closed connection.
 let statusInvalidated = false;
 let authorizedViewActive = false;
+// focusFirstMatch expires on interaction or the first search response.
+let focusFirstMatch = false;
 let currentQuery = "";
 let currentVaults: SearchVault[] = [];
 let pageOrigin: string | undefined;
@@ -218,6 +220,7 @@ function enterAuthorizedView(): void {
   resetTheme();
   clearSearchData();
   searchInput.focus();
+  focusFirstMatch = true;
   searchController.enter();
 }
 
@@ -675,11 +678,11 @@ function openCredentialMenu(
   ] as const) {
     for (const field of CREDENTIAL_FIELDS) {
       if (!credentialActionAvailable(login, action, field)) continue;
-      const shortcut = credentialShortcutLabel(action, field);
+      const shortcut = credentialShortcutLabel(action, field, mac);
       const hint = document.createElement("span");
       hint.className = "credential-shortcut";
       hint.setAttribute("aria-hidden", "true");
-      hint.textContent = mac ? shortcut.replace("Alt", "Option") : shortcut;
+      hint.textContent = shortcut;
       const button = document.createElement("button");
       button.type = "button";
       button.tabIndex = -1;
@@ -759,6 +762,7 @@ credentialMenu.addEventListener("keydown", navigateMenu);
 vaultMenu.addEventListener("keydown", navigateMenu);
 
 document.addEventListener("pointerdown", (event) => {
+  focusFirstMatch = false;
   if (
     event.target instanceof Node &&
     !menu.contains(event.target) &&
@@ -945,6 +949,7 @@ function createLoginRow(
 
 // handleShortcut uses live focus and the open menu to resolve popup actions.
 function handleShortcut(event: KeyboardEvent): void {
+  focusFirstMatch = false;
   const shortcut = popupShortcut(event, mac);
   const focus = document.activeElement;
   if (!shortcut || !focus || !authorizedViewActive) return;
@@ -976,6 +981,11 @@ function handleShortcut(event: KeyboardEvent): void {
     return;
   }
 
+  if (
+    focus.matches("input, textarea, select") ||
+    (focus instanceof HTMLElement && focus.isContentEditable)
+  )
+    return;
   const login = row && results.contains(row) ? rowLogins.get(row) : undefined;
   if (!row || !login) return;
   if (shortcut === "website") {
@@ -1114,6 +1124,8 @@ const searchController = new PopupSearchController(
     retryButton.hidden = true;
   },
   (outcome, current) => {
+    const initial = focusFirstMatch;
+    focusFirstMatch = false;
     if (outcome.kind === "unavailable") {
       clearSearchData();
       renderSessionState(outcome.state, false);
@@ -1132,6 +1144,12 @@ const searchController = new PopupSearchController(
     }
     if (outcome.kind === "success") {
       renderSearchResult(outcome.result, pageOrigin);
+      // Only origin matches have a Fill button. Enter uses its native activation.
+      if (initial && document.activeElement === searchInput) {
+        results
+          .querySelector<HTMLButtonElement>(".login-fill:enabled")
+          ?.focus();
+      }
       return;
     }
     clearSearchData();
@@ -1204,9 +1222,10 @@ async function runCommand(
       });
     }
     renderSessionState(state, false);
-    if (state.status === "authorized" && isFillFailure(failure))
+    if (state.status === "authorized" && isFillFailure(failure)) {
+      focusFirstMatch = false;
       showFillFailure(failure);
-    else if (failure)
+    } else if (failure)
       console.debug("[Paw Fill] feedback_unauthorized_or_invalid");
   } catch {
     renderCommunicationFailure();
@@ -1256,6 +1275,7 @@ vaultTrigger.addEventListener("click", openVaultMenu);
 vaultTrigger.addEventListener("keydown", openVaultMenu);
 unlockButton.addEventListener("click", unlockOnlyVault);
 searchInput.addEventListener("input", () => {
+  focusFirstMatch = false;
   clearFeedback();
   currentQuery = searchInput.value;
   clearSearchData();

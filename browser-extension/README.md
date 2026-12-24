@@ -11,10 +11,13 @@ configuration.
 
 These shortcuts work from the browser while the Paw popup is closed.
 
-| Command | Default shortcut | What it does |
-| --- | --- | --- |
-| Open popup | Alt+Shift+S | Open Paw and focus the login search. |
-| Fill login | Alt+Shift+F | Detect and fill the login's credential fields. |
+| Command | Windows and Linux | macOS | What it does |
+| --- | --- | --- | --- |
+| Open popup | Alt+Shift+S | Control+Shift+S | Open Paw and search for logins. |
+| Fill login | Alt+Shift+F | Control+Shift+F | Detect and fill the login's credential fields. |
+
+On macOS, use the physical Control key (⌃) for these commands. Command (⌘)
+does not activate them by default.
 
 Fill login fills detected fields directly when exactly one available login
 matches the current HTTPS origin and the match list is complete. Only enabled,
@@ -94,32 +97,41 @@ To customize a browser command, find Paw in your browser's
 extension shortcut settings and enter the key combination next to the command.
 
 - **Chrome and Chromium:** Open `chrome://extensions/shortcuts`.
+- **Edge:** Open `edge://extensions/shortcuts`.
 - **Firefox:** Open `about:addons`, select the gear icon, then select
   **Manage Extension Shortcuts**.
 
-On macOS, use Option for Alt. If a browser or another extension already uses
+If the operating system, browser or another extension already uses
 the combination, choose an available shortcut in the same settings.
 
 ### Inside the popup
 
-These shortcuts work while the Paw popup has focus. Use Option in place of
-Alt on macOS, including for the Shift combinations.
+Use Control (⌃) on macOS or Alt on Windows and Linux to copy. Use Shift
+alone to fill the focused page input. U selects the username, P the password,
+and O the current OTP.
+While editing the search, Shift still types uppercase letters.
 
 | Shortcut | What it does |
 | --- | --- |
+| Enter | Fill the selected login when Fill has focus, or activate the focused button. |
+| Escape | Dismiss the open menu or close the popup. |
 | Arrow Down | Move from search to the first login, or move to the next login. |
 | Arrow Up | Move to the previous login, or return to search from the first login. |
-| Alt+U | Copy the username. |
-| Alt+K | Copy the password. |
-| Alt+O | Copy the current OTP. |
-| Alt+Shift+U | Fill the focused page input with the username. |
-| Alt+Shift+K | Fill the focused page input with the password. |
-| Alt+Shift+O | Fill the focused page input with the current OTP. |
-| Alt+G | Open a login's website in a new tab, or show its website choices. |
+| Alt+U (Control+U on macOS) | Copy the username. |
+| Alt+P (Control+P on macOS) | Copy the password. |
+| Alt+O (Control+O on macOS) | Copy the current OTP. |
+| Shift+U | Fill the focused page input with the username. |
+| Shift+P | Fill the focused page input with the password. |
+| Shift+O | Fill the focused page input with the current OTP. |
+| Alt+G (Option+G on macOS) | Open a login's website in a new tab, or show its website choices. |
 
-Search has focus when the popup opens. The arrow keys focus each login's enabled
-Fill button when available, or its action menu button otherwise. Press Enter to
-activate the focused button. Copy, Fill, and website shortcuts use the
+Search has focus while logins load. The first matching login's Fill button
+receives focus when the initial search finishes, unless you've already
+interacted with the popup. With no match, focus stays in search. Opening
+the popup alone never retrieves credentials or fills a login.
+
+The arrow keys focus each login's enabled Fill button when available, or
+its action menu button otherwise. Copy, Fill, and website shortcuts use the
 login with keyboard focus or the login whose action menu is open. The popup
 closes as soon as the username, password, or OTP is copied to the clipboard.
 Focus the page input before opening Paw to fill a single field. The selected

@@ -9,7 +9,7 @@ export type CredentialAction = "Copy" | "Fill";
 // credentialLetters keeps key recognition and menu labels in agreement.
 const credentialLetters = {
   username: "U",
-  password: "K",
+  password: "P",
   totp: "O",
 };
 
@@ -17,8 +17,10 @@ const credentialLetters = {
 export function credentialShortcutLabel(
   action: CredentialAction,
   field: CredentialField,
+  mac: boolean,
 ): string {
-  return `Alt${action === "Fill" ? "+Shift" : ""}+${credentialLetters[field]}`;
+  const modifier = action === "Fill" ? "Shift" : mac ? "Control" : "Alt";
+  return `${modifier}+${credentialLetters[field]}`;
 }
 
 // ShortcutEvent contains the keyboard properties needed to recognize a shortcut.
@@ -55,30 +57,29 @@ export function popupShortcut(
     event.isComposing ||
     event.key === "Process" ||
     event.key === "Unidentified" ||
-    event.ctrlKey ||
-    event.metaKey
+    event.metaKey ||
+    (event.ctrlKey && (!mac || event.altKey || event.shiftKey)) ||
+    (event.altKey && event.shiftKey)
   ) {
     return;
   }
   // Firefox reports AltGraph for the macOS Option key.
   if (!(mac && event.altKey) && event.getModifierState("AltGraph")) return;
-  if (!event.altKey) {
-    if (
-      !event.shiftKey &&
-      (event.key === "ArrowUp" || event.key === "ArrowDown")
-    )
-      return event.key;
+  if (!event.ctrlKey && !event.altKey && !event.shiftKey) {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") return event.key;
     return;
   }
 
-  // Option can produce a symbol or a dead key on macOS. Prefer the
-  // logical letter when the layout supplies one and use the physical Key code
-  // for Option and Option+Shift when it does not.
-  const key =
-    mac && !/^[a-z]$/i.test(event.key) && /^Key[A-Z]$/.test(event.code)
-      ? event.code.slice(3)
-      : event.key.toUpperCase();
-  if (key === "G" && !event.shiftKey) return "website";
+  const key = event.key.toUpperCase();
+  if (event.altKey) {
+    if (key === "G") return "website";
+    // Option+G can produce a symbol. Respect remapped letters on other layouts.
+    if (mac) {
+      if (event.code === "KeyG" && !/^[a-z]$/i.test(event.key))
+        return "website";
+      return;
+    }
+  }
   for (const field of CREDENTIAL_FIELDS) {
     if (key === credentialLetters[field]) {
       return {

@@ -42,12 +42,14 @@ function verifyCommonManifest(browser, manifest) {
     _execute_action: {
       suggested_key: {
         default: "Alt+Shift+S",
+        mac: "MacCtrl+Shift+S",
       },
     },
     "fill-login": {
       description: "Fill login",
       suggested_key: {
         default: "Alt+Shift+F",
+        mac: "MacCtrl+Shift+F",
       },
     },
   });
