@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(ui): show the Android keyboard when tapping the export password confirmation field.
 - fix(ui): support Paw archive export through Android file picker
 
+### Dependencies
+
+- Updated:
+  - Fyne to Paw's `v2.9.0-dev.paw.2` tag [lucor/fyne#1](https://github.com/lucor/fyne/pull/1).
+  - `github.com/urfave/cli` v3.15.2 → v3.16.3
+
 ## 0.37.0 - 18 Dec 2026
 
 ### Added
