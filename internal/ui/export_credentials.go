@@ -52,11 +52,23 @@ type exportCredentialsView struct {
 	confirmTouched bool
 }
 
+// exportConfirmEntry reports when the user leaves the confirmation field.
 type exportConfirmEntry struct {
-	*widget.Entry
+	widget.Entry
 	onFocusLost func()
 }
 
+// newExportConfirmEntry registers the visible field as the mobile focus target.
+func newExportConfirmEntry() *exportConfirmEntry {
+	// NewPasswordEntry would bind touch events to the inner entry permanently.
+	e := &exportConfirmEntry{}
+	e.Password = true
+	e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip)
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+// FocusLost triggers confirmation validation after the entry loses focus.
 func (e *exportConfirmEntry) FocusLost() {
 	e.Entry.FocusLost()
 	if e.onFocusLost != nil {
@@ -75,6 +87,7 @@ func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 	return newExportCredentialsView(window, store, vault, options).View
 }
 
+// newExportCredentialsView builds the export form and connects its validation controls.
 func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, options ExportCredentialsOptions) *exportCredentialsView {
 	v := &exportCredentialsView{
 		window:   window,
@@ -83,9 +96,8 @@ func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 		back:     options.Back,
 		Mode:     widget.NewRadioGroup([]string{exportEncryptedLabel, exportPlaintextLabel, exportPawLabel}, nil),
 		Password: NewPasswordField(options.PasswordEstimatorDisabled),
-		Confirm:  &exportConfirmEntry{Entry: widget.NewPasswordEntry()},
+		Confirm:  newExportConfirmEntry(),
 	}
-	v.Confirm.SetPlaceHolder("")
 	v.Confirm.Validator = func(value string) error {
 		if value != "" && value != v.Password.Entry.Text {
 			return errors.New("passwords do not match")
@@ -164,12 +176,14 @@ func (v *exportCredentialsView) updateConfirmationError() {
 	}
 }
 
+// confirmField pairs the confirmation entry with its visibility control.
 func (v *exportCredentialsView) confirmField() fyne.CanvasObject {
 	show := false
 	button := newIconButton("Show confirmation", icons.Show, nil)
 	button.OnTapped = func() {
 		show = !show
 		v.Confirm.Password = !show
+		v.Confirm.Refresh()
 		if show {
 			button.Icon = icons.Hide
 			button.label = "Hide confirmation"

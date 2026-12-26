@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/driver/mobile"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -187,18 +188,39 @@ func TestExportFilenameSanitizesUnsafeNames(t *testing.T) {
 	require.Equal(t, "Personal.paw", pawExportFilename("Personal.paw"))
 }
 
+// TestExportVaultActionOpensSecondaryView checks navigation and mobile password focus.
 func TestExportVaultActionOpensSecondaryView(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	vault := testExportVault(t, "Personal")
-	a := &app{win: window, vault: vault}
+	a := &app{
+		win:   window,
+		vault: vault,
+	}
+	window.Resize(fyne.NewSize(400, 640))
 	a.exportToFile()
 
 	require.Contains(t, auditTexts(window.Content()), "Export credentials")
+	var password *PasswordField
+	var confirm *exportConfirmEntry
 	for _, object := range test.LaidOutObjects(window.Content()) {
 		_, isNavigation := object.(*Navigation)
 		require.False(t, isNavigation, "secondary export view does not show bottom navigation")
+		switch field := object.(type) {
+		case *PasswordField:
+			password = field
+		case *exportConfirmEntry:
+			confirm = field
+		}
 	}
+	require.NotNil(t, password)
+	require.NotNil(t, confirm)
+	password.Entry.TouchDown(&mobile.TouchEvent{})
+	require.Same(t, password.Entry, window.Canvas().Focused())
+	password.Entry.SetText("export password")
+	confirm.TouchDown(&mobile.TouchEvent{})
+	require.Same(t, confirm, window.Canvas().Focused())
+	require.Equal(t, mobile.PasswordKeyboard, confirm.Keyboard())
 }
 
 func TestExportFilenameUsesVaultNameAndSelectedFormat(t *testing.T) {

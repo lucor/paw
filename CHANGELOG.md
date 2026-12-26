@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix(ui): show website favicons at a consistent size in lists and login details.
 - fix(ui): preserve transparency in ICO favicons and show the login initial when a saved favicon is fully transparent.
 - fix(ui): keep the vault appearance preview visible for long names and narrow windows.
+- fix(ui): show the Android keyboard when tapping the export password confirmation field.
 
 ## 0.37.0 - 18 Dec 2026
 
