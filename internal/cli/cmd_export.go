@@ -32,20 +32,32 @@ type ExportCmd struct {
 func newExportCommand(base *command) *urfave.Command {
 	cmd := &ExportCmd{command: base}
 	c := &urfave.Command{
-		Name:        "export",
-		Usage:       "Export a vault",
-		ArgsUsage:   "VAULT FILE",
-		Description: vaultReferenceHelp + " Exports encrypted CXF by default. The vault password unlocks the vault; a separate export password encrypts the CXF or Paw archive.",
+		Name:      "export",
+		Usage:     "Export a vault",
+		ArgsUsage: "VAULT FILE",
+		Description: vaultReferenceHelp + " The filename selects the format (case-insensitive). " +
+			"Use " + storage.PawArchiveSuffix + " for an encrypted archive with attachments or " +
+			storage.EncryptedCXFSuffix + " for password-encrypted CXF. Plaintext " + storage.PlaintextCXFSuffix +
+			" requires --plaintext. Use --yes to skip plaintext confirmation. Encrypted exports use a separate export password.",
 		Flags: []urfave.Flag{
 			sessionFlag(),
-			&urfave.BoolFlag{Name: "plaintext", Usage: "Export unencrypted CXF after confirmation"},
-			&urfave.BoolFlag{Name: "password-stdin", Usage: "Read the export password from stdin"},
-			&urfave.BoolFlag{Name: "yes", Usage: "Skip plaintext export confirmation"},
-			&urfave.BoolFlag{Name: "paw", Usage: "Export an encrypted Paw archive including attachments"},
+			&urfave.BoolFlag{
+				Name:  "plaintext",
+				Usage: "Allow unencrypted CXF export",
+			},
+			&urfave.BoolFlag{
+				Name:  "password-stdin",
+				Usage: "Read the password for an encrypted export from stdin",
+			},
+			&urfave.BoolFlag{
+				Name:  "yes",
+				Usage: "Skip plaintext export confirmation",
+			},
 		},
 		OnUsageError: onUsageError,
 	}
-	c.Before = cmd.Validate
+	c.ArgValidator = completionArgValidator(cmd.Validate)
+	c.ShellComplete = base.completeVaults(false)
 	c.Action = cmd.Run
 	return c
 }
@@ -55,13 +67,20 @@ func (cmd *ExportCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 	if err := validateArgs(c, 2, 2); err != nil {
 		return ctx, err
 	}
-	plaintext := c.Bool("plaintext")
-	pawArchive := c.Bool("paw")
+	destination := c.Args().Get(1)
+	suffix := storage.ExportSuffix(destination)
+	if suffix == "" {
+		return ctx, invalidArgumentsError("export filename must end in %s, %s or %s", storage.PawArchiveSuffix, storage.EncryptedCXFSuffix, storage.PlaintextCXFSuffix)
+	}
+	plaintext := suffix == storage.PlaintextCXFSuffix
+	if plaintext && !c.Bool("plaintext") {
+		return ctx, invalidArgumentsError("%s export requires --plaintext", storage.PlaintextCXFSuffix)
+	}
+	if !plaintext && c.Bool("plaintext") {
+		return ctx, invalidArgumentsError("--plaintext is only valid for %s files", storage.PlaintextCXFSuffix)
+	}
 	passwordStdin := c.Bool("password-stdin")
 	yes := c.Bool("yes")
-	if plaintext && pawArchive {
-		return ctx, invalidArgumentsError("--plaintext cannot be combined with --paw")
-	}
 	if plaintext && passwordStdin {
 		return ctx, invalidArgumentsError("--password-stdin cannot be combined with --plaintext")
 	}
@@ -69,10 +88,10 @@ func (cmd *ExportCmd) Validate(ctx context.Context, c *urfave.Command) (context.
 		return ctx, invalidArgumentsError("--yes is only valid with --plaintext")
 	}
 	cmd.vaultName = c.Args().Get(0)
-	cmd.destination = c.Args().Get(1)
+	cmd.destination = destination
 	cmd.sessionID = c.String("session")
 	cmd.plaintext = plaintext
-	cmd.pawArchive = pawArchive
+	cmd.pawArchive = suffix == storage.PawArchiveSuffix
 	cmd.passwordStdin = passwordStdin
 	cmd.yes = yes
 	if passwordStdin {

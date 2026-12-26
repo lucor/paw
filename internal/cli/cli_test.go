@@ -362,12 +362,13 @@ func TestCommandHelpRunsWithoutTerminal(t *testing.T) {
 	}
 }
 
+// TestMigratedCommandStaticValidation checks command errors without opening storage.
 func TestMigratedCommandStaticValidation(t *testing.T) {
 	cases := []struct {
 		args []string
 		want string
 	}{
-		{[]string{"export", "--plaintext", "--paw", "vault", "backup"}, "cannot be combined"},
+		{[]string{"export", "--plaintext", "vault", "backup.paw"}, "only valid for .cxf"},
 		{[]string{"history", "show", "vault/note/item", "invalid"}, "invalid history index"},
 		{[]string{"agent", "sessions", "extra"}, "invalid arguments"},
 		{[]string{"attachment", "list", "vault/unknown/item"}, "invalid item type"},
@@ -398,6 +399,7 @@ func TestHelpDoesNotExposeSession(t *testing.T) {
 	}
 }
 
+// TestSessionFlag verifies command-line overrides without changing the environment.
 func TestSessionFlag(t *testing.T) {
 	for _, name := range []string{"add", "edit", "export", "ls", "rm", "show"} {
 		for _, tc := range []struct {
@@ -420,8 +422,11 @@ func TestSessionFlag(t *testing.T) {
 					return ctx, stop
 				}
 				args := append([]string{"paw cli", name}, tc.flags...)
-				if name == "edit" || name == "show" {
+				switch name {
+				case "edit", "show":
 					args = append(args, "vault/login/item")
+				case "export":
+					args = append(args, "vault", "backup.paw")
 				}
 				require.ErrorIs(t, cmd.Run(context.Background(), args), stop)
 				require.True(t, checked)

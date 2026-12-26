@@ -26,11 +26,11 @@ import (
 
 const (
 	// exportPawLabel identifies the default encrypted backup.
-	exportPawLabel = "Paw archive (.paw)"
+	exportPawLabel = "Paw archive (" + storage.PawArchiveSuffix + ")"
 	// exportEncryptedLabel identifies password-protected CXF.
-	exportEncryptedLabel = "Encrypted CXF (.cxf.age)"
+	exportEncryptedLabel = "Encrypted CXF (" + storage.EncryptedCXFSuffix + ")"
 	// exportPlaintextLabel identifies unencrypted CXF.
-	exportPlaintextLabel = "Plaintext CXF (.cxf)"
+	exportPlaintextLabel = "Plaintext CXF (" + storage.PlaintextCXFSuffix + ")"
 	// exportTimestampLayout keeps local suggestions sortable to the second.
 	exportTimestampLayout = "20060102-150405"
 	exportPasswordError   = "Enter an export password and matching confirmation."
@@ -279,7 +279,7 @@ func (v *exportCredentialsView) chooseDestination() {
 	picker := dialog.NewFileSave(saveSelected, v.window)
 	picker.SetFileName(suggestedExportFilename(vaultName(v.vault), mode, time.Now()))
 	if pawArchive {
-		picker.SetFilter(fynestorage.NewExtensionFileFilter([]string{".paw"}))
+		picker.SetFilter(fynestorage.NewExtensionFileFilter([]string{storage.PawArchiveSuffix}))
 	} else {
 		picker.SetFilter(exportFileFilter{plaintext: plaintext})
 	}
@@ -357,8 +357,8 @@ func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, p
 		// SAF may expose only an opaque document ID. Never derive a sibling
 		// path or reopen the document when the user chose a different suffix.
 		ext := filepath.Ext(uri.Name())
-		if !strings.EqualFold(ext, ".paw") && !(uri.Scheme() == "content" && ext == "") {
-			err := errors.Join(errors.New("choose a file with the .paw extension"), writer.Close())
+		if !strings.EqualFold(ext, storage.PawArchiveSuffix) && !(uri.Scheme() == "content" && ext == "") {
+			err := errors.Join(errors.New("choose a file with the "+storage.PawArchiveSuffix+" extension"), writer.Close())
 			v.setError(err.Error())
 			return
 		}
@@ -490,29 +490,30 @@ func suggestedExportFilename(vaultName, mode string, now time.Time) string {
 	switch mode {
 	case exportPawLabel:
 		filename = normalizePawFilename(name)
-		suffix = ".paw"
+		suffix = storage.PawArchiveSuffix
 	case exportPlaintextLabel:
 		filename = normalizeExportFilename(name, true)
-		suffix = ".cxf"
+		suffix = storage.PlaintextCXFSuffix
 	default:
 		filename = normalizeExportFilename(name, false)
-		suffix = ".cxf.age"
+		suffix = storage.EncryptedCXFSuffix
 	}
 	return strings.TrimSuffix(filename, suffix) + "-" + now.Format(exportTimestampLayout) + suffix
 }
 
+// normalizePawFilename prepares a safe archive name for the desktop picker.
 func normalizePawFilename(name string) string {
 	name = sanitizeExportName(filepath.Base(name))
 	if strings.EqualFold(name, ".") || strings.EqualFold(name, "..") {
 		name = ""
 	}
-	if strings.HasSuffix(strings.ToLower(name), ".paw") {
-		name = name[:len(name)-len(".paw")]
+	if storage.ExportSuffix(name) == storage.PawArchiveSuffix {
+		name = name[:len(name)-len(storage.PawArchiveSuffix)]
 	}
 	if name == "" {
 		name = "vault"
 	}
-	return name + ".paw"
+	return name + storage.PawArchiveSuffix
 }
 
 func sanitizeExportName(name string) string {
@@ -535,32 +536,32 @@ func sanitizeExportName(name string) string {
 	return name
 }
 
+// normalizeExportFilename replaces a CXF suffix with the selected format in the picker.
 func normalizeExportFilename(name string, plaintext bool) string {
 	name = sanitizeExportName(filepath.Base(name))
 	if strings.EqualFold(name, ".") || strings.EqualFold(name, "..") {
 		name = ""
 	}
-	for _, suffix := range []string{".cxf.age", ".cxf"} {
-		if strings.HasSuffix(strings.ToLower(name), suffix) {
-			name = name[:len(name)-len(suffix)]
-			break
-		}
+	suffix := storage.ExportSuffix(name)
+	if suffix == storage.EncryptedCXFSuffix || suffix == storage.PlaintextCXFSuffix {
+		name = name[:len(name)-len(suffix)]
 	}
 	if name == "" {
 		name = "vault"
 	}
 	if plaintext {
-		return name + ".cxf"
+		return name + storage.PlaintextCXFSuffix
 	}
-	return name + ".cxf.age"
+	return name + storage.EncryptedCXFSuffix
 }
 
 type exportFileFilter struct{ plaintext bool }
 
+// Matches accepts only the selected CXF format.
 func (f exportFileFilter) Matches(uri fyne.URI) bool {
-	name := strings.ToLower(uri.Name())
+	suffix := storage.ExportSuffix(uri.Name())
 	if f.plaintext {
-		return strings.HasSuffix(name, ".cxf") && !strings.HasSuffix(name, ".cxf.age")
+		return suffix == storage.PlaintextCXFSuffix
 	}
-	return strings.HasSuffix(name, ".cxf.age")
+	return suffix == storage.EncryptedCXFSuffix
 }

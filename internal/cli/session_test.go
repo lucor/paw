@@ -464,10 +464,13 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		base.prompter = newPrompter(strings.NewReader(""), io.Discard)
 		base.prompter.readPassword = func() ([]byte, error) { return []byte("backup-secret"), nil }
-		backupPath := filepath.Join(root, "backup.without-extension")
+		backupPath := filepath.Join(root, "backup.cxf.age")
 		_, _, err = executeSubcommand(t, []string{"export", "--session", session, "personal", backupPath}, newExportCommand, base, "")
 		require.NoError(t, err)
-		_, _, err = executeSubcommand(t, []string{"restore", "--name", "Restored", backupPath}, newRestoreCommand, base, "")
+		// Restore still detects encrypted CXF after the file has been renamed.
+		renamed := filepath.Join(root, "backup.without-extension")
+		require.NoError(t, os.Rename(backupPath, renamed))
+		_, _, err = executeSubcommand(t, []string{"restore", "--name", "Restored", renamed}, newRestoreCommand, base, "")
 		require.ErrorContains(t, err, "requires stdin to be a terminal")
 		infos, err := store.Vaults()
 		require.NoError(t, err)

@@ -95,7 +95,7 @@ func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	vault := testExportVault(t, "Personal")
+	vault := testExportVault(t, "Personal.CxF.AgE")
 	view := newExportCredentialsView(window, nil, vault, ExportCredentialsOptions{
 		Back: func() {},
 	})

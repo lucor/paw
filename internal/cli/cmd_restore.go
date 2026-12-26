@@ -65,7 +65,7 @@ func (cmd *RestoreCmd) Run(ctx context.Context, _ *urfave.Command) error {
 	}
 	defer file.Close()
 	var backup *storage.PawBackup
-	if strings.EqualFold(filepath.Ext(cmd.backupPath), ".paw") {
+	if strings.EqualFold(filepath.Ext(cmd.backupPath), storage.PawArchiveSuffix) {
 		password, readErr := cmd.prompter.askPassword("Archive password")
 		if readErr != nil {
 			return readErr

@@ -34,12 +34,6 @@ type restoreFlow struct {
 	backup            *storage.PawBackup
 }
 
-const (
-	restorePlainBackupSuffix     = ".cxf"
-	restoreEncryptedBackupSuffix = ".cxf.age"
-	restoreArchiveBackupSuffix   = ".paw"
-)
-
 // RestoreBackupOptions configures the backup restoration flow.
 type RestoreBackupOptions struct {
 	Restored                  func(*model.Vault)
@@ -92,9 +86,9 @@ func (f *restoreFlow) selectFile(message string) {
 // restoreBackupFileFilter matches Paw backup names, including the compound age extension.
 type restoreBackupFileFilter struct{}
 
+// Matches accepts all supported backup filenames.
 func (restoreBackupFileFilter) Matches(uri fyne.URI) bool {
-	name := strings.ToLower(uri.Name())
-	return strings.HasSuffix(name, restorePlainBackupSuffix) || strings.HasSuffix(name, restoreEncryptedBackupSuffix) || strings.HasSuffix(name, restoreArchiveBackupSuffix)
+	return storage.ExportSuffix(uri.Name()) != ""
 }
 
 func (f *restoreFlow) busy(title string, cancel func()) {
@@ -145,8 +139,9 @@ func (f *restoreFlow) decode(reader fyne.URIReadCloser, password string) {
 	}()
 }
 
+// isPawArchiveURI identifies backups that require the archive reader.
 func isPawArchiveURI(uri fyne.URI) bool {
-	return uri != nil && strings.EqualFold(filepath.Ext(uri.Name()), restoreArchiveBackupSuffix)
+	return uri != nil && strings.EqualFold(filepath.Ext(uri.Name()), storage.PawArchiveSuffix)
 }
 
 func restoreErrorMessage(err error) string {

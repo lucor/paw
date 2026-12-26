@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- cli: `paw cli export VAULT FILE` now selects the format by filename extension, ignoring case. The `--paw` flag was removed. Use `.paw` for encrypted Paw archives, `.cxf.age` for encrypted CXF or `.cxf` with `--plaintext` for plaintext CXF. Missing and unsupported extensions are rejected.
 - ui: move Export vault to Vault settings under Backup, default to encrypted Paw archives, and suggest timestamped filenames.
 - ui: use an OTP icon for the Codes tab.
 - settings: default to a five-minute auto-lock for new profiles.

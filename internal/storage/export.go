@@ -13,11 +13,32 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"filippo.io/age"
 	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/model"
 )
+
+const (
+	// PawArchiveSuffix identifies encrypted archives with attachment support.
+	PawArchiveSuffix = ".paw"
+	// EncryptedCXFSuffix identifies password-encrypted CXF documents.
+	EncryptedCXFSuffix = ".cxf.age"
+	// PlaintextCXFSuffix identifies unencrypted CXF documents.
+	PlaintextCXFSuffix = ".cxf"
+)
+
+// ExportSuffix returns the canonical export suffix or an empty string for unsupported names.
+func ExportSuffix(name string) string {
+	name = strings.ToLower(name)
+	for _, suffix := range []string{PawArchiveSuffix, EncryptedCXFSuffix, PlaintextCXFSuffix} {
+		if strings.HasSuffix(name, suffix) {
+			return suffix
+		}
+	}
+	return ""
+}
 
 // PlaintextExportWarning describes the disclosure inherent in a plaintext export.
 const PlaintextExportWarning = "The exported file will contain your credentials in plaintext. Anyone with access to this file can read them."
