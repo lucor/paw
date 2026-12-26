@@ -7,32 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.38.0 - 26 Dec 2026
+
 ### Added
 
-- feat(android): unlock vaults with biometrics on supported Android devices.
+- feat(android): unlock vaults with biometrics on supported devices [#28](https://github.com/lucor/paw/issues/28)
+- feat(cli): add vault name completion to `paw cli export`
 
 ### Changed
 
-- cli: `paw cli export VAULT FILE` now selects the format by filename extension, ignoring case. The `--paw` flag was removed. Use `.paw` for encrypted Paw archives, `.cxf.age` for encrypted CXF or `.cxf` with `--plaintext` for plaintext CXF. Missing and unsupported extensions are rejected.
-- ui: move Export vault to Vault settings under Backup, default to encrypted Paw archives, and suggest timestamped filenames.
-- ui: use an OTP icon for the Codes tab.
-- settings: default to a five-minute auto-lock for new profiles.
-- settings: disable automatic favicon downloads by default for new profiles.
-- ui: refine the light and dark themes for controls, status colors, and password strength.
+- feat(cli)!: choose the export format by file extension. Use `.paw` in place of `--paw`, `.cxf.age` for encrypted CXF, or `.cxf` with `--plaintext`.
+- ui: move Export vault to Vault settings under Backup. Default to encrypted Paw archives and suggest a filename with the date and time.
+- ui: use a one-time password icon for the Codes tab.
+- settings: lock vaults after five minutes in the background by default for new profiles.
+- settings: turn off automatic favicon downloads by default for new profiles.
+- ui: improve contrast in the light and dark themes.
+- perf(macOS): speed up locale detection. ([jeandeaual/go-locale#39](https://github.com/jeandeaual/go-locale/pull/39))
 
 ### Fixed
 
-- fix(ui): show website favicons at a consistent size in lists and login details.
-- fix(ui): preserve transparency in ICO favicons and show the login initial when a saved favicon is fully transparent.
-- fix(ui): keep the vault appearance preview visible for long names and narrow windows.
-- fix(ui): show the Android keyboard when tapping the export password confirmation field.
-- fix(ui): support Paw archive export through Android file picker
+- fix(ui): show favicons at a consistent size in lists and login details
+- fix(ui): preserve transparency in ICO favicons and show the login initial when the favicon is fully transparent ([fyne-io/image#10](https://github.com/fyne-io/image/pull/10))
+- fix(ui): keep the vault appearance preview visible with long names and narrow windows
+- fix(ui): show the Android keyboard when confirming the export password
+- fix(ui): save Paw archives through the Android file picker
 
 ### Dependencies
 
 - Updated:
-  - Fyne to Paw's `v2.9.0-dev.paw.2` tag [lucor/fyne#1](https://github.com/lucor/fyne/pull/1).
-  - `github.com/urfave/cli` v3.15.2 → v3.16.3
+  - Fyne to Paw's `v2.9.0-dev.paw.2` tag ([lucor/fyne#1](https://github.com/lucor/fyne/pull/1)).
+  - `github.com/urfave/cli/v3` v3.15.2 → v3.16.3
 
 ## 0.37.0 - 18 Dec 2026
 

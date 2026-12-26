@@ -107,7 +107,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-* github.com/lucor/fyne/v2@v2.9.0-dev.paw.1 - (https://github.com/lucor/fyne/v2)
+* github.com/lucor/fyne/v2@v2.9.0-dev.paw.2 - (https://github.com/lucor/fyne/v2)
 
 BSD 3-Clause License
 
@@ -654,7 +654,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-* github.com/urfave/cli/v3@v3.15.2 - (https://github.com/urfave/cli/v3)
+* github.com/urfave/cli/v3@v3.16.3 - (https://github.com/urfave/cli/v3)
 
 MIT License
 
@@ -1266,7 +1266,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-* fyne.io/tools@v1.7.5 - (https://fyne.io/tools)
+* github.com/lucor/fyne-tools@v0.0.0-20261226112906-36e52b3b027c - (https://github.com/lucor/fyne-tools)
 
 BSD 3-Clause License
 
@@ -1844,7 +1844,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-* github.com/fyne-io/image@v0.1.1 - (https://github.com/fyne-io/image)
+* github.com/lucor/fyne-image@v0.0.0-20261226093254-e038f1e9dd0f - (https://github.com/lucor/fyne-image)
 
 BSD 3-Clause License
 
@@ -2679,7 +2679,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-* github.com/jeandeaual/go-locale@v0.0.0-20250612000132-0ef82f21eade - (https://github.com/jeandeaual/go-locale)
+* github.com/TanbirRamim/go-locale@v0.0.0-20261010025029-2b0d748e7fc6 - (https://github.com/TanbirRamim/go-locale)
 
 MIT License
 
