@@ -185,6 +185,8 @@ var (
 	Settings2 = themed("settings-2")
 	// Note identifies text notes.
 	Note = themed("file-text")
+	// Fingerprint identifies biometric unlock in vault settings.
+	Fingerprint = themed("fingerprint-pattern")
 	// File identifies a generic file attachment.
 	File = themed("file")
 	// Login is the fallback icon for login entries.

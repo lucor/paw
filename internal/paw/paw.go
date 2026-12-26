@@ -175,18 +175,28 @@ func (k *Key) MarshalJSON() ([]byte, error) {
 	return json.Marshal(k.String(), json.Deterministic(true))
 }
 
+// UnmarshalJSON decodes the serialized Hybrid identity into the receiver.
 func (k *Key) UnmarshalJSON(data []byte) error {
 	var v string
 	err := json.Unmarshal(data, &v)
 	if err != nil {
 		return err
 	}
-	identity, err := age.ParseHybridIdentity(v)
+	key, err := ParseKey(v)
 	if err != nil {
-		return fmt.Errorf("invalid hybrid age identity: %w", err)
+		return err
 	}
-	*k = Key{ageIdentity: identity}
+	*k = *key
 	return nil
+}
+
+// ParseKey recovers a Hybrid key from its serialized identity.
+func ParseKey(value string) (*Key, error) {
+	identity, err := age.ParseHybridIdentity(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid hybrid age identity: %w", err)
+	}
+	return &Key{ageIdentity: identity}, nil
 }
 
 // WriteWrapped protects the existing identity with a password without generating a new key.

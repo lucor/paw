@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- feat(android): unlock vaults with biometrics on supported Android devices.
+
 ### Changed
 
 - ui: use an OTP icon for the Codes tab.

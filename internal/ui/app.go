@@ -50,6 +50,11 @@ type app struct {
 	filterListByTag func(string)
 	settingsVaultID string
 	passwordChange  *masterPasswordView
+	biometrics      fyne.Biometrics
+	biometric       *biometricSetting
+	biometricBusy   bool
+	unlockWorker    *UnlockVault
+	unlockClosed    bool
 	deletingVault   bool
 
 	filter        map[string]*vaultFilterOptions
@@ -80,6 +85,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	}
 
 	a := &app{
+		biometrics:    fyne.CurrentApp().Biometrics(),
 		settings:      settings,
 		filter:        make(map[string]*vaultFilterOptions),
 		storage:       s,
@@ -96,9 +102,25 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, func(vau
 	}
 	a.configureAutoLock(a.settings.AutoLock)
 	fyne.CurrentApp().Lifecycle().SetOnExitedForeground(func() { fyne.Do(a.autoLock.exitedForeground) })
-	fyne.CurrentApp().Lifecycle().SetOnEnteredForeground(func() { fyne.Do(a.autoLock.enteredForeground) })
+	// enteredForeground waits for the native window before starting a biometric prompt.
+	enteredForeground := func() {
+		fyne.Do(func() {
+			a.autoLock.enteredForeground()
+			a.resumeVaultUnlock()
+		})
+	}
+	fyne.CurrentApp().Lifecycle().SetOnEnteredForeground(enteredForeground)
+	// Close the password prompt even if the driver stops dispatching shortly afterward.
+	w.SetOnClosed(func() {
+		a.unlockClosed = true
+		a.clearUnlockPassword()
+		a.closeBiometricSetting()
+	})
 	fyne.CurrentApp().Lifecycle().SetOnStopped(func() {
 		fyne.Do(func() {
+			a.unlockClosed = true
+			a.clearUnlockPassword()
+			a.closeBiometricSetting()
 			a.closeSyncConnect()
 			a.autoLock.close()
 			a.revokeAgentSessions()
@@ -256,6 +278,7 @@ func (a *app) setVaultViewByInfo(info model.VaultInfo, back, chooseAnother func(
 	if a.cancelAgentUnlock != nil {
 		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
+	a.clearUnlockPassword()
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	a.closeCodesView()
@@ -337,6 +360,7 @@ func (a *app) addSSHKeysToAgent() {
 // setVaultView selects the vault and remembers it as unlocked.
 func (a *app) setVaultView(vault *model.Vault, vaultID string) {
 	_, alreadyUnlocked := a.unlockedVault[vaultID]
+	a.closeBiometricSetting()
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	if a.vaultID != "" && a.vaultID != vaultID {
@@ -387,10 +411,12 @@ func (a *app) showCurrentVaultView() {
 	if a.stopSyncConnectBefore(a.showCurrentVaultView) {
 		return
 	}
+	a.closeBiometricSetting()
 	a.closeMasterPasswordView()
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	a.win.SetContent(a.main)
+	a.resumeVaultUnlock()
 }
 
 // setWindowTitle updates the title to match the current vault state.
@@ -426,11 +452,13 @@ func (a *app) showSettingsView() {
 		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
 	a.clearUnlockPassword()
+	a.closeBiometricSetting()
 	a.closeItemDetail()
 	a.closePasswordAudit()
 	a.win.SetContent(a.makeSettingsView())
 }
 
+// clearUnlockPassword cancels pending ordinary unlock work and clears its input.
 func (a *app) clearUnlockPassword() {
 	if a.main == nil {
 		return
@@ -451,6 +479,7 @@ func (a *app) lockVault() {
 		a.stopSyncConnectBefore(a.lockVault)
 		return
 	}
+	a.closeBiometricSetting()
 	a.revokeAgentSession(a.vaultID)
 	a.closeMasterPasswordView()
 	a.settingsVaultID = ""
@@ -461,6 +490,7 @@ func (a *app) lockVault() {
 	a.vault = nil
 	a.vaultID = ""
 	a.win.SetContent(a.main)
+	a.showLockedVaultUnlock()
 }
 
 func (a *app) configureAutoLock(key string) {
@@ -469,6 +499,7 @@ func (a *app) configureAutoLock(key string) {
 	}
 }
 
+// lockAllVaults locks every open vault and cancels pending prompts.
 func (a *app) lockAllVaults() {
 	if a.attachmentBusy {
 		a.pendingLock = true
@@ -484,6 +515,7 @@ func (a *app) lockAllVaults() {
 	if a.cancelAgentUnlock != nil {
 		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
+	a.closeBiometricSetting()
 	a.revokeAgentSessions()
 	a.clearUnlockPassword()
 	slog.Debug("locking unlocked vaults", "component", "ui", "count", len(a.unlockedVault))
@@ -498,6 +530,16 @@ func (a *app) lockAllVaults() {
 	a.main.Content = a.makeApp().Content
 	a.main.Refresh()
 	a.win.SetContent(a.main)
+	a.resumeVaultUnlock()
+}
+
+// showLockedVaultUnlock makes biometrics available without prompting during a lock.
+func (a *app) showLockedVaultUnlock() {
+	if u, ok := a.main.Content.(*UnlockVault); ok {
+		u.biometricManual = true
+		u.form.Show()
+		a.resumeVaultUnlock()
+	}
 }
 
 // closeCodesView clears the codes and drops the view for the old vault.

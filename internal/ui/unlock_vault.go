@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
@@ -38,8 +40,16 @@ type UnlockVault struct {
 	contextPanel      *fyne.Container
 	content           fyne.CanvasObject
 	unlockDone        chan struct{}
+	app               *app
+	cancelUnlock      context.CancelFunc
+	biometricStarted  bool
+	biometricManual   bool
+	biometricEnrolled bool
+	biometricButton   *widget.Button
+	form              *fyne.Container
 }
 
+// incorrectMasterPasswordMessage is the inline feedback for password mismatch.
 const incorrectMasterPasswordMessage = "Incorrect master password. Try again."
 
 // UnlockVaultOptions provides callbacks for unlocking and navigation.
@@ -94,6 +104,15 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	u.message = newText("", bodyStyle)
 	u.message.Wrapping = fyne.TextWrapWord
 	u.message.Hide()
+	u.biometricButton = widget.NewButtonWithIcon("Unlock with biometrics", icons.Fingerprint, u.retryBiometrics)
+	u.biometricButton.Hide()
+	u.form = container.NewVBox(
+		newText("Master password", captionStyle),
+		u.password,
+		container.NewThemeOverride(u.passwordError, compactTextTheme{}),
+		container.NewStack(u.button),
+		u.biometricButton,
+	)
 	contextTitle := newText("SSH authentication request", itemTitleStyle)
 	contextBody := newText("Unlock this vault to continue.", bodyStyle)
 	contextIcon := widget.NewIcon(icons.SSH)
@@ -115,7 +134,7 @@ func NewUnlockVault(info model.VaultInfo, store *storage.FileStorage, options Un
 	back := u.clearPasswordWhenLeaving(options.Back)
 	addVault := u.clearPasswordWhenLeaving(options.AddVault)
 	chooseAnother := u.clearPasswordWhenLeaving(options.ChooseAnother)
-	u.content = unlockVaultContent(info, u.password, u.passwordError, u.button, u.activity, u.message, u.contextPanel, back, addVault, chooseAnother)
+	u.content = unlockVaultContent(info, u.form, u.activity, u.message, u.contextPanel, back, addVault, chooseAnother)
 	u.ExtendBaseWidget(u)
 	return u
 }
@@ -160,8 +179,18 @@ func (u *UnlockVault) clearPasswordWhenLeaving(action func()) func() {
 	}
 }
 
-// ClearPassword clears sensitive input when this view is left.
+// ClearPassword cancels authentication and clears sensitive input when this view is left.
 func (u *UnlockVault) ClearPassword() {
+	if u.cancelUnlock != nil {
+		u.cancelUnlock()
+		u.biometricStarted = false
+		u.biometricManual = true
+	}
+	u.form.Show()
+	u.activity.Stop()
+	u.activity.Hide()
+	u.password.Enable()
+	u.biometricButton.Enable()
 	u.incorrectPassword = false
 	u.password.SetText("")
 	u.password.SetValidationError(nil)
@@ -171,54 +200,137 @@ func (u *UnlockVault) ClearPassword() {
 	u.Refresh()
 }
 
+// unlock starts the password path independently of the biometric record.
 func (u *UnlockVault) unlock() {
-	if u.button.Disabled() || u.password.Text == "" {
+	if u.button.Disabled() || u.password.Text == "" || !u.canStartUnlock() ||
+		(u.app != nil && !u.app.isCurrentUnlock(u)) {
 		return
 	}
-
 	password := u.password.Text
+	// authenticate loads the password-protected key and recognizes a wrong password.
+	authenticate := func(context.Context) unlockResult {
+		key, err := u.store.LoadVaultKey(u.info.ID, password)
+		password = ""
+		var invalidPassword *age.NoIdentityMatchError
+		return unlockResult{
+			key:               key,
+			err:               err,
+			incorrectPassword: errors.As(err, &invalidPassword),
+		}
+	}
+	u.startUnlock("Unlocking vault…", authenticate)
+}
+
+// unlockResult carries a recovered key or safe feedback back to the unlock view.
+type unlockResult struct {
+	key               *paw.Key
+	err               error
+	incorrectPassword bool
+	biometric         bool
+	retryBiometrics   bool
+	biometricMessage  string
+}
+
+// canStartUnlock serializes requests even when a cancelled worker is still returning.
+func (u *UnlockVault) canStartUnlock() bool {
+	return u.cancelUnlock == nil && (u.app == nil ||
+		(u.app.unlockWorker == nil && u.app.cancelAgentUnlock == nil))
+}
+
+// startUnlock runs authentication and the shared vault loading path off the UI thread.
+func (u *UnlockVault) startUnlock(status string, authenticate func(context.Context) unlockResult) {
+	ctx, cancel := context.WithCancel(context.Background())
+	u.cancelUnlock = cancel
+	if u.app != nil {
+		u.app.unlockWorker = u
+	}
 	u.unlockDone = make(chan struct{})
+	done := u.unlockDone
 	u.password.Disable()
 	u.button.Disable()
+	u.biometricButton.Disable()
 	u.passwordError.Hide()
 	u.message.Hide()
 	u.activity.Show()
 	u.activity.Start()
 	u.message.Importance = widget.MediumImportance
-	u.message.SetText("Unlocking vault…")
+	u.message.SetText(status)
 	u.message.Show()
 	u.Refresh()
 
-	done := u.unlockDone
+	// Keep the guard until the worker has finished, even after cancellation.
 	go func() {
 		defer close(done)
-		defer func() { password = "" }()
-		key, err := u.store.LoadVaultKey(u.info.ID, password)
-		if err != nil {
-			var invalidPassword *age.NoIdentityMatchError
-			if errors.As(err, &invalidPassword) {
-				fyne.DoAndWait(u.showIncorrectPassword)
-				return
+		result := authenticate(ctx)
+		var vault *model.Vault
+		if ctx.Err() == nil && result.key != nil && result.err == nil {
+			vault, result.err = u.store.LoadVault(u.info.ID, result.key)
+			if result.biometric && result.err != nil {
+				result.biometricMessage = "Could not unlock this vault with its biometric identity."
+				result.retryBiometrics = false
 			}
-			fyne.DoAndWait(func() { u.showError(err) })
-			return
-		}
-		vault, err := u.store.LoadVault(u.info.ID, key)
-		if err != nil {
-			fyne.DoAndWait(func() { u.showError(err) })
-			return
 		}
 		fyne.DoAndWait(func() {
-			u.activity.Stop()
-			u.activity.Hide()
-			u.ClearPassword()
-			if u.onUnlocked != nil {
-				u.onUnlocked(vault)
+			u.cancelUnlock = nil
+			if u.app != nil {
+				u.app.unlockWorker = nil
+				if result.biometric {
+					defer u.app.finishBiometricOperation(nil)
+				} else {
+					defer u.app.resumeVaultUnlock()
+				}
 			}
+			cancelled := ctx.Err() != nil
+			cancel()
+			if cancelled || (u.app != nil && !u.app.isCurrentUnlock(u)) {
+				return
+			}
+			u.finishUnlock(result, vault)
 		})
 	}()
 }
 
+// finishUnlock either activates the vault or restores the authentication controls.
+func (u *UnlockVault) finishUnlock(result unlockResult, vault *model.Vault) {
+	u.activity.Stop()
+	u.activity.Hide()
+	u.message.Hide()
+	u.password.Enable()
+	u.biometricButton.Enable()
+	if u.password.Text != "" {
+		u.button.Enable()
+	}
+	if vault != nil {
+		u.ClearPassword()
+		if u.onUnlocked != nil {
+			u.onUnlocked(vault)
+		}
+		return
+	}
+	u.form.Show()
+	if result.biometric {
+		if result.retryBiometrics {
+			u.biometricButton.Show()
+		} else {
+			u.biometricButton.Hide()
+		}
+	}
+	switch {
+	case result.incorrectPassword:
+		u.showIncorrectPassword()
+	case result.biometricMessage == biometricDisabledMessage:
+		u.message.SetText(result.biometricMessage)
+		u.message.Importance = widget.MediumImportance
+		u.message.Show()
+	case result.biometricMessage != "":
+		u.showBiometricError(result.biometricMessage)
+	case result.err != nil:
+		u.showError(result.err)
+	}
+	u.Refresh()
+}
+
+// showIncorrectPassword marks the password field and focuses it for retry.
 func (u *UnlockVault) showIncorrectPassword() {
 	u.activity.Stop()
 	u.activity.Hide()
@@ -238,6 +350,7 @@ func (u *UnlockVault) showIncorrectPassword() {
 	u.Refresh()
 }
 
+// showError displays a storage or identity error from password authentication.
 func (u *UnlockVault) showError(err error) {
 	u.activity.Stop()
 	u.activity.Hide()
@@ -255,7 +368,8 @@ func (u *UnlockVault) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(u.content)
 }
 
-func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordError *widget.Label, unlock *widget.Button, activity *widget.Activity, message *widget.Label, contextPanel *fyne.Container, back, addVault, chooseAnother func()) fyne.CanvasObject {
+// unlockVaultContent lays out navigation, the authentication form and feedback.
+func unlockVaultContent(info model.VaultInfo, form *fyne.Container, activity *widget.Activity, message *widget.Label, contextPanel *fyne.Container, back, addVault, chooseAnother func()) fyne.CanvasObject {
 	heading := newText("Unlock "+info.Name, headingStyle)
 	heading.Alignment = fyne.TextAlignCenter
 	var navigation fyne.CanvasObject
@@ -280,8 +394,7 @@ func unlockVaultContent(info model.VaultInfo, password *widget.Entry, passwordEr
 		container.New(layout.NewCustomPaddedLayout(pawSize(pawSizeNamePagePadding), pawSize(pawSizeNamePagePadding), 0, 0), container.NewCenter(badge)),
 		heading,
 		contextPanel,
-		container.NewVBox(newText("Master password", captionStyle), password, container.NewThemeOverride(passwordError, compactTextTheme{})),
-		container.NewStack(unlock),
+		form,
 	}
 	if chooseAnotherAction != nil {
 		fields = append(fields, chooseAnotherAction)

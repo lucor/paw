@@ -160,35 +160,35 @@ func NewSettingsView(settings *model.Settings, store *storage.FileStorage, windo
 	})
 	content := container.NewVBox(
 		settingsSection("Security",
-			e.row("Auto-lock", settingsAutoLockDescription, icons.Timer, autoLock),
-			e.row("Estimate password strength", "Check passwords for common words and patterns.", icons.Password, estimator)),
+			settingsRow("Auto-lock", settingsAutoLockDescription, icons.Timer, autoLock),
+			settingsRow("Estimate password strength", "Check passwords for common words and patterns.", icons.Password, estimator)),
 		settingsSection("General",
 			deviceNameRow(deviceName),
-			e.row("Startup vault", "", icons.Play, startup),
-			e.row("Download favicons", "Download website icons automatically", icons.Image, favicon)),
+			settingsRow("Startup vault", "", icons.Play, startup),
+			settingsRow("Download favicons", "Download website icons automatically", icons.Image, favicon)),
 		settingsSection("Password generator",
-			e.row("Passphrase", "Words", icons.WholeWord, e.stepper(
+			settingsRow("Passphrase", "Words", icons.WholeWord, e.stepper(
 				&p.Password.Passphrase.DefaultLength,
 				paw.PassphrasePasswordMinLength,
 				paw.PassphrasePasswordMaxLength,
 				1,
 				func(settings *model.Settings, value int) { settings.Password.Passphrase.DefaultLength = value },
 			)),
-			e.row("PIN", "Digits", icons.Hash, e.stepper(
+			settingsRow("PIN", "Digits", icons.Hash, e.stepper(
 				&p.Password.Pin.DefaultLength,
 				paw.PinPasswordMinLength,
 				paw.PinPasswordMaxLength,
 				1,
 				func(settings *model.Settings, value int) { settings.Password.Pin.DefaultLength = value },
 			)),
-			e.row("Random password", "Characters", icons.Password, e.stepper(
+			settingsRow("Random password", "Characters", icons.Password, e.stepper(
 				&p.Password.Random.DefaultLength,
 				paw.RandomPasswordMinLength,
 				paw.RandomPasswordMaxLength,
 				1,
 				func(settings *model.Settings, value int) { settings.Password.Random.DefaultLength = value },
 			))),
-		settingsSection("Appearance", e.row("Theme", "", icons.SunMoon, appearance)),
+		settingsSection("Appearance", settingsRow("Theme", "", icons.SunMoon, appearance)),
 		settingsSection("About", about),
 	)
 	header := newPageHeader(e.BackButton, newText("Settings", titleStyle), nil)
@@ -256,7 +256,8 @@ func (e *SettingsView) save(update func(*model.Settings)) bool {
 	return true
 }
 
-func (e *SettingsView) row(title, description string, icon fyne.Resource, control fyne.CanvasObject) fyne.CanvasObject {
+// settingsRow pairs a setting with its control in app and vault preferences.
+func settingsRow(title, description string, icon fyne.Resource, control fyne.CanvasObject) fyne.CanvasObject {
 	label := newText(title, itemTitleStyle)
 	textContent := container.New(layout.NewCustomPaddedVBoxLayout(0), label)
 	if description != "" {

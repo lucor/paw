@@ -77,6 +77,10 @@ var icons = []icon{
 	{name: "file-key", variants: light | dark},
 	{name: "file-output", variants: light | dark},
 	{name: "file-text", variants: light | dark},
+	{
+		name:     "fingerprint-pattern",
+		variants: light | dark,
+	},
 	{name: "folder", variants: light | dark},
 	{name: "folder-open", variants: light | dark},
 	{name: "form", variants: light | dark},

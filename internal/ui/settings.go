@@ -8,6 +8,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 )
 
+// makeSettingsView builds application settings with a return to the existing main view.
 func (a *app) makeSettingsView() fyne.CanvasObject {
 	if a.settings == nil {
 		a.settings = model.NewDefaultSettings()
@@ -15,12 +16,15 @@ func (a *app) makeSettingsView() fyne.CanvasObject {
 	view := NewSettingsView(a.settings, a.storage, a.win)
 	view.configureAutoLock = a.configureAutoLock
 	a.connectAboutNavigation(view)
-	view.BackButton.OnTapped = func() {
+	// back restores the current screen and resumes any deferred biometric availability check.
+	back := func() {
 		if a.vault != nil {
 			a.refreshCurrentView()
 		}
 		a.win.SetContent(a.main)
+		a.resumeVaultUnlock()
 	}
+	view.BackButton.OnTapped = back
 	return view.View
 }
 

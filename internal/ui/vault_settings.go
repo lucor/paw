@@ -24,6 +24,7 @@ import (
 type VaultSettingsOptions struct {
 	Name           string
 	Appearance     model.VaultAppearance
+	BiometricRow   fyne.CanvasObject
 	Edit           func()
 	ChangePassword func()
 	DeleteVault    func()
@@ -43,8 +44,12 @@ func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
 	danger := newNavigationRow("Delete vault", dangerIcon, options.DeleteVault)
 	securityHeading := newText("Security", sectionTitleStyle)
 	dangerHeading := newText("Danger zone", sectionTitleStyle)
+	section := container.New(layout.NewCustomPaddedVBoxLayout(0), securityHeading, security)
+	if options.BiometricRow != nil {
+		section.Add(options.BiometricRow)
+	}
 	content := container.NewVBox(row, widget.NewSeparator(),
-		container.New(layout.NewCustomPaddedVBoxLayout(0), securityHeading, security),
+		section,
 		widget.NewSeparator(),
 		container.New(layout.NewCustomPaddedVBoxLayout(0), dangerHeading, danger))
 	return newSecondaryPage(header, nil, container.NewVScroll(content))
@@ -144,7 +149,9 @@ func (a *app) showVaultSettingsView() {
 	a.showVaultSettings()
 }
 
+// showVaultSettings binds settings to one visit to the selected vault.
 func (a *app) showVaultSettings() {
+	a.closeBiometricSetting()
 	if a.vault == nil || a.vaultID == "" || a.settingsVaultID != a.vaultID {
 		a.settingsVaultID = ""
 		a.showCurrentVaultView()
@@ -170,11 +177,19 @@ func (a *app) showVaultSettings() {
 			break
 		}
 	}
+	b := a.newBiometricSetting(name)
 	view := NewVaultSettingsView(VaultSettingsOptions{
-		Name:           name,
-		Appearance:     appearance,
-		Edit:           func() { a.showVaultIdentityEditor(vaultID, name, appearance) },
-		ChangePassword: a.showChangeMasterPassword,
+		BiometricRow: b.row,
+		Name:         name,
+		Appearance:   appearance,
+		Edit: func() {
+			a.closeBiometricSetting()
+			a.showVaultIdentityEditor(vaultID, name, appearance)
+		},
+		ChangePassword: func() {
+			a.closeBiometricSetting()
+			a.showChangeMasterPassword()
+		},
 		DeleteVault: func() {
 			a.confirmDeleteVault(vaultID, name)
 		},
@@ -184,6 +199,8 @@ func (a *app) showVaultSettings() {
 		},
 	})
 	a.win.SetContent(view)
+	b.view = view
+	b.load()
 }
 
 func (a *app) confirmDeleteVault(vaultID, name string) {

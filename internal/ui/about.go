@@ -36,16 +36,29 @@ func NewAboutPawView(window fyne.Window, back func()) fyne.CanvasObject {
 	})
 }
 
+// showAboutPawView restores the previous screen when the user returns.
 func (a *app) showAboutPawView(back fyne.CanvasObject) {
 	if a.cancelAgentUnlock != nil {
 		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), true)
 		back = a.win.Content()
 	}
 	a.clearUnlockPassword()
+	// The desktop menu can interrupt enrollment. Back needs a fresh visit
+	// because the previous row can no longer accept asynchronous results.
+	if a.biometric != nil && a.biometric.current() {
+		a.closeBiometricSetting()
+		a.win.SetContent(NewAboutPawView(a.win, a.showVaultSettings))
+		return
+	}
 	if back == nil {
 		back = a.main
 	}
-	a.win.SetContent(NewAboutPawView(a.win, func() { a.win.SetContent(back) }))
+	// restore returns to the previous screen and resumes any deferred availability check.
+	restore := func() {
+		a.win.SetContent(back)
+		a.resumeVaultUnlock()
+	}
+	a.win.SetContent(NewAboutPawView(a.win, restore))
 }
 
 func newAboutPawView(back func(), openURL func(*url.URL)) fyne.CanvasObject {

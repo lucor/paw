@@ -27,6 +27,7 @@ func (a *app) showCreateVaultView() {
 		a.cancelAgentUnlock(errors.New("vault unlock cancelled"), false)
 	}
 	a.clearUnlockPassword()
+	a.closeBiometricSetting()
 	a.closeItemDetail()
 	a.win.SetContent(NewCreateVault(CreateVaultOptions{
 		Back:                      a.showCurrentVaultView,
@@ -117,7 +118,7 @@ func (a *app) showVaultSelector(vaults []model.VaultInfo) {
 	a.showCurrentVaultView()
 }
 
-// makeUnlockVaultView displays the password form for a locked vault.
+// makeUnlockVaultView builds the ordinary unlock request for a locked vault.
 func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func()) fyne.CanvasObject {
 	if a.storage != nil {
 		vaults, err := a.storage.Vaults()
@@ -130,7 +131,7 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 			chooseAnother = func() { a.showVaultSelector(vaults) }
 		}
 	}
-	return NewUnlockVault(info, a.storage, UnlockVaultOptions{
+	u := NewUnlockVault(info, a.storage, UnlockVaultOptions{
 		OnUnlocked: func(vault *model.Vault) {
 			a.vaultSection = 0
 			a.setVaultView(vault, info.ID)
@@ -140,6 +141,9 @@ func (a *app) makeUnlockVaultView(info model.VaultInfo, back, chooseAnother func
 		AddVault:      a.showAddVaultView,
 		ChooseAnother: chooseAnother,
 	})
+	u.app = a
+	u.loadBiometricEnrollment()
+	return u
 }
 
 func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) error {
@@ -168,7 +172,7 @@ func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) err
 			unlockDone <- errors.New("cannot unlock vault while an attachment operation is running")
 			return
 		}
-		if a.cancelAgentUnlock != nil {
+		if a.cancelAgentUnlock != nil || a.unlockWorker != nil {
 			unlockDone <- errors.New("another vault unlock is already pending")
 			return
 		}
@@ -186,6 +190,7 @@ func (a *app) unlockVaultForAgent(vaultID string, requester agent.Requester) err
 			a.cancelAgentUnlock = nil
 			if restoreWindow && a.win.Content() == unlockView {
 				a.win.SetContent(previousWindowContent)
+				a.resumeVaultUnlock()
 			}
 			unlockDone <- reason
 		}

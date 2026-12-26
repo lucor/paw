@@ -23,3 +23,6 @@ Keywords = ["password", "vault", "credentials", "encryption"]
 
 [Migrations]
 fyneDo = true
+
+[Capabilities]
+Biometrics = true

@@ -90,9 +90,11 @@ func (a *backgroundAutoLock) exitedForeground() {
 	log.Printf("auto-lock: entered background timeout=%s", a.delay)
 	a.schedule()
 }
+
+// enteredForeground handles a deadline whose timer has yet to deliver the lock.
 func (a *backgroundAutoLock) enteredForeground() {
 	log.Print("auto-lock: entered foreground")
-	expired := a.expired()
+	expired := a.timer != nil && a.expired()
 	a.stop()
 	a.started = time.Time{}
 	if expired {

@@ -3,7 +3,10 @@ module go.lucor.dev/paw
 go 1.27.0
 
 // Use Paw's downstream patches while Fyne 2.9 is in development.
-replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.1
+replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.2
+
+// Use the Android biometrics capability until it is available upstream.
+replace fyne.io/tools => github.com/lucor/fyne-tools v0.0.0-20261226112906-36e52b3b027c
 
 // Use the ICO decoder fix until it lands upstream.
 // See https://github.com/fyne-io/image/pull/10.
