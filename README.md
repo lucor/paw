@@ -26,6 +26,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 * Desktop application for Linux, macOS, Windows, and FreeBSD
 * Android app for arm64 devices
+* Biometric vault unlock on supported Android devices
 * Desktop GUI and CLI modes from the same executable
 * Hybrid post-quantum age encryption (X25519 and ML-KEM-768)
 * Vault synchronization and cloning directly between devices on the local network
@@ -72,6 +73,8 @@ Download the latest stable packages from the [Releases page](https://github.com/
 #### Android
 
 Download the arm64 `.apk` from the [Releases page](https://github.com/lucor/paw/releases/latest) to your device and open it to install Paw. Android may ask you to allow the browser or file manager opening the APK to install unknown apps. Enable **Allow from this source**, return to the APK, and complete the installation. You can turn off this permission afterward.
+
+Biometric vault unlock is available on Android 11 or later on devices with supported biometrics. After unlocking a vault, go to **Vault settings → Security → Biometric unlock** and confirm your master password. Enable it separately for each vault and device. You can still unlock the vault with your master password.
 
 #### Linux
 
