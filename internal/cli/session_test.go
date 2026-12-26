@@ -36,6 +36,7 @@ type sshFailureAgent struct {
 
 func (a sshFailureAgent) AddSSHKey(crypto.PrivateKey, string, string, string) error { return a.err }
 
+// TestCommandsWithAgentSession exercises CLI commands against a running agent.
 func TestCommandsWithAgentSession(t *testing.T) {
 	// Keep the socket path short enough for Unix sockets on macOS.
 	root, err := os.MkdirTemp("", "paw-cli-")
@@ -382,16 +383,20 @@ func TestCommandsWithAgentSession(t *testing.T) {
 		require.Len(t, sessions, 3)
 		require.Contains(t, []string{sessions[0].ID, sessions[1].ID, sessions[2].ID}, unlockSession)
 		require.Contains(t, []string{sessions[0].ID, sessions[1].ID, sessions[2].ID}, warningSession)
-		expiring := 0
 		for _, active := range sessions {
 			require.Equal(t, vaultID, active.Vault)
-			if active.Lifetime > 0 {
-				expiring++
+			switch active.ID {
+			case unlockSession:
 				require.Greater(t, active.Lifetime, 44*time.Minute)
 				require.LessOrEqual(t, active.Lifetime, 45*time.Minute)
+			case warningSession:
+				require.Greater(t, active.Lifetime, 4*time.Minute)
+				require.LessOrEqual(t, active.Lifetime, 5*time.Minute)
+			default:
+				require.Equal(t, session, active.ID)
+				require.Zero(t, active.Lifetime)
 			}
 		}
-		require.Equal(t, 1, expiring)
 		keys, err := server.List()
 		require.NoError(t, err)
 		require.Len(t, keys, 1)

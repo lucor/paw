@@ -95,6 +95,7 @@ func TestUnlockRejectsNegativeLifetime(t *testing.T) {
 	require.Equal(t, ExitCodeInvalidArguments, exit.ExitCode())
 }
 
+// TestUnlockLifetime checks session lifetimes from defaults, settings and flags.
 func TestUnlockLifetime(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -108,7 +109,11 @@ func TestUnlockLifetime(t *testing.T) {
 		{name: "override", setting: model.AutoLockFiveMinutes, args: []string{"--lifetime", "12m"}, wantLife: 12 * time.Minute},
 		{name: "explicit zero", setting: model.AutoLockFiveMinutes, args: []string{"-t", "0"}},
 		{name: "never", setting: model.AutoLockNever},
-		{name: "missing settings use defaults", missingSettings: true},
+		{
+			name:            "missing settings use defaults",
+			missingSettings: true,
+			wantLife:        5 * time.Minute,
+		},
 		{name: "unsupported setting", setting: "invalid", wantError: "unsupported AutoLock setting \"invalid\""},
 		{name: "override unsupported setting", setting: "invalid", args: []string{"--lifetime", "12m"}, wantLife: 12 * time.Minute},
 	} {

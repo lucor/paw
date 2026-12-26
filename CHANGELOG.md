@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- settings: default to a five-minute auto-lock for new profiles.
+- settings: disable automatic favicon downloads by default for new profiles.
 - ui: refine the light and dark themes for controls, status colors, and password strength.
 
 ### Fixed

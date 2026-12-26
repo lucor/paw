@@ -35,10 +35,11 @@ func TestOnlinePairedDeviceUsesAdvertisedName(t *testing.T) {
 	require.Equal(t, "Previous name", syncConnectDeviceName(device))
 }
 
+// TestSettingsViewEditsAndPersistsSettings checks that edits survive a reload.
 func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
-	app := test.NewApp()
-	t.Cleanup(app.Quit)
-	window := app.NewWindow("Settings")
+	driver := test.NewApp()
+	t.Cleanup(driver.Quit)
+	window := driver.NewWindow("Settings")
 	t.Cleanup(window.Close)
 	settings := model.NewDefaultSettings()
 	settings.DeviceName = "Initial device"
@@ -84,8 +85,9 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	require.Len(t, steppers, 3)
 	require.NotNil(t, view.BackButton)
 
+	require.False(t, favicon.Checked)
 	test.Tap(favicon)
-	require.True(t, settings.FaviconDownloader.Disabled)
+	require.False(t, settings.FaviconDownloader.Disabled)
 	test.Tap(estimator)
 	require.True(t, settings.PasswordEstimatorDisabled)
 	for _, selectWidget := range selects {
@@ -100,10 +102,29 @@ func TestSettingsViewEditsAndPersistsSettings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, settings, persisted)
 	require.True(t, persisted.PasswordEstimatorDisabled)
+	application := &app{
+		win:      window,
+		storage:  store,
+		settings: persisted,
+	}
+	application.showSettingsView()
+	var reloadedChecks []*widget.Check
+	for _, object := range test.LaidOutObjects(window.Content()) {
+		if check, ok := object.(*widget.Check); ok {
+			reloadedChecks = append(reloadedChecks, check)
+		}
+	}
+	require.Len(t, reloadedChecks, 2)
+	require.True(t, reloadedChecks[1].Checked)
+	window.SetContent(view.View)
 	test.Tap(estimator)
 	persisted, err = store.LoadSettings()
 	require.NoError(t, err)
 	require.False(t, persisted.PasswordEstimatorDisabled)
+	test.Tap(favicon)
+	persisted, err = store.LoadSettings()
+	require.NoError(t, err)
+	require.True(t, persisted.FaviconDownloader.Disabled)
 
 	texts := auditTexts(view.View)
 	require.Contains(t, texts, "Settings")
@@ -139,6 +160,7 @@ func TestSettingsPasswordLengthSteppersUseSharedMaximums(t *testing.T) {
 	}
 }
 
+// TestSettingsPersistenceFailureRestoresControlsAndDefersSideEffects checks rollback after a failed save.
 func TestSettingsPersistenceFailureRestoresControlsAndDefersSideEffects(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
@@ -211,7 +233,7 @@ func TestSettingsPersistenceFailureRestoresControlsAndDefersSideEffects(t *testi
 	require.Equal(t, startupVaultLastUsedLabel, startup.Selected)
 	require.Empty(t, deviceName.Text)
 	require.True(t, checks[0].Checked)
-	require.True(t, checks[1].Checked)
+	require.False(t, checks[1].Checked)
 	require.Equal(t, previousForeground, app.Settings().Theme().Color(theme.ColorNameForeground, theme.VariantLight))
 	require.Equal(t, strconv.Itoa(settings.Password.Passphrase.DefaultLength), stepperValueLabel(view.View, plus).Text)
 }
@@ -362,6 +384,7 @@ func TestSettingsViewPersistsStableSelectionKeys(t *testing.T) {
 	require.Equal(t, model.ThemeDark, persisted.Theme)
 }
 
+// TestSettingsViewPersistsCanonicalAutoLockKey checks the displayed default and the stored key.
 func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 	app := test.NewApp()
 	t.Cleanup(app.Quit)
@@ -387,6 +410,7 @@ func TestSettingsViewPersistsCanonicalAutoLockKey(t *testing.T) {
 		}
 	}
 	require.NotNil(t, autoLock)
+	require.Equal(t, "5 minutes", autoLock.Selected)
 	autoLock.SetSelected("1 minute")
 	require.Equal(t, model.AutoLockOneMinute, settings.AutoLock)
 	require.Equal(t, 1, autoLockUpdates)

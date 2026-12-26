@@ -10,6 +10,8 @@ import (
 )
 
 const (
+	// FaviconDownloaderDisabledDefault keeps favicon downloads opt-in.
+	FaviconDownloaderDisabledDefault = true
 	ThemeSystem                      = "system"
 	ThemeLight                       = "light"
 	ThemeDark                        = "dark"
@@ -28,7 +30,6 @@ const (
 	AutoLockFourHours                = "4h"
 	AutoLockEightHours               = "8h"
 	AutoLockOneDay                   = "24h"
-	FaviconDownloaderDisabledDefault = false
 )
 
 // AutoLockDuration converts an AutoLock setting key to its timeout.
@@ -59,12 +60,12 @@ func AutoLockDuration(key string) (time.Duration, bool) {
 	}
 }
 
-// NewDefaultSettings returns the default application settings.
+// NewDefaultSettings returns the settings for a new profile.
 func NewDefaultSettings() *Settings {
 	return &Settings{
 		Theme:        DefaultTheme,
 		StartupVault: DefaultStartupVault,
-		AutoLock:     AutoLockNever,
+		AutoLock:     AutoLockFiveMinutes,
 		FaviconDownloader: FaviconDownloaderSettings{
 			Disabled: FaviconDownloaderDisabledDefault,
 		},

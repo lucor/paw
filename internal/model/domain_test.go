@@ -80,6 +80,7 @@ func TestItemTypeIsZero(t *testing.T) {
 	}
 }
 
+// TestSettingsCompatibility checks saved settings and defaults for new profiles.
 func TestSettingsCompatibility(t *testing.T) {
 	var settings Settings
 	require.NoError(t, json.Unmarshal([]byte(`{"theme":"dark","auto_lock":"1m","password":{"random":{"default_length":27,"default_format":15}}}`), &settings))
@@ -92,7 +93,8 @@ func TestSettingsCompatibility(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &restored))
 	require.Equal(t, settings, restored)
 	defaults := NewDefaultSettings()
-	require.Equal(t, AutoLockNever, defaults.AutoLock)
+	require.Equal(t, AutoLockFiveMinutes, defaults.AutoLock)
+	require.True(t, defaults.FaviconDownloader.Disabled)
 	require.Equal(t, paw.RandomPasswordDefaultLength, defaults.Password.Random.DefaultLength)
 }
 
