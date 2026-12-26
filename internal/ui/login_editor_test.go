@@ -866,6 +866,59 @@ func TestLoginEditorWebsiteRemovalAndFavicon(t *testing.T) {
 	require.Equal(t, "G", editor.favicon.initial.Text)
 }
 
+// TestLoginEditorRetriesTransparentFavicon checks that returning to the original
+// website can repair a blank icon without changing the saved URL.
+func TestLoginEditorRetriesTransparentFavicon(t *testing.T) {
+	item := detailFixture(t)
+	item.Metadata.Favicon = transparentFaviconFixture(t)
+	application, window, store, vault := newAttachmentApplication(t, item)
+	installPawTheme(model.ThemeSystem)
+	editor, err := NewLoginEditor(t.Context(), item, LoginEditorOptions{})
+	require.NoError(t, err)
+	window.SetContent(editor.View)
+	logo := darkFaviconFixture()
+	// downloadFavicon supplies the replacement only for the original host.
+	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+		if address.Hostname() != logo.Host {
+			return nil, "", errors.New("no icon")
+		}
+		return logo.Data, logo.Format, nil
+	}
+	// changeWebsite simulates editing the primary field and leaving it.
+	changeWebsite := func() {
+		editor.Websites[0].SetText("https://other.example")
+		editor.Websites[0].FocusLost()
+		editor.Websites[0].SetText(item.Scope.URLs[0])
+		editor.Websites[0].FocusLost()
+	}
+	fyne.DoAndWait(changeWebsite)
+	var visible bool
+	// readPreview captures the displayed icon on the UI thread.
+	readPreview := func() {
+		visible = editor.favicon.initial == nil && editor.favicon.icon.Resource == editor.faviconValue && editor.faviconValue != nil
+	}
+	// hasLogo waits for the asynchronous download to replace the initial.
+	hasLogo := func() bool {
+		fyne.DoAndWait(readPreview)
+		return visible
+	}
+	require.Eventually(t, hasLogo, time.Second, 10*time.Millisecond)
+	// saveLogin uses the application's normal persistence and detail view.
+	saveLogin := func() {
+		var updated *model.Item
+		updated, err = editor.UpdatedItem()
+		if err == nil {
+			application.saveEditedItem(updated, false)
+		}
+	}
+	fyne.DoAndWait(saveLogin)
+	require.NoError(t, err)
+	saved, err := store.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	require.Equal(t, item.Scope.URLs, saved.Scope.URLs)
+	require.Equal(t, logo, saved.Metadata.Favicon)
+}
+
 func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item, err := model.NewLogin("Test", "", "", model.PasswordSettings{Mode: paw.CustomPassword})

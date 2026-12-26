@@ -137,6 +137,7 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 
+// TestCodesSearchFromVaultNavigation checks search, favicon display and actions in Codes.
 func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	application := test.NewSerializedTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
@@ -285,6 +286,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 	t.Run("filtered row actions", func(t *testing.T) {
 		var row *codeRow
 		var icon fyne.Resource
+		var iconSize, detailSize fyne.Size
 		var credential cxf.TOTP
 		var before, after time.Time
 		var copied string
@@ -293,6 +295,8 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 			row = findMailRow()
 			if row != nil {
 				icon = row.preview.icon.Resource
+				iconSize = row.preview.icon.Size()
+				detailSize = fyne.NewSquareSize(pawSize(pawSizeNameDetailIcon))
 				credential = row.display.settings
 				before = time.Now()
 				fynetest.Tap(row.display.copy)
@@ -302,6 +306,7 @@ func TestCodesSearchFromVaultNavigation(t *testing.T) {
 		})
 		require.NotNil(t, row)
 		require.Equal(t, mail.Metadata.Favicon, icon)
+		require.Equal(t, detailSize, iconSize)
 		require.Equal(t, mailTOTP, credential)
 		first, err := otp.TOTPFromBase32(sha1.New, mailTOTP.Secret, before, int(mailTOTP.Period), int(mailTOTP.Digits))
 		require.NoError(t, err)

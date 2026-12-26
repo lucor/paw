@@ -5,6 +5,10 @@ go 1.27.0
 // Use Paw's downstream patches while Fyne 2.9 is in development.
 replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.1
 
+// Use the ICO decoder fix until it lands upstream.
+// See https://github.com/fyne-io/image/pull/10.
+replace github.com/fyne-io/image => github.com/lucor/fyne-image v0.0.0-20261226093254-e038f1e9dd0f
+
 require (
 	charm.land/bubbletea/v2 v2.0.2
 	charm.land/huh/v2 v2.0.3

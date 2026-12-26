@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
@@ -52,6 +53,7 @@ func TestFaviconPreviewBackgroundStaysLightAcrossThemes(t *testing.T) {
 	}
 }
 
+// TestFaviconPreviewIsUsedInVaultListAndActionRows checks the logo inside each list frame.
 func TestFaviconPreviewIsUsedInVaultListAndActionRows(t *testing.T) {
 	fynetest.NewTempApp(t)
 	installPawTheme(model.ThemeSystem)
@@ -68,6 +70,7 @@ func TestFaviconPreviewIsUsedInVaultListAndActionRows(t *testing.T) {
 			require.Equal(t, pawSize(pawSizeNameListIcon), preview.iconSize)
 			if preview.favicon {
 				listFavicons++
+				require.Equal(t, fyne.NewSquareSize(pawSize(pawSizeNameDetailIcon)), preview.icon.Size())
 				require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
 			} else if preview.initial != nil {
 				listInitials++
@@ -90,9 +93,42 @@ func TestFaviconPreviewIsUsedInVaultListAndActionRows(t *testing.T) {
 		}
 	}
 	require.NotNil(t, codesPreview)
+	require.Equal(t, fyne.NewSquareSize(pawSize(pawSizeNameDetailIcon)), codesPreview.icon.Size())
 	require.Equal(t, theme.Color(pawColorNameFaviconBackground), codesPreview.background.FillColor)
 }
 
+// transparentFaviconFixture represents a previously saved blank logo.
+func transparentFaviconFixture(t *testing.T) *model.Favicon {
+	t.Helper()
+	var encoded bytes.Buffer
+	require.NoError(t, png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 64, 64))))
+	return model.NewFavicon("github.com", encoded.Bytes(), "png")
+}
+
+// TestLoginDetailTransparentFavicon checks the initial for a previously saved blank logo.
+func TestLoginDetailTransparentFavicon(t *testing.T) {
+	item := detailFixture(t)
+	item.Metadata.Favicon = transparentFaviconFixture(t)
+	application, window, store, vault := newAttachmentApplication(t, item)
+	installPawTheme(model.ThemeSystem)
+	stored, err := store.LoadItem(vault, item.ID)
+	require.NoError(t, err)
+	view := showAttachmentItem(t, application, window, stored)
+
+	var initials []string
+	// readInitial captures the visible text on the UI thread.
+	readInitial := func() {
+		for _, object := range fynetest.LaidOutObjects(view) {
+			if text, ok := object.(*canvas.Text); ok && text.Visible() {
+				initials = append(initials, text.Text)
+			}
+		}
+	}
+	fyne.DoAndWait(readInitial)
+	require.Contains(t, initials, "G")
+}
+
+// TestEntryDetailUsesFaviconPreview checks the logo inside the detail header.
 func TestEntryDetailUsesFaviconPreview(t *testing.T) {
 	fynetest.NewTempApp(t)
 	installPawTheme(model.ThemeSystem)
@@ -116,6 +152,7 @@ func TestEntryDetailUsesFaviconPreview(t *testing.T) {
 	}
 	require.NotNil(t, preview)
 	require.Equal(t, pawSize(pawSizeNameDetailIcon), preview.iconSize)
+	require.Equal(t, fyne.NewSquareSize(pawSize(pawSizeNameDetailIcon)), preview.icon.Size())
 	require.Equal(t, theme.Color(pawColorNameFaviconBackground), preview.background.FillColor)
 }
 

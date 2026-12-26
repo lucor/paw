@@ -16,6 +16,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+	"go.lucor.dev/paw/internal/favicon"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"golang.org/x/image/font"
@@ -84,10 +85,15 @@ func (f *iconPreview) SetResource(resource fyne.Resource) {
 	f.refreshDisplay()
 }
 
-// SetLogin uses a non-empty stored favicon, then a title initial, then the generic Login icon.
-func (f *iconPreview) SetLogin(title string, favicon *model.Favicon) {
-	if favicon.HasData() {
-		f.SetResource(favicon)
+// visibleLoginFavicon reports whether a stored logo can replace the initial.
+func visibleLoginFavicon(logo *model.Favicon) bool {
+	return logo.HasData() && (logo.Format != "png" || favicon.VisiblePNG(logo.Data))
+}
+
+// SetLogin uses a visible favicon, then a title initial, then the generic Login icon.
+func (f *iconPreview) SetLogin(title string, logo *model.Favicon) {
+	if visibleLoginFavicon(logo) {
+		f.SetResource(logo)
 		return
 	}
 	letter, palette := loginInitial(title)
@@ -137,8 +143,13 @@ func (f *iconPreview) displayObject() fyne.CanvasObject {
 	return f.iconObject()
 }
 
+// iconObject keeps site logos at the detail size even in compact list rows.
 func (f *iconPreview) iconObject() fyne.CanvasObject {
-	return container.NewCenter(container.NewGridWrap(fyne.NewSquareSize(f.iconSize), f.icon))
+	size := f.iconSize
+	if f.favicon {
+		size = pawSize(pawSizeNameDetailIcon)
+	}
+	return container.NewCenter(container.NewGridWrap(fyne.NewSquareSize(size), f.icon))
 }
 
 func (f *iconPreview) initialObject() fyne.CanvasObject {

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- fix(ui): show website favicons at a consistent size in lists and login details.
+- fix(ui): preserve transparency in ICO favicons and show the login initial when a saved favicon is fully transparent.
+
 ## 0.37.0 - 18 Dec 2026
 
 ### Added

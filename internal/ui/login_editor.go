@@ -384,6 +384,7 @@ func (e *LoginEditor) primaryWebsite() string {
 	return values[0]
 }
 
+// updateWebsitePreview tracks primary URL edits and downloads missing logos on focus loss.
 func (e *LoginEditor) updateWebsitePreview(download bool) {
 	primary := e.primaryWebsite()
 	host := model.LoginWebsiteHostname(primary)
@@ -405,10 +406,12 @@ func (e *LoginEditor) updateWebsitePreview(download bool) {
 			e.favicon.SetLogin(e.Title.Text, e.faviconValue)
 		}
 	}
-	if !download || e.faviconValue != nil || e.websiteSettings.Disabled || host == "" {
+	// Generation zero means the user has never changed the primary URL.
+	// Returning to the original URL after an edit can repair an invisible logo.
+	if !download || e.faviconGeneration == 0 || e.websiteSettings.Disabled || host == "" {
 		return
 	}
-	if e.faviconPending {
+	if e.faviconPending || visibleLoginFavicon(e.faviconValue) {
 		return
 	}
 	copy := cloneItem(e.item)
@@ -417,10 +420,6 @@ func (e *LoginEditor) updateWebsitePreview(download bool) {
 	}
 	website, err := model.ParseLoginWebsite(primary)
 	if err != nil || website.URL().Scheme != "https" {
-		return
-	}
-	// An unchanged primary must not trigger a request merely on focus loss.
-	if len(e.initial.websites) > 0 && primary == e.initial.websites[0] {
 		return
 	}
 	e.faviconGeneration++

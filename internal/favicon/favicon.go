@@ -42,11 +42,35 @@ func Download(ctx context.Context, u *url.URL, opts Options) ([]byte, string, er
 		return nil, "", fmt.Errorf("downloaded favicon has no image data")
 	}
 
+	// Some ICO files decode successfully but lose all opacity.
+	raster := resize(result.Icon.Raster, storedRasterSize)
+	if !hasVisiblePixel(raster) {
+		return nil, "", fmt.Errorf("downloaded favicon is fully transparent")
+	}
 	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, resize(result.Icon.Raster, storedRasterSize)); err != nil {
+	if err := png.Encode(&encoded, raster); err != nil {
 		return nil, "", fmt.Errorf("encode resized favicon: %w", err)
 	}
 	return encoded.Bytes(), "png", nil
+}
+
+// VisiblePNG checks previously saved PNGs before they replace a login initial.
+func VisiblePNG(data []byte) bool {
+	icon, err := sharedfavicon.Decode(data)
+	return err == nil && icon.Format == "png" && hasVisiblePixel(icon.Raster)
+}
+
+// hasVisiblePixel accepts even a single partially opaque pixel.
+func hasVisiblePixel(img image.Image) bool {
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if _, _, _, alpha := img.At(x, y).RGBA(); alpha != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func resize(source image.Image, size int) image.Image {
