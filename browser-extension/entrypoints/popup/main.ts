@@ -14,6 +14,7 @@ import {
   type CredentialField,
   decodeResponse,
   isObject,
+  type LoginAddWebsiteRequest,
   type LoginSummary,
   type LoginViewRequest,
   type SearchRequest,
@@ -55,7 +56,12 @@ import "./style.css";
 type SessionCommand = Exclude<
   SessionMessage,
   {
-    type: "login.search" | "login.copy" | "vault.open" | "login.view";
+    type:
+      | "login.search"
+      | "login.copy"
+      | "vault.open"
+      | "login.view"
+      | "login.add_website";
   }
 >;
 
@@ -433,9 +439,9 @@ async function openVault(id: string): Promise<void> {
   });
 }
 
-// navigate keeps both navigation actions exclusive until the popup gets a reply.
+// navigate keeps navigation exclusive until the popup gets a reply.
 async function navigate(
-  request: VaultOpenRequest | LoginViewRequest,
+  request: VaultOpenRequest | LoginViewRequest | LoginAddWebsiteRequest,
 ): Promise<void> {
   if (!authorizedViewActive || vaultTrigger.disabled) return;
   const generation = lifecycle;
@@ -443,6 +449,27 @@ async function navigate(
   vaultTrigger.disabled = true;
   unlockButton.disabled = true;
   try {
+    if (request.action === "login.add_website") {
+      const [tab] = await browser.tabs
+        .query({
+          active: true,
+          currentWindow: true,
+        })
+        .catch(() => []);
+      if (generation !== lifecycle || !authorizedViewActive) return;
+      if (
+        !pageTarget ||
+        !tab ||
+        tab.pendingUrl ||
+        tab.id !== pageTarget.tabId ||
+        tab.windowId !== pageTarget.windowId ||
+        tab.url !== pageTarget.url ||
+        extractPageOrigin(tab.url) !== request.params.url
+      ) {
+        notify("Page changed. Reopen the popup and try again.", "error");
+        return;
+      }
+    }
     const outcome: unknown = await browser.runtime.sendMessage({
       type: request.action,
       params: request.params,
@@ -466,7 +493,16 @@ async function navigate(
         return;
       }
       if (
-        request.action === "login.view" &&
+        request.action === "login.add_website" &&
+        outcome.kind === "failure" &&
+        outcome.code === "website_already_associated"
+      ) {
+        refreshLogins();
+        notify("Website already associated with this login.", "error");
+        return;
+      }
+      if (
+        request.action !== "vault.open" &&
         outcome.kind === "failure" &&
         outcome.code === "login_unavailable"
       ) {
@@ -500,9 +536,11 @@ async function navigate(
   }
   if (generation === lifecycle)
     notify(
-      request.action === "login.view"
-        ? "Could not open login in Paw."
-        : "Could not open vault in Paw.",
+      request.action === "login.add_website"
+        ? "Could not add website in Paw."
+        : request.action === "login.view"
+          ? "Could not open login in Paw."
+          : "Could not open vault in Paw.",
       "error",
     );
 }
@@ -729,7 +767,7 @@ function openCredentialMenu(
       menu.append(button);
     }
   }
-  // Navigation needs only saved IDs, even when the page cannot accept Fill.
+  // View remains available even when the page cannot accept Fill.
   const view = document.createElement("button");
   view.type = "button";
   view.tabIndex = -1;
@@ -748,6 +786,29 @@ function openCredentialMenu(
   }
   view.addEventListener("click", viewLogin);
   menu.append(document.createElement("hr"), view);
+  const origin = pageOrigin;
+  if (authorizedViewActive && pageTarget && origin && !login.matches_origin) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.tabIndex = -1;
+    add.setAttribute("role", "menuitem");
+    add.append(createThemedIcon("globe"), "Add website");
+    // addWebsite binds the selected login to the origin shown at popup open.
+    function addWebsite(): void {
+      closeMenu();
+      if (!origin) return;
+      void navigate({
+        action: "login.add_website",
+        params: {
+          vault_id: login.vault_id,
+          item_id: login.item_id,
+          url: origin,
+        },
+      });
+    }
+    add.addEventListener("click", addWebsite);
+    menu.append(add);
+  }
   positionCredentialMenu();
   menu.querySelector("button")?.focus({
     preventScroll: true,

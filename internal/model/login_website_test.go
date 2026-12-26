@@ -15,6 +15,26 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 )
 
+// TestLoginWebsiteOrigin checks that serialization preserves exact matches.
+func TestLoginWebsiteOrigin(t *testing.T) {
+	for input, want := range map[string]string{
+		"https://EXAMPLE.com.:443/a?q=x#part": "https://example.com.",
+		"https://bücher.example:8443/path":    "https://xn--bcher-kva.example:8443",
+		"https://192.0.2.1:443":               "https://192.0.2.1",
+		"https://[2001:0db8::1]:443":          "https://[2001:db8::1]",
+		"https://[::ffff:c000:201]:8443":      "https://[::ffff:192.0.2.1]:8443",
+	} {
+		got, ok := LoginWebsiteOrigin(input)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+		require.True(t, LoginWebsitesMatchOrigin([]string{got}, input))
+	}
+	for _, invalid := range []string{"example.com", "https://127.1", "https://@example.org", "https://example.org:", "http://example.org"} {
+		_, ok := LoginWebsiteOrigin(invalid)
+		require.False(t, ok)
+	}
+}
+
 func TestSetLoginWebsites(t *testing.T) {
 	item, err := NewLogin("Example", "", "", PasswordSettings{Mode: paw.CustomPassword})
 	require.NoError(t, err)

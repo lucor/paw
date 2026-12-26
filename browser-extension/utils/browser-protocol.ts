@@ -63,6 +63,8 @@ export const ACTION_LOGIN_GET = "login.get";
 
 // ACTION_LOGIN_VIEW opens the saved login without requesting credentials.
 export const ACTION_LOGIN_VIEW = "login.view";
+// ACTION_LOGIN_ADD_WEBSITE proposes an origin for explicit review in Paw.
+export const ACTION_LOGIN_ADD_WEBSITE = "login.add_website";
 
 // ACTION_VAULT_OPEN requests navigation in Paw without unlocking the vault.
 export const ACTION_VAULT_OPEN = "vault.open";
@@ -99,6 +101,7 @@ export const PROTOCOL_ERROR_CODES = [
   "vault_unavailable",
   "credential_unavailable",
   "origin_mismatch",
+  "website_already_associated",
 ] as const;
 /**
  * ProtocolErrorCode names one stable error emitted by the backend protocol.
@@ -205,6 +208,14 @@ export type LoginViewRequest = {
   };
 };
 
+// LoginAddWebsiteRequest carries only saved IDs and the current HTTPS origin.
+export type LoginAddWebsiteRequest = {
+  action: typeof ACTION_LOGIN_ADD_WEBSITE;
+  params: LoginViewRequest["params"] & {
+    url: string;
+  };
+};
+
 // VaultOpenRequest identifies a vault in Paw's current catalog.
 export type VaultOpenRequest = {
   action: typeof ACTION_VAULT_OPEN;
@@ -220,7 +231,8 @@ export type BrowserRequest =
   | SearchRequest
   | LoginGetRequest
   | VaultOpenRequest
-  | LoginViewRequest;
+  | LoginViewRequest
+  | LoginAddWebsiteRequest;
 
 // Display favicon data as an image; never insert it as inline SVG or HTML.
 /**
@@ -561,12 +573,28 @@ export function validateRequest(value: unknown): value is BrowserRequest {
         isBrowserName(value.params.browser_name))
     );
   }
-  if (value.action === ACTION_LOGIN_VIEW) {
+  if (
+    value.action === ACTION_LOGIN_VIEW ||
+    value.action === ACTION_LOGIN_ADD_WEBSITE
+  ) {
+    const keys = [
+      "vault_id",
+      "item_id",
+    ];
+    if (value.action === ACTION_LOGIN_ADD_WEBSITE) {
+      keys.push("url");
+      const url = value.params.url;
+      // URL parsing alone would discard empty suffixes and normalize paths.
+      if (
+        typeof url !== "string" ||
+        !/^https:\/\/[^\s/?#@\\%]+$/i.test(url) ||
+        url.endsWith(":") ||
+        !URL.canParse(url)
+      )
+        return false;
+    }
     return (
-      hasOnlyKeys(value.params, [
-        "vault_id",
-        "item_id",
-      ]) &&
+      hasOnlyKeys(value.params, keys) &&
       typeof value.params.vault_id === "string" &&
       value.params.vault_id.length > 0 &&
       typeof value.params.item_id === "string" &&
@@ -695,7 +723,8 @@ export function decodeResponse(
     }
   } else if (
     request.action === ACTION_VAULT_OPEN ||
-    request.action === ACTION_LOGIN_VIEW
+    request.action === ACTION_LOGIN_VIEW ||
+    request.action === ACTION_LOGIN_ADD_WEBSITE
   ) {
     if (
       hasOnlyKeys(result, [

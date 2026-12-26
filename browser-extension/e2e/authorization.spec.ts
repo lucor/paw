@@ -16,6 +16,7 @@ import {
 import type { SearchOutcome } from "../utils/session.ts";
 import {
   activateAuthorizationButton,
+  clickLoginHeader,
   hidePaw,
   lockActiveVault,
   pawHasFocus,
@@ -896,7 +897,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     markProgress("work-vault-unlocked");
 
     // A standalone extension page has no toolbar activeTab grant. Supply
-    // only the page URL and let Paw perform the actual origin matching.
+    // a stable tab context and let Paw perform the actual origin matching.
     await popup.addInitScript(() => {
       if (
         "chrome" in window &&
@@ -908,6 +909,8 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
         Object.defineProperty(window.chrome.tabs, "query", {
           value: async () => [
             {
+              id: 1,
+              windowId: 2,
               url: "https://example.invalid/path",
             },
           ],
@@ -980,7 +983,22 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Copy usernameAlt+U",
       "Copy passwordAlt+P",
       "View in Paw",
+      "Add website",
     ]);
+    await expect(menu.getByRole("separator")).toHaveCount(1);
+    const addWebsite = menu.getByRole("menuitem", {
+      name: "Add website",
+    });
+    await expect(addWebsite).not.toHaveAttribute("aria-keyshortcuts");
+    for (const theme of [
+      "light",
+      "dark",
+    ]) {
+      await expect(addWebsite.locator(`.themed-icon-${theme}`)).toHaveAttribute(
+        "src",
+        `/icons/ui/${theme}/globe.png`,
+      );
+    }
     await checkMenuBounds(popup);
     await menu.getByText("Copy username").click();
     await checkCopy(popup, "team");
@@ -1078,6 +1096,35 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Synthetic team",
       "Team calendar",
     ]);
+    // An opened editor is still a draft. Search again on both sides of Save.
+    const calendar = popup.getByRole("listitem").filter({
+      hasText: "Team calendar",
+    });
+    await expect(calendar.locator(".login-fill")).toHaveCount(0);
+    await calendar.locator(".login-actions").click();
+    await addWebsite.click();
+    await expect(popup.locator("html")).toHaveAttribute(
+      "data-close-requested",
+      "true",
+    );
+    await expect.poll(pawHasFocus).toBe(true);
+    await popup.reload();
+    await expect(calendar).toBeVisible();
+    await expect(calendar.locator(".login-fill")).toHaveCount(0);
+    clickLoginHeader("Save");
+    await popup.reload();
+    await expect(
+      calendar.getByRole("button", {
+        name: "Fill Team calendar",
+      }),
+    ).toBeVisible();
+    await calendar.locator(".login-actions").click();
+    await expect(addWebsite).toHaveCount(0);
+    await expect(menu.getByText("Fill password")).toBeVisible();
+    await popup.keyboard.press("Escape");
+    clickLoginHeader("Back");
+    await chooseVault(popup, "Work");
+    await expect(popup.locator(".login-title")).toHaveCount(2);
     // Keep a stale Work result while the first popup confirms the lock
     // through Paw's real search response.
     const stale = await context.newPage();

@@ -56,6 +56,24 @@ export function lockActiveVault(): void {
   ]);
 }
 
+// clickLoginHeader activates Save or Back in Paw's fixed desktop header.
+export function clickLoginHeader(action: "Save" | "Back"): void {
+  command("xdotool", [
+    "windowraise",
+    pawWindow(),
+    "windowfocus",
+    "--sync",
+    pawWindow(),
+    "mousemove",
+    "--window",
+    pawWindow(),
+    action === "Save" ? "365" : "22",
+    "52",
+    "click",
+    "1",
+  ]);
+}
+
 /** unlockSyntheticVault enters the synthetic password through Paw's real unlock screen. */
 export function unlockSyntheticVault(password: string): void {
   // Paw starts with More focused, so one Tab moves to the password entry.

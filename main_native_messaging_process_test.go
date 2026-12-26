@@ -79,6 +79,13 @@ func TestNativeMessagingProcessHelper(t *testing.T) {
 				}
 				return ""
 			},
+			// AddLoginWebsite checks the canonical origin on the authorized connection.
+			AddLoginWebsite: func(_ context.Context, generation uint64, params browser.LoginAddWebsiteParams) string {
+				if generation != 1 || params.VaultID != "v" || params.ItemID != "i" || params.URL != "https://example.org" {
+					return browser.CodeLoginUnavailable
+				}
+				return ""
+			},
 			// GetLogin returns only the password requested by the copy operation.
 			GetLogin: func(_ context.Context, _ uint64, _ browser.LoginGetParams) (browser.LoginGetResult, string) {
 				return browser.LoginGetResult{
@@ -121,6 +128,7 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 		[]byte(`{"action":"login.search","params":{"query":"Example"}}`),
 		[]byte(`{"action":"login.get","params":{"vault_id":"v","item_id":"i","mode":"copy","fields":["password"]}}`),
 		[]byte(`{"action":"login.view","params":{"vault_id":"v","item_id":"i"}}`),
+		[]byte(`{"action":"login.add_website","params":{"vault_id":"v","item_id":"i","url":"https://EXAMPLE.org:443"}}`),
 		[]byte(`{"action":"unknown.action","params":{}}`),
 		[]byte("{"),
 	}
@@ -138,11 +146,11 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 		case 2:
 			require.Empty(t, response.Result.Get.Username)
 			require.Equal(t, "process-secret", response.Result.Get.Password)
-		case 3:
+		case 3, 4:
 			require.JSONEq(t, `{"result":{"opened":true}}`, string(frame))
-		case 4:
-			require.Equal(t, browser.CodeUnsupportedAction, response.Error.Code)
 		case 5:
+			require.Equal(t, browser.CodeUnsupportedAction, response.Error.Code)
+		case 6:
 			require.Equal(t, browser.CodeInvalidRequest, response.Error.Code)
 		}
 	}

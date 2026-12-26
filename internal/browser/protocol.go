@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"strings"
 	"time"
 
 	"go.lucor.dev/paw/internal/model"
@@ -30,6 +31,10 @@ const (
 	ActionLoginGet    = "login.get"
 	// ActionLoginView opens a login in Paw without returning credentials.
 	ActionLoginView = "login.view"
+	// ActionLoginAddWebsite proposes an HTTPS origin for review in the login editor.
+	ActionLoginAddWebsite = "login.add_website"
+	// CodeWebsiteAlreadyAssociated reports a stale non-matching search result.
+	CodeWebsiteAlreadyAssociated = "website_already_associated"
 	// ActionVaultOpen requests navigation without unlocking a vault.
 	ActionVaultOpen = "vault.open"
 	// CodeVaultUnavailable hides whether a vault exists or allows browser access.
@@ -85,6 +90,13 @@ type Result struct {
 type LoginViewParams struct {
 	VaultID string `json:"vault_id"`
 	ItemID  string `json:"item_id"`
+}
+
+// LoginAddWebsiteParams identifies a saved login and the proposed HTTPS origin.
+type LoginAddWebsiteParams struct {
+	VaultID string `json:"vault_id"`
+	ItemID  string `json:"item_id"`
+	URL     string `json:"url"`
 }
 
 // VaultOpenParams identifies the requested vault in the current catalog.
@@ -252,12 +264,34 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionLoginAddWebsite {
+		if _, err := DecodeLoginAddWebsiteParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	if request.Action == ActionVaultOpen {
 		if _, err := DecodeVaultOpenParams(request); err != nil {
 			return request, ErrInvalidRequest
 		}
 	}
 	return request, nil
+}
+
+// DecodeLoginAddWebsiteParams accepts an origin without any page-specific suffix.
+func DecodeLoginAddWebsiteParams(request Request) (LoginAddWebsiteParams, error) {
+	var params LoginAddWebsiteParams
+	if request.Action != ActionLoginAddWebsite || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil || params.VaultID == "" || params.ItemID == "" {
+		return LoginAddWebsiteParams{}, ErrInvalidRequest
+	}
+	// Check delimiters even for empty queries and fragments. Equivalent IPv6
+	// spellings need not serialize identically in Go and the browser.
+	_, authority, found := strings.Cut(params.URL, "://")
+	origin, ok := model.LoginWebsiteOrigin(params.URL)
+	if !found || strings.ContainsAny(authority, "/?#") || !ok {
+		return LoginAddWebsiteParams{}, ErrInvalidRequest
+	}
+	params.URL = origin
+	return params, nil
 }
 
 // DecodeLoginViewParams accepts only the two required identifiers.
@@ -522,7 +556,7 @@ func (r Response) valid() bool {
 	case CodeInvalidRequest, CodeUnsupportedAction, CodeIntegrationUnavailable, CodeNoEligibleVault,
 		CodeAuthorizationDenied, CodeAuthorizationCancelled, CodeAuthorizationTimeout, CodeApplicationBusy,
 		CodeAuthorizationRequired, CodeRequestTimeout, CodeResponseTooLarge,
-		CodeLoginUnavailable, CodeCredentialUnavailable, CodeOriginMismatch, CodeVaultUnavailable:
+		CodeLoginUnavailable, CodeCredentialUnavailable, CodeOriginMismatch, CodeVaultUnavailable, CodeWebsiteAlreadyAssociated:
 		return true
 	default:
 		return false

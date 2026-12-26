@@ -103,10 +103,11 @@ test("only authorized connections notify on closure even without a popup", async
   expect(notify).toHaveBeenCalledTimes(2);
 });
 
-// checkNavigation exercises both actions against the same connection lifecycle.
+// checkNavigation exercises navigation actions against the same connection lifecycle.
 describe.each([
   "vault.open",
   "login.view",
+  "login.add_website",
 ] as const)("%s navigation", function checkNavigation(action) {
   // target contains only the catalog ID.
   const target = {
@@ -117,11 +118,18 @@ describe.each([
     ...target,
     item_id: "item",
   };
+  // website proposes a change to the same saved login.
+  const website = {
+    ...login,
+    url: "https://example.org",
+  };
   // navigate sends the action under test.
   function navigate(session: AuthorizationSession) {
     return action === "vault.open"
       ? session.openVault(target)
-      : session.viewLogin(login);
+      : action === "login.add_website"
+        ? session.addLoginWebsite(website)
+        : session.viewLogin(login);
   }
   // busy represents a local rejection before dispatch.
   const busy = {
@@ -141,7 +149,12 @@ describe.each([
     const handler = createSessionMessageHandler(session, sender.id, sender.url);
     const command = {
       type: action,
-      params: action === "vault.open" ? target : login,
+      params:
+        action === "vault.open"
+          ? target
+          : action === "login.add_website"
+            ? website
+            : login,
     };
     expect((await navigate(session)).kind).toBe("unavailable");
     expect(created()).toBe(0);
@@ -183,17 +196,8 @@ describe.each([
     ).toBe(false);
     expect(port.sent).toHaveLength(1);
     expect(handler(command, sender, reply.resolve)).toBe(true);
-    expect(port.sent[1]).toEqual(
-      action === "vault.open"
-        ? {
-            action,
-            params: target,
-          }
-        : {
-            action,
-            params: login,
-          },
-    );
+    expect(port.sent[1]?.action).toBe(action);
+    expect(port.sent[1]?.params).toEqual(command.params);
     const result = {
       opened: true,
     };
@@ -246,6 +250,7 @@ describe.each([
     expect(session.beginFill()).toBeUndefined();
     expect(await session.openVault(target)).toEqual(busy);
     expect(await session.viewLogin(login)).toEqual(busy);
+    expect(await session.addLoginWebsite(website)).toEqual(busy);
     expect(await session.search({})).toEqual(busy);
     expect(await session.copy(copy)).toEqual(busy);
     port.receive({
@@ -265,6 +270,29 @@ describe.each([
       action,
     ]);
   });
+
+  if (action === "login.add_website") {
+    test("an already associated website preserves consent", async () => {
+      const port = new FakePort();
+      const { session } = sessionWithPorts([
+        port,
+      ]);
+      const auth = session.authorize();
+      port.receive(authorizedResponse);
+      await auth;
+      const opening = navigate(session);
+      port.receive({
+        error: {
+          code: "website_already_associated",
+        },
+      });
+      expect(await opening).toEqual({
+        kind: "failure",
+        code: "website_already_associated",
+      });
+      expect(session.getState().status).toBe("authorized");
+    });
+  }
 
   test("revocation and disconnect suppress stale navigation success", async () => {
     const first = new FakePort();

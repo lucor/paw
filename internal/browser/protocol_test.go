@@ -327,6 +327,32 @@ func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
 	require.Error(t, err, "responses must reject the removed id field")
 }
 
+// TestLoginAddWebsiteProtocol rejects page URLs and ambiguous authorities.
+func TestLoginAddWebsiteProtocol(t *testing.T) {
+	// prefix starts a request whose params are supplied by each case.
+	const prefix = `{"action":"login.add_website","params":`
+	request, err := Decode([]byte(prefix + `{"vault_id":"v","item_id":"i","url":"https://[::ffff:c000:201]:443"}}`))
+	require.NoError(t, err)
+	params, err := DecodeLoginAddWebsiteParams(request)
+	require.NoError(t, err)
+	require.Equal(t, "https://[::ffff:192.0.2.1]", params.URL)
+	for _, invalid := range []string{
+		`{"vault_id":"v","item_id":"i"}`,
+		`{"vault_id":"v","url":"https://example.org"}`,
+		`{"item_id":"i","url":"https://example.org"}`,
+		`{"vault_id":"","item_id":"i","url":"https://example.org"}`,
+		`{"vault_id":"v","item_id":"","url":"https://example.org"}`,
+		`{"vault_id":"v","item_id":"i","url":"https://example.org","extra":false}`,
+	} {
+		_, err := Decode([]byte(prefix + invalid + "}"))
+		require.ErrorIs(t, err, ErrInvalidRequest)
+	}
+	for _, invalid := range []string{"", "http://x", "https://x/", "https://x/a", "https://x?", "https://x#", "https://x?q", "https://x#f", "https://user@x", "https://127.1", "https://x:65536"} {
+		_, err := Decode([]byte(prefix + `{"vault_id":"v","item_id":"i","url":"` + invalid + `"}}`))
+		require.ErrorIs(t, err, ErrInvalidRequest, invalid)
+	}
+}
+
 // TestLoginViewProtocol checks that navigation accepts only a pair of saved IDs.
 func TestLoginViewProtocol(t *testing.T) {
 	request, err := Decode([]byte(`{"action":"login.view","params":{"vault_id":"v","item_id":"i"}}`))

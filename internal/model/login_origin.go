@@ -4,6 +4,7 @@
 package model
 
 import (
+	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -19,6 +20,21 @@ import (
 func LoginWebsiteCanExport(website string) bool {
 	_, ok := parseLoginOrigin(website)
 	return ok
+}
+
+// LoginWebsiteOrigin returns the canonical HTTPS origin used for exact matching.
+func LoginWebsiteOrigin(value string) (string, bool) {
+	origin, ok := parseLoginOrigin(value)
+	if !ok {
+		return "", false
+	}
+	host := origin.host
+	if origin.port != 443 {
+		host = net.JoinHostPort(host, strconv.FormatUint(origin.port, 10))
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return "https://" + host, true
 }
 
 // LoginWebsitesMatchOrigin reports whether any website shares the page's HTTPS origin.

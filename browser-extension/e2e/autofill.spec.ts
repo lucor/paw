@@ -113,7 +113,18 @@ declare global {
         | "login_unavailable"
         | "send_failed"
         | "authorization_required";
-      vaultFailure?: "request_in_progress" | "timeout" | "login_unavailable";
+      vaultFailure?:
+        | "request_in_progress"
+        | "timeout"
+        | "login_unavailable"
+        | "website_already_associated";
+      disconnectOnQuery?: boolean;
+      changedTab?: {
+        id?: number;
+        windowId?: number;
+        url?: string;
+        pendingUrl?: string;
+      };
       truncated?: boolean;
       omitWebsites?: boolean;
       extraLogins?: number;
@@ -417,13 +428,22 @@ async function openProductionPopup(
             window.popupState.openedTabs.push(options);
           },
           // query returns the active tab used by the popup to match logins.
-          query: async () => [
-            {
-              id: 1,
-              windowId: 2,
-              url: activeUrl,
-            },
-          ],
+          query: async () => {
+            if (window.popupState.disconnectOnQuery) {
+              window.popupState.disconnected = true;
+              window.popupState.listener?.("session.disconnected", {
+                id: "paw",
+              });
+            }
+            return [
+              {
+                id: 1,
+                windowId: 2,
+                url: activeUrl,
+                ...window.popupState.changedTab,
+              },
+            ];
+          },
         },
         runtime: {
           id: "paw",
@@ -450,7 +470,8 @@ async function openProductionPopup(
               return window.sendToBackground(message);
             if (
               message.type === "vault.open" ||
-              message.type === "login.view"
+              message.type === "login.view" ||
+              message.type === "login.add_website"
             ) {
               return window.popupState.success
                 ? {
@@ -1716,6 +1737,126 @@ test("production popup aligns login actions with keyboard order", async ({
   await expect(otherWebsite).toBeFocused();
 });
 
+// checkWebsiteNavigation keeps the proposal tied to the original page and saved IDs.
+test("production popup adds only the retained website origin", async function checkWebsiteNavigation({
+  page,
+}) {
+  await openProductionPopup(
+    page,
+    false,
+    "https://accounts.example:8443/login?q=private#form",
+  );
+  const trigger = page.getByRole("button", {
+    name: "Actions for Other",
+  });
+  const add = page.getByRole("menuitem", {
+    name: "Add website",
+  });
+  const feedback = page.locator("#action-feedback");
+  for (const change of [
+    {
+      id: 3,
+    },
+    {
+      windowId: 4,
+    },
+    {
+      url: "https://accounts.example:8443/other",
+    },
+    {
+      pendingUrl: "https://other.example",
+    },
+  ]) {
+    await page.evaluate((tab) => {
+      window.popupState.changedTab = tab;
+    }, change);
+    await trigger.click();
+    await page.keyboard.press("End");
+    await expect(add).toBeFocused();
+    await expect(add).not.toHaveAttribute("aria-keyshortcuts");
+    await page.keyboard.press("Enter");
+    await expect(feedback).toHaveText(
+      "Page changed. Reopen the popup and try again.",
+    );
+    await expect(trigger).toBeFocused();
+  }
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.filter(
+        (command) => command.type === "login.add_website",
+      ),
+    ),
+  ).toHaveLength(0);
+  await page.evaluate(() => {
+    delete window.popupState.changedTab;
+    window.popupState.vaultFailure = "website_already_associated";
+  });
+  const search = page.getByRole("searchbox");
+  await search.fill("other");
+  await expect(page.locator(".login-title")).toHaveCount(1);
+  await trigger.click();
+  await add.click();
+  await expect(feedback).toHaveText(
+    "Website already associated with this login.",
+  );
+  await expect(search).toHaveValue("other");
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.commands.at(-1)?.type))
+    .toBe("login.search");
+  await page.evaluate(() => {
+    window.popupState.success = true;
+  });
+  await trigger.click();
+  await add.click();
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose))
+    .toBe(true);
+  const commands = await page.evaluate(() =>
+    window.popupState.commands.filter(
+      (command) => command.type === "login.add_website",
+    ),
+  );
+  expect(commands).toHaveLength(2);
+  for (const command of commands) {
+    expect(command).toEqual({
+      type: "login.add_website",
+      params: {
+        vault_id: "v",
+        item_id: "j",
+        url: "https://accounts.example:8443",
+      },
+    });
+  }
+});
+
+// checkWebsiteDisconnect verifies that losing consent during the tab query aborts dispatch.
+test("production popup adds only while the original session remains active", async function checkWebsiteDisconnect({
+  page,
+}) {
+  await openProductionPopup(page);
+  await page
+    .getByRole("button", {
+      name: "Actions for Other",
+    })
+    .click();
+  await page.evaluate(() => {
+    window.popupState.disconnectOnQuery = true;
+  });
+  await page
+    .getByRole("menuitem", {
+      name: "Add website",
+    })
+    .click();
+  await expect(page.locator("#connect-button")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.some(
+        (command) => command.type === "login.add_website",
+      ),
+    ),
+  ).toBe(false);
+});
+
 // checkLoginNavigation exercises the menu on an HTTP page without a fill target.
 test("production popup opens a saved login without a page target", async function checkLoginNavigation({
   page,
@@ -1741,6 +1882,7 @@ test("production popup opens a saved login without a page target", async functio
     name: "View in Paw",
   });
   await trigger.click();
+  await expect(menu.getByText("Add website")).toHaveCount(0);
   await expect(menu.getByRole("separator")).toHaveCount(1);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
@@ -1828,6 +1970,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Copy password(?:Alt|Control)\+P$/,
     /^Copy OTP(?:Alt|Control)\+O$/,
     "View in Paw",
+    "Add website",
   ]);
   await page.keyboard.press("Escape");
   const matchActions = page.getByRole("button", {

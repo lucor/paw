@@ -47,6 +47,75 @@ func newTestLoginEditor(t *testing.T, item *model.Item, isNew bool) *LoginEditor
 	return editor
 }
 
+// TestLoginEditorWebsiteProposal checks draft-only changes and exact imported duplicates.
+func TestLoginEditorWebsiteProposal(t *testing.T) {
+	fynetest.NewTempApp(t)
+	// origin is the explicit HTTPS destination selected in the popup.
+	const origin = "https://example.com"
+	for _, websites := range [][]string{
+		{},
+		{"example.com"},
+		{"other.example", "example.com", "example.com/path"},
+		{"https://github.com/original", "example.com/path", "other.example"},
+	} {
+		item := loginEditorFixture(t)
+		item.Scope.URLs = websites
+		item.Metadata.Favicon = model.NewFavicon("github.com", []byte("icon"), "png")
+		original := cloneItem(item)
+		editor := newTestLoginEditor(t, item, false)
+		first := editor.Websites[0]
+		field := editor.proposeWebsite(origin)
+		require.True(t, editor.IsDirty())
+		require.Equal(t, origin, field.Text)
+		require.Equal(t, original.Scope.URLs, item.Scope.URLs)
+		updated, err := editor.UpdatedItem()
+		require.NoError(t, err)
+		require.Same(t, first, editor.Websites[0])
+		switch len(websites) {
+		case 0, 1:
+			require.Len(t, editor.Websites, 1)
+			require.Same(t, first, field)
+			require.Equal(t, []string{origin}, updated.Scope.URLs)
+		default:
+			if websites[1] == "example.com" {
+				require.Equal(t, []string{"other.example", origin, "example.com/path"}, updated.Scope.URLs)
+			} else {
+				require.Equal(t, []string{"https://github.com/original", "example.com/path", "other.example", origin}, updated.Scope.URLs)
+				require.Equal(t, original.Metadata.Favicon, updated.Metadata.Favicon)
+			}
+		}
+		require.Equal(t, original.Credentials, updated.Credentials)
+	}
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"example.com", "example.com"}
+	editor := newTestLoginEditor(t, item, false)
+	editor.proposeWebsite(origin)
+	_, err := editor.UpdatedItem()
+	require.ErrorContains(t, err, "duplicate website")
+	require.True(t, editor.HasValidationErrors())
+	require.Equal(t, []string{origin, "example.com"}, editor.websiteValues())
+}
+
+// TestLoginEditorWebsiteProposalFocus checks that an appended field is visible in a short window.
+func TestLoginEditorWebsiteProposalFocus(t *testing.T) {
+	fynetest.NewTempApp(t)
+	window := fynetest.NewTempWindow(t, nil)
+	item := loginEditorFixture(t)
+	for index := range 12 {
+		item.Scope.URLs = append(item.Scope.URLs, "https://example.org/"+strconv.Itoa(index))
+	}
+	editor := newTestLoginEditor(t, item, false)
+	field := editor.proposeWebsite("https://accounts.example.org")
+	window.SetContent(editor.View)
+	window.Resize(fyne.NewSize(400, 350))
+	editor.focusWebsite(window.Canvas(), field)
+	require.Same(t, field, window.Canvas().Focused())
+	driver := fyne.CurrentApp().Driver()
+	top := driver.AbsolutePositionForObject(field).Y - driver.AbsolutePositionForObject(editor.scroll).Y
+	require.GreaterOrEqual(t, top, float32(0))
+	require.LessOrEqual(t, top+field.Size().Height, editor.scroll.Size().Height)
+}
+
 func TestLoginEditorControlsAndInteractions(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)

@@ -24,6 +24,78 @@ import {
   validateRequest,
 } from "./browser-protocol.ts";
 
+// checkWebsite verifies the origin-only request and credential-free reply.
+test("login.add_website requires IDs and an HTTPS origin", function checkWebsite() {
+  const request = {
+    action: "login.add_website",
+    params: {
+      vault_id: "v",
+      item_id: "i",
+      url: "https://[::ffff:c000:201]:8443",
+    },
+  } as const;
+  expect(validateOutgoingRequest(request)).toBe(true);
+  for (const url of [
+    "",
+    "http://x",
+    "https://user@x",
+    "https://x/",
+    "https://x/path",
+    "https://x?",
+    "https://x#",
+    "https://x:65536",
+  ]) {
+    expect(
+      validateRequest({
+        ...request,
+        params: {
+          ...request.params,
+          url,
+        },
+      }),
+    ).toBe(false);
+  }
+  for (const params of [
+    {
+      vault_id: "v",
+      item_id: "i",
+    },
+    {
+      vault_id: "v",
+      url: request.params.url,
+    },
+    {
+      item_id: "i",
+      url: request.params.url,
+    },
+    {
+      ...request.params,
+      extra: true,
+    },
+  ]) {
+    expect(
+      validateRequest({
+        ...request,
+        params,
+      }),
+    ).toBe(false);
+  }
+  const success = {
+    result: {
+      opened: true as const,
+    },
+  };
+  expect(decodeResponse(request, success)).toEqual(success);
+  expect(() =>
+    decodeResponse(request, {
+      result: {
+        opened: true,
+        password: "secret",
+      },
+    }),
+  ).toThrow();
+});
+
 // checkLoginView verifies the ID-only request and credential-free response.
 test("login.view accepts only saved IDs and navigation success", function checkLoginView() {
   const request: LoginViewRequest = {

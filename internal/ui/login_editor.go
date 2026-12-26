@@ -52,6 +52,7 @@ type LoginEditor struct {
 	favicon            *iconPreview
 	faviconValue       *model.Favicon
 	websiteRows        *fyne.Container
+	scroll             *container.Scroll
 	websiteContext     context.Context
 	websiteSettings    model.FaviconDownloaderSettings
 	primaryWebsiteHost string
@@ -222,7 +223,8 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 	editor.headerTitle = newText(title, titleStyle)
 	header := newPageHeader(editor.BackButton, editor.headerTitle, editor.SaveButton)
 	body := container.New(layout.NewCustomPaddedVBoxLayout(pawSize(pawSizeNameFormSpacing)), editor.form)
-	editor.View = newSecondaryPage(header, nil, container.NewVScroll(body))
+	editor.scroll = container.NewVScroll(body)
+	editor.View = newSecondaryPage(header, nil, editor.scroll)
 	return editor, nil
 }
 
@@ -311,6 +313,39 @@ func (e *LoginEditor) HasValidationErrors() bool {
 	return e.titleError.Visible() || e.websiteError.Visible() || e.totpError.Visible()
 }
 
+// proposeWebsite edits the draft after its dirty-state baseline is captured.
+// A scheme-less import can normalize to the proposed URL without matching
+// its origin. Correct only that exact duplicate and leave other URLs intact.
+func (e *LoginEditor) proposeWebsite(origin string) *LoginURLEntry {
+	for _, entry := range e.Websites {
+		if len(e.Websites) == 1 && entry.Text == "" {
+			entry.SetText(origin)
+			return entry
+		}
+		raw, err := url.Parse(entry.Text)
+		if err != nil || raw.Scheme != "" {
+			continue
+		}
+		if normalized, err := model.ParseLoginWebsite(entry.Text); err == nil && normalized.String() == origin {
+			entry.SetText(origin)
+			return entry
+		}
+	}
+	e.addWebsite(origin)
+	return e.Websites[len(e.Websites)-1]
+}
+
+// focusWebsite reveals a proposed field after Fyne has laid out the editor.
+func (e *LoginEditor) focusWebsite(canvas fyne.Canvas, entry *LoginURLEntry) {
+	canvas.Focus(entry)
+	driver := fyne.CurrentApp().Driver()
+	y := driver.AbsolutePositionForObject(entry).Y - driver.AbsolutePositionForObject(e.scroll).Y
+	if y+entry.Size().Height > e.scroll.Size().Height {
+		e.scroll.ScrollToOffset(fyne.NewPos(0, y-entry.Size().Height))
+	}
+}
+
+// addWebsite appends an editable row with the normal validation and preview behavior.
 func (e *LoginEditor) addWebsite(value string) {
 	entry := NewLoginURLEntry(value)
 	entry.PlaceHolder = "https://example.com"

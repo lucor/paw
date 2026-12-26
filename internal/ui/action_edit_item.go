@@ -178,13 +178,25 @@ func (a *app) makeSSHKeyEditView(original *model.Item, isNew bool) fyne.CanvasOb
 	return editor.View
 }
 
+// makeLoginEditView installs the normal editor's cleanup after construction.
 func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObject {
+	editor, cancel, err := a.buildLoginEditor(original, isNew, a.vault)
+	if err != nil {
+		dialog.ShowError(err, a.win)
+		return a.main
+	}
+	a.detailCancel = cancel
+	return editor.View
+}
+
+// buildLoginEditor prepares the normal Save and Back actions without replacing
+// the current detail or taking ownership of its cleanup.
+func (a *app) buildLoginEditor(original *model.Item, isNew bool, vault *model.Vault) (*LoginEditor, context.CancelFunc, error) {
 	settings := model.NewDefaultSettings()
 	if a.settings != nil {
 		settings = a.settings
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a.detailCancel = cancel
 	editor, err := NewLoginEditor(ctx, original, LoginEditorOptions{
 		IsNew:                     isNew,
 		FaviconDownloader:         settings.FaviconDownloader,
@@ -192,11 +204,9 @@ func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObj
 	})
 	if err != nil {
 		cancel()
-		a.detailCancel = nil
-		dialog.ShowError(err, a.win)
-		return a.main
+		return nil, nil, err
 	}
-	editor.tags.SetSuggestions(availableItemTags(a.vault))
+	editor.tags.SetSuggestions(availableItemTags(vault))
 	returnBack := func() {
 		if isNew {
 			a.showCurrentVaultView()
@@ -226,7 +236,7 @@ func (a *app) makeLoginEditView(original *model.Item, isNew bool) fyne.CanvasObj
 		}))
 		NewPasswordGenerator(settings.Password).ShowPasswordGenerator(password, editor.PasswordSpec, a.win)
 	}
-	return editor.View
+	return editor, cancel, nil
 }
 
 func (a *app) makePasswordEditView(original *model.Item, isNew bool) fyne.CanvasObject {

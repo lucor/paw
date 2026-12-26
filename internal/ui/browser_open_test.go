@@ -12,10 +12,13 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 	fynetest "fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/cxf"
 	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
+	"go.lucor.dev/paw/internal/test"
 )
 
 // TestBrowserVaultOpen checks foreground navigation and preservation of consent and vaults.
@@ -142,6 +145,98 @@ func TestBrowserVaultOpenRejected(t *testing.T) {
 	require.Equal(t, []string{"show", "focus", "show", "focus", "show", "focus"}, events)
 }
 
+// TestBrowserLoginAddWebsite exercises navigation, discard, Save and subsequent Fill eligibility.
+func TestBrowserLoginAddWebsite(t *testing.T) {
+	a, current, target, window := newAgentUnlockTestApp(t)
+	id := target.Accounts[0].ID
+	require.NoError(t, a.storage.SetVaultBrowserIntegration(id, true))
+	fresh, err := a.storage.ReadVault(id, target.Key())
+	require.NoError(t, err)
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://github.com/login", "imported.example/path"}
+	item.Scope.AndroidApps = []cxf.AndroidAppID{{BundleID: "com.example.app"}}
+	require.NoError(t, a.storage.StoreItem(fresh, item))
+	_, err = a.storage.AddAttachment(fresh, item.ID, "test.txt", strings.NewReader("synthetic"))
+	require.NoError(t, err)
+	before := loadFunctionalItem(t, a.storage, target, item.ID)
+	previousHistory, err := before.History()
+	require.NoError(t, err)
+	fyne.DoAndWait(func() {
+		a.browserGeneration = 1
+		a.unlockedVault[id] = target
+		a.setVaultView(current, current.Accounts[0].ID)
+	})
+	params := browser.LoginAddWebsiteParams{
+		VaultID: id,
+		ItemID:  item.ID,
+		URL:     "https://github.com",
+	}
+	require.Equal(t, browser.CodeWebsiteAlreadyAssociated, a.addLoginWebsiteForAgent(t.Context(), 1, params))
+	var unchanged bool
+	fyne.DoAndWait(func() {
+		unchanged = a.vault == current && window.Content() == a.main && len(a.win.(*agentUnlockTestWindow).events) == 0
+	})
+	require.True(t, unchanged)
+	params.URL = "https://accounts.example:8443"
+	search := browser.SearchParams{URL: params.URL}
+	result, code := a.searchBrowserForAgent(t.Context(), 1, search)
+	require.Empty(t, code)
+	require.Len(t, result.Logins, 1)
+	require.False(t, result.Logins[0].MatchesOrigin)
+	require.Empty(t, a.addLoginWebsiteForAgent(t.Context(), 1, params))
+	require.Contains(t, test.WindowText(t, window), "Edit login")
+	entries := functionalWebsiteEntries(t, window)
+	require.Len(t, entries, 3)
+	var focused bool
+	fyne.DoAndWait(func() {
+		focused = a.vaultID == id && window.Canvas().Focused() == entries[2] && entries[2].Text == params.URL
+	})
+	require.True(t, focused)
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, a.storage, target, item.ID).Scope.URLs)
+	test.TapUI(t, uiIconButton(t, test.WindowContent(t, window), "Back"))
+	test.TapUI(t, test.FindButton(t, test.TopOverlay(t, window), "Discard"))
+	require.Equal(t, item.Scope.URLs, loadFunctionalItem(t, a.storage, target, item.ID).Scope.URLs)
+	require.Empty(t, a.addLoginWebsiteForAgent(t.Context(), 1, params))
+	test.TapUI(t, test.FindButton(t, test.WindowContent(t, window), "Save"))
+	var displayed bool
+	fyne.DoAndWait(func() {
+		for _, object := range fynetest.LaidOutObjects(window.Content()) {
+			if link, ok := object.(*widget.Hyperlink); ok && link.Text == params.URL {
+				displayed = window.Content() == a.currentDetail
+			}
+		}
+	})
+	require.True(t, displayed)
+	saved := loadFunctionalItem(t, a.storage, target, item.ID)
+	require.Equal(t, []string{"https://github.com/login", "imported.example/path", params.URL}, saved.Scope.URLs)
+	require.Equal(t, item.Scope.AndroidApps, saved.Scope.AndroidApps)
+	files, err := saved.Files()
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.Equal(t, "test.txt", files[0].Name)
+	require.Len(t, saved.Credentials, len(before.Credentials))
+	for index, credential := range before.Credentials {
+		require.JSONEq(t, string(credential), string(saved.Credentials[index]))
+	}
+	history, err := saved.History()
+	require.NoError(t, err)
+	require.Len(t, history.Entries, len(previousHistory.Entries)+1)
+	result, code = a.searchBrowserForAgent(t.Context(), 1, search)
+	require.Empty(t, code)
+	require.Len(t, result.Logins, 1)
+	require.True(t, result.Logins[0].MatchesOrigin)
+	credentials, code := a.getLoginForAgent(t.Context(), 1, browser.LoginGetParams{
+		VaultID: id,
+		ItemID:  item.ID,
+		Mode:    browser.LoginModeFill,
+		URL:     params.URL + "/login",
+		Fields:  []string{browser.LoginFieldUsername},
+	})
+	require.Empty(t, code)
+	require.Equal(t, "dev@example.com", credentials.Username)
+	require.Equal(t, browser.CodeWebsiteAlreadyAssociated, a.addLoginWebsiteForAgent(t.Context(), 1, params))
+}
+
 // TestBrowserLoginView opens fresh login details and checks replacement, Back and lock cleanup.
 func TestBrowserLoginView(t *testing.T) {
 	a, current, target, window := newAgentUnlockTestApp(t)
@@ -216,7 +311,7 @@ func TestBrowserLoginView(t *testing.T) {
 	require.True(t, cleared)
 }
 
-// TestBrowserLoginViewUnavailable checks that failed requests leave Paw in the background.
+// TestBrowserLoginViewUnavailable checks that failed login navigation leaves Paw in the background.
 func TestBrowserLoginViewUnavailable(t *testing.T) {
 	a, vault, locked, window := newAgentUnlockTestApp(t)
 	id := vault.Accounts[0].ID
@@ -233,43 +328,55 @@ func TestBrowserLoginViewUnavailable(t *testing.T) {
 		VaultID: id,
 		ItemID:  item.ID,
 	}
-	require.Equal(t, browser.CodeLoginUnavailable, a.viewLoginForAgent(t.Context(), 2, params))
+	// checkUnavailable verifies both operations preserve the current screen.
+	checkUnavailable := func(ctx context.Context, generation uint64, want string) {
+		t.Helper()
+		require.Equal(t, want, a.viewLoginForAgent(ctx, generation, params))
+		require.Equal(t, want, a.addLoginWebsiteForAgent(ctx, generation, browser.LoginAddWebsiteParams{
+			VaultID: params.VaultID,
+			ItemID:  params.ItemID,
+			URL:     "https://example.org",
+		}))
+	}
+	checkUnavailable(t.Context(), 2, browser.CodeLoginUnavailable)
 	require.NoError(t, a.storage.SetVaultBrowserIntegration(id, true))
-	require.Equal(t, browser.CodeAuthorizationRequired, a.viewLoginForAgent(t.Context(), 1, params))
+	checkUnavailable(t.Context(), 1, browser.CodeAuthorizationRequired)
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.Equal(t, browser.CodeAuthorizationRequired, a.viewLoginForAgent(cancelled, 2, params))
+	checkUnavailable(cancelled, 2, browser.CodeAuthorizationRequired)
 	expired, stop := context.WithTimeout(t.Context(), -time.Second)
 	defer stop()
-	require.Equal(t, browser.CodeRequestTimeout, a.viewLoginForAgent(expired, 2, params))
+	checkUnavailable(expired, 2, browser.CodeRequestTimeout)
 	fyne.DoAndWait(func() {
 		a.autoLock = newBackgroundAutoLock(a.lockAllVaults)
 		a.autoLock.delay = time.Minute
 		a.autoLock.started = time.Now().Add(-time.Hour)
 	})
-	require.Equal(t, browser.CodeLoginUnavailable, a.viewLoginForAgent(t.Context(), 2, params))
+	checkUnavailable(t.Context(), 2, browser.CodeLoginUnavailable)
 	fyne.DoAndWait(func() { a.autoLock = nil })
 	for _, vaultID := range []string{lockedID, "missing"} {
 		params.VaultID = vaultID
-		require.Equal(t, browser.CodeLoginUnavailable, a.viewLoginForAgent(t.Context(), 2, params))
+		checkUnavailable(t.Context(), 2, browser.CodeLoginUnavailable)
 	}
 	params.VaultID = id
 	params.ItemID = note.ID
-	require.Equal(t, browser.CodeLoginUnavailable, a.viewLoginForAgent(t.Context(), 2, params))
+	checkUnavailable(t.Context(), 2, browser.CodeLoginUnavailable)
 	params.ItemID = item.ID
 	require.NoError(t, a.storage.DeleteItem(vault, item.ID))
-	require.Equal(t, browser.CodeLoginUnavailable, a.viewLoginForAgent(t.Context(), 2, params))
+	checkUnavailable(t.Context(), 2, browser.CodeLoginUnavailable)
 	var unchanged, opened bool
 	fyne.DoAndWait(func() {
 		unchanged = window.Content() == a.main && len(a.win.(*agentUnlockTestWindow).events) == 0
 		// An invalid item exercises the existing construction fallback directly.
+		_, _, buildErr := a.buildLoginEditor(&model.Item{}, false, vault)
+		unchanged = unchanged && buildErr != nil && window.Content() == a.main
 		opened = a.showItemView(&model.Item{})
 	})
 	require.True(t, unchanged)
 	require.False(t, opened)
 }
 
-// TestBrowserLoginViewBusy checks that foreground activation preserves interactive work.
+// TestBrowserLoginViewBusy checks that both login actions preserve interactive work.
 func TestBrowserLoginViewBusy(t *testing.T) {
 	a, vault, target, window := newAgentUnlockTestApp(t)
 	id := vault.Accounts[0].ID
@@ -282,7 +389,7 @@ func TestBrowserLoginViewBusy(t *testing.T) {
 		VaultID: id,
 		ItemID:  item.ID,
 	}
-	// checkBusy verifies one activation without replacing the screen or its overlay.
+	// checkBusy verifies one activation per request without replacing the screen or its overlay.
 	checkBusy := func() {
 		t.Helper()
 		var content, main, overlay fyne.CanvasObject
@@ -293,6 +400,11 @@ func TestBrowserLoginViewBusy(t *testing.T) {
 			a.win.(*agentUnlockTestWindow).events = nil
 		})
 		require.Equal(t, browser.CodeApplicationBusy, a.viewLoginForAgent(t.Context(), 1, params))
+		require.Equal(t, browser.CodeApplicationBusy, a.addLoginWebsiteForAgent(t.Context(), 1, browser.LoginAddWebsiteParams{
+			VaultID: id,
+			ItemID:  item.ID,
+			URL:     "https://example.org",
+		}))
 		var events []string
 		var unchanged bool
 		fyne.DoAndWait(func() {
@@ -300,7 +412,7 @@ func TestBrowserLoginViewBusy(t *testing.T) {
 			unchanged = window.Content() == content && a.main.Content == main && window.Canvas().Overlays().Top() == overlay
 		})
 		require.True(t, unchanged)
-		require.Equal(t, []string{"show", "focus"}, events)
+		require.Equal(t, []string{"show", "focus", "show", "focus"}, events)
 	}
 	fyne.DoAndWait(func() {
 		a.browserGeneration = 1

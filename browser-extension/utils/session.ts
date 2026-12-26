@@ -4,6 +4,7 @@
 import type { BrowserIdentification } from "./browser-name.ts";
 import {
   ACTION_AUTHORIZE,
+  ACTION_LOGIN_ADD_WEBSITE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
   ACTION_LOGIN_VIEW,
@@ -11,6 +12,7 @@ import {
   type CopyRequest,
   type CredentialResult,
   type FillRequest,
+  type LoginAddWebsiteRequest,
   type LoginViewRequest,
   type NavigationResponse,
   type ProtocolErrorCode,
@@ -196,10 +198,22 @@ export class AuthorizationSession {
     });
   }
 
+  // addLoginWebsite requests an unsaved edit on the authorized connection.
+  addLoginWebsite(
+    params: LoginAddWebsiteRequest["params"],
+  ): Promise<NavigationOutcome> {
+    return this.request({
+      action: ACTION_LOGIN_ADD_WEBSITE,
+      params,
+    });
+  }
+
   // navigationPending blocks other requests even before a fill has a page target.
   private navigationPending(): boolean {
     return (
-      this.pending.has(ACTION_VAULT_OPEN) || this.pending.has(ACTION_LOGIN_VIEW)
+      this.pending.has(ACTION_VAULT_OPEN) ||
+      this.pending.has(ACTION_LOGIN_VIEW) ||
+      this.pending.has(ACTION_LOGIN_ADD_WEBSITE)
     );
   }
 
@@ -238,7 +252,7 @@ export class AuthorizationSession {
 
   // request serializes native operations and keeps navigation exclusive.
   private request(
-    request: VaultOpenRequest | LoginViewRequest,
+    request: VaultOpenRequest | LoginViewRequest | LoginAddWebsiteRequest,
   ): Promise<NavigationOutcome>;
   private request(request: SearchRequest): Promise<SearchOutcome>;
   private request(request: CopyRequest): Promise<CopyOutcome>;
@@ -252,7 +266,8 @@ export class AuthorizationSession {
       | CopyRequest
       | FillRequest
       | VaultOpenRequest
-      | LoginViewRequest,
+      | LoginViewRequest
+      | LoginAddWebsiteRequest,
     guard?: FillGuard,
   ): Promise<SearchOutcome | CopyOutcome | NavigationOutcome> {
     this.reconcileClosedClient();
@@ -272,7 +287,8 @@ export class AuthorizationSession {
     // survive here, so the session never caches a credential response.
     const navigation =
       request.action === ACTION_VAULT_OPEN ||
-      request.action === ACTION_LOGIN_VIEW;
+      request.action === ACTION_LOGIN_VIEW ||
+      request.action === ACTION_LOGIN_ADD_WEBSITE;
     if (
       this.pending.has(request.action) ||
       this.navigationPending() ||
