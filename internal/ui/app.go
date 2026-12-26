@@ -67,6 +67,8 @@ type app struct {
 	sshEditor     *SSHKeyEditor
 	autoLock      *backgroundAutoLock
 	detailClear   func()
+	// Only this exact screen may be replaced while detail cleanup is pending.
+	currentDetail fyne.CanvasObject
 
 	attachmentBusy       bool
 	pendingLock          bool
@@ -152,6 +154,7 @@ func MakeApp(s *storage.FileStorage, w fyne.Window) (fyne.CanvasObject, agent.GU
 		SearchBrowser:    a.searchBrowserForAgent,
 		GetLogin:         a.getLoginForAgent,
 		OpenVault:        a.openVaultForAgent,
+		ViewLogin:        a.viewLoginForAgent,
 	}
 }
 
@@ -445,9 +448,10 @@ func (a *app) setWindowTitle() {
 	a.win.SetTitle(title)
 }
 
-// showItemView displays the selected item's details.
-func (a *app) showItemView(item *model.Item) {
+// showItemView reports whether the detail opened or construction fell back to the list.
+func (a *app) showItemView(item *model.Item) bool {
 	a.showItemViewWithBack(item, nil)
+	return a.currentDetail != nil && a.win.Content() == a.currentDetail
 }
 
 // showEditItemView opens the selected item's editor.
@@ -579,6 +583,7 @@ func (a *app) hideCodesView() {
 
 // closeItemDetail stops updates when leaving an entry or locking its vault.
 func (a *app) closeItemDetail() {
+	a.currentDetail = nil
 	if a.detailCancel != nil {
 		a.detailCancel()
 		a.detailCancel = nil

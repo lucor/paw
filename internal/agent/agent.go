@@ -57,8 +57,7 @@ func NewCLI() *Agent {
 
 // GUICallbacks contains the operations that the GUI provides to the agent.
 // Nil UnlockVault disables on-demand vault unlocking. Nil AuthorizeBrowser
-// disables browser authorization. Nil SearchBrowser, OpenVault or GetLogin disables that
-// browser operation.
+// disables browser authorization. Each nil browser callback disables its operation.
 type GUICallbacks struct {
 	// UnlockVault receives the canonical vault ID and requester metadata. It runs
 	// without the agent lock and must authorize the vault and register its managed
@@ -71,6 +70,8 @@ type GUICallbacks struct {
 	// GetLogin returns requested credentials after consent. It runs without the
 	// agent lock and must read GUI state on the Fyne thread.
 	GetLogin BrowserGet
+	// ViewLogin opens a detail on the Fyne thread after checking consent.
+	ViewLogin func(context.Context, uint64, browser.LoginViewParams) string
 	// OpenVault navigates on the Fyne thread after checking the consent generation.
 	OpenVault func(context.Context, uint64, browser.VaultOpenParams) string
 }

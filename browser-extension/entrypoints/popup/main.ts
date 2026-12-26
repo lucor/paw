@@ -15,6 +15,7 @@ import {
   decodeResponse,
   isObject,
   type LoginSummary,
+  type LoginViewRequest,
   type SearchRequest,
   type SearchResult,
   type SearchVault,
@@ -54,7 +55,7 @@ import "./style.css";
 type SessionCommand = Exclude<
   SessionMessage,
   {
-    type: "login.search" | "login.copy" | "vault.open";
+    type: "login.search" | "login.copy" | "vault.open" | "login.view";
   }
 >;
 
@@ -424,22 +425,28 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
 
 // openVault requests navigation once without changing the query or vault filter.
 async function openVault(id: string): Promise<void> {
+  await navigate({
+    action: "vault.open",
+    params: {
+      vault_id: id,
+    },
+  });
+}
+
+// navigate keeps both navigation actions exclusive until the popup gets a reply.
+async function navigate(
+  request: VaultOpenRequest | LoginViewRequest,
+): Promise<void> {
   if (!authorizedViewActive || vaultTrigger.disabled) return;
   const generation = lifecycle;
   clearFeedback();
   vaultTrigger.disabled = true;
   unlockButton.disabled = true;
-  const request: VaultOpenRequest = {
-    action: "vault.open",
-    params: {
-      vault_id: id,
-    },
-  };
   try {
     const outcome: unknown = await browser.runtime.sendMessage({
       type: request.action,
       params: request.params,
-    } satisfies SessionMessage);
+    });
     if (generation !== lifecycle) return;
     if (isObject(outcome)) {
       if (outcome.kind === "success" && Object.keys(outcome).length === 2) {
@@ -456,6 +463,15 @@ async function openVault(id: string): Promise<void> {
         void runCommand({
           type: "session.status",
         });
+        return;
+      }
+      if (
+        request.action === "login.view" &&
+        outcome.kind === "failure" &&
+        outcome.code === "login_unavailable"
+      ) {
+        refreshLogins();
+        notify("Login unavailable.", "error");
         return;
       }
       if (
@@ -482,7 +498,13 @@ async function openVault(id: string): Promise<void> {
         (vaultTrigger.hidden ? unlockButton : vaultTrigger).focus();
     }
   }
-  if (generation === lifecycle) notify("Could not open vault in Paw.", "error");
+  if (generation === lifecycle)
+    notify(
+      request.action === "login.view"
+        ? "Could not open login in Paw."
+        : "Could not open vault in Paw.",
+      "error",
+    );
 }
 
 // failureStyle distinguishes temporary contention from other request failures.
@@ -707,6 +729,25 @@ function openCredentialMenu(
       menu.append(button);
     }
   }
+  // Navigation needs only saved IDs, even when the page cannot accept Fill.
+  const view = document.createElement("button");
+  view.type = "button";
+  view.tabIndex = -1;
+  view.setAttribute("role", "menuitem");
+  view.append(createThemedIcon("paw"), "View in Paw");
+  // viewLogin restores focus to the row before Paw can take foreground focus.
+  function viewLogin(): void {
+    closeMenu();
+    void navigate({
+      action: "login.view",
+      params: {
+        vault_id: login.vault_id,
+        item_id: login.item_id,
+      },
+    });
+  }
+  view.addEventListener("click", viewLogin);
+  menu.append(document.createElement("hr"), view);
   positionCredentialMenu();
   menu.querySelector("button")?.focus({
     preventScroll: true,

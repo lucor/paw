@@ -113,8 +113,9 @@ declare global {
         | "login_unavailable"
         | "send_failed"
         | "authorization_required";
-      vaultFailure?: "request_in_progress" | "timeout";
+      vaultFailure?: "request_in_progress" | "timeout" | "login_unavailable";
       truncated?: boolean;
+      omitWebsites?: boolean;
       extraLogins?: number;
       lockedVaultIDs: string[];
       unlockedVaultIDs: string[];
@@ -447,7 +448,10 @@ async function openProductionPopup(
             window.popupState.commands.push(message);
             if (message.type === "login.fill" && window.sendToBackground)
               return window.sendToBackground(message);
-            if (message.type === "vault.open") {
+            if (
+              message.type === "vault.open" ||
+              message.type === "login.view"
+            ) {
               return window.popupState.success
                 ? {
                     kind: "success",
@@ -561,11 +565,13 @@ async function openProductionPopup(
                       title: "Other",
                       matches_origin: false,
                       has_totp: true,
-                      urls: websiteFixtures
-                        ? [
-                            "javascript:void(0)",
-                          ]
-                        : login.urls,
+                      urls: window.popupState.omitWebsites
+                        ? []
+                        : websiteFixtures
+                          ? [
+                              "javascript:void(0)",
+                            ]
+                          : login.urls,
                     },
                     {
                       ...login,
@@ -1710,6 +1716,90 @@ test("production popup aligns login actions with keyboard order", async ({
   await expect(otherWebsite).toBeFocused();
 });
 
+// checkLoginNavigation exercises the menu on an HTTP page without a fill target.
+test("production popup opens a saved login without a page target", async function checkLoginNavigation({
+  page,
+}) {
+  await openProductionPopup(page, false, "http://unrelated.example/");
+  const search = page.getByRole("searchbox");
+  await expect(page.locator(".login-title").first()).toBeVisible();
+  await page.evaluate(() => {
+    window.popupState.omitWebsites = true;
+    window.popupState.unlockedVaultIDs.push("work");
+  });
+  await search.fill("other");
+  await expect(page.locator(".login-title")).toHaveCount(1);
+  await expect(page.locator(".website-action")).toHaveCount(0);
+  await expect(page.locator("#vault-label")).toHaveText("All vaults");
+  const trigger = page.getByRole("button", {
+    name: "Actions for Other",
+  });
+  const menu = page.getByRole("menu", {
+    name: "Login actions",
+  });
+  const view = menu.getByRole("menuitem", {
+    name: "View in Paw",
+  });
+  await trigger.click();
+  await expect(menu.getByRole("separator")).toHaveCount(1);
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(view).toBeFocused();
+  await expect(view).not.toHaveAttribute("aria-keyshortcuts");
+  await page.keyboard.press("Enter");
+  const feedback = page.locator("#action-feedback");
+  await expect(feedback).toHaveText("Paw is busy. Try again.");
+  await expect(trigger).toBeFocused();
+  await expect(menu).toBeHidden();
+  await page.locator("#vault-trigger").click();
+  await page.locator('#vault-menu button[value="v"]').click();
+  await expect(page.locator("#vault-label")).toHaveText("Vault");
+  for (const [code, message] of [
+    [
+      "request_in_progress",
+      "Another action is in progress. Try again.",
+    ],
+    [
+      "timeout",
+      "Could not open login in Paw.",
+    ],
+    [
+      "login_unavailable",
+      "Login unavailable.",
+    ],
+  ] as const) {
+    await page.evaluate((code) => {
+      window.popupState.vaultFailure = code;
+    }, code);
+    await trigger.click();
+    await view.click();
+    await expect(feedback).toHaveText(message);
+    await expect(search).toHaveValue("other");
+    await expect(page.locator("#vault-trigger")).toHaveJSProperty("value", "v");
+  }
+  await expect(search).toBeFocused();
+  await expect(trigger).toBeVisible();
+  const commands = await page.evaluate(() => window.popupState.commands);
+  expect(commands.at(-1)?.type).toBe("login.search");
+  expect(commands.filter(({ type }) => type === "login.view")).toHaveLength(4);
+  await page.evaluate(() => {
+    window.popupState.success = true;
+  });
+  await trigger.click();
+  await view.click();
+  await expect(menu).toBeHidden();
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose))
+    .toBe(true);
+  expect(await page.evaluate(() => window.popupState.commands.at(-1))).toEqual({
+    type: "login.view",
+    params: {
+      vault_id: "v",
+      item_id: "j",
+    },
+  });
+});
+
 test("production popup offers explicit fill and copy actions for the selected login", async ({
   page,
 }) => {
@@ -1725,7 +1815,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await expect(page.locator(".login-actions")).toHaveCount(3);
   await expect(page.locator(".website-action")).toHaveCount(3);
   const menu = page.getByRole("menu", {
-    name: "Credential actions",
+    name: "Login actions",
   });
   const items = menu.getByRole("menuitem");
   await page
@@ -1737,6 +1827,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Copy username(?:Alt|Control)\+U$/,
     /^Copy password(?:Alt|Control)\+P$/,
     /^Copy OTP(?:Alt|Control)\+O$/,
+    "View in Paw",
   ]);
   await page.keyboard.press("Escape");
   const matchActions = page.getByRole("button", {
@@ -1748,6 +1839,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Copy password(?:Alt|Control)\+P$/,
     /^Fill usernameShift\+U$/,
     /^Fill passwordShift\+P$/,
+    "View in Paw",
   ]);
   await page.keyboard.press("Escape");
   const codeActions = page.getByRole("button", {
@@ -1761,6 +1853,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Fill usernameShift\+U$/,
     /^Fill passwordShift\+P$/,
     /^Fill OTPShift\+O$/,
+    "View in Paw",
   ]);
   for (const name of [
     "Copy OTP",
@@ -1813,6 +1906,9 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await codeActions.click();
   await page.keyboard.press("End");
   await expect(items.last()).toBeFocused();
+  await expect(items.last()).toHaveText("View in Paw");
+  await page.keyboard.press("ArrowUp");
+  await expect(menu.getByText("Fill OTP")).toBeFocused();
   await page.keyboard.press("Enter");
   const warning = page.getByText("Paw couldn't safely fill this field.");
   await expect(warning).toBeVisible();
@@ -2232,7 +2328,7 @@ test("production popup fills only from an explicitly focused login or its open m
     name: "Fill Match",
   });
   const menu = page.getByRole("menu", {
-    name: "Credential actions",
+    name: "Login actions",
   });
   await expect(actions).toHaveCount(3);
   await expect(page.locator(".login-fill").first()).toBeFocused();
@@ -2424,7 +2520,7 @@ for (const [platform, modifier] of [
       })
       .click();
     const menu = page.getByRole("menu", {
-      name: "Credential actions",
+      name: "Login actions",
     });
     for (const [name, keys] of [
       [
@@ -2470,6 +2566,9 @@ for (const [platform, modifier] of [
       await page.emulateMedia({
         colorScheme,
       });
+      await expect(
+        menu.getByText("View in Paw").locator("img:visible"),
+      ).toHaveAttribute("src", `/icons/ui/${colorScheme}/paw.png`);
       expect(
         await menu.evaluate((element) => {
           const bounds = element.getBoundingClientRect();

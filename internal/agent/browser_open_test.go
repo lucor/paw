@@ -60,3 +60,60 @@ func TestBrowserVaultOpen(t *testing.T) {
 	}
 	require.Equal(t, 3, calls)
 }
+
+// TestBrowserLoginView checks that only current GUI consent can produce a navigation reply.
+func TestBrowserLoginView(t *testing.T) {
+	request := []byte(`{"action":"login.view","params":{"vault_id":"target","item_id":"item"}}`)
+	for _, server := range []*Agent{NewCLI(), NewGUI(GUICallbacks{})} {
+		connection := &connectionAgent{Agent: server}
+		reply, err := connection.browserExtension(request)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"error":{"code":"browser_integration_unavailable"}}`, string(reply))
+		require.NoError(t, server.Close())
+	}
+	calls := 0
+	var server *Agent
+	server = NewGUI(GUICallbacks{
+		AuthorizeBrowser: func(context.Context, uint64, string) (uint64, string) { return 7, "" },
+		ViewLogin: func(ctx context.Context, generation uint64, params browser.LoginViewParams) string {
+			calls++
+			require.EqualValues(t, 7, generation)
+			require.Equal(t, "target", params.VaultID)
+			require.Equal(t, "item", params.ItemID)
+			switch calls {
+			case 2:
+				return browser.CodeLoginUnavailable
+			case 3:
+				<-ctx.Done()
+				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+			case 4:
+				require.NoError(t, server.Close())
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+			}
+			return ""
+		},
+	})
+	connection := &connectionAgent{Agent: server}
+	_, err := connection.browserExtension(mustBrowserRequest(t))
+	require.NoError(t, err)
+	other := &connectionAgent{Agent: server}
+	reply, err := other.browserExtension(request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"error":{"code":"authorization_required"}}`, string(reply))
+	reply, err = connection.browserExtension(request)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"result":{"opened":true}}`, string(reply))
+	view, err := browser.Decode(request)
+	require.NoError(t, err)
+	response, err := browser.DecodeResponse(reply)
+	require.NoError(t, err)
+	require.True(t, browserResponseMatches(view, response.Result))
+	require.False(t, browserResponseMatches(view, &browser.Result{Authorized: true}))
+	require.False(t, browserResponseMatches(view, &browser.Result{Get: &browser.LoginGetResult{Password: "secret"}}))
+	for _, expected := range []string{browser.CodeLoginUnavailable, browser.CodeRequestTimeout, browser.CodeAuthorizationRequired, browser.CodeAuthorizationRequired} {
+		reply, err = connection.browserExtension(request)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"error":{"code":"`+expected+`"}}`, string(reply))
+	}
+	require.Equal(t, 4, calls)
+}

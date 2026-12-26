@@ -543,6 +543,65 @@ test("explicit email supplies a username only without primary candidates", async
   }
 });
 
+// checkMismatchDiagnostics verifies that only exact matches can authorize writes.
+test("retained username failures log only fixed labels and booleans", async function checkMismatchDiagnostics() {
+  const debug = spyOn(console, "debug");
+  try {
+    const retained = "café";
+    for (const username of [
+      "CAFÉ",
+      " café ",
+      " CAFÉ ",
+      "cafe\u0301",
+      undefined,
+    ]) {
+      debug.mockClear();
+      const supplied: CredentialResult = {
+        password: credentials.password,
+      };
+      if (username !== undefined) supplied.username = username;
+      const outcome = await fill(
+        [
+          {
+            autocomplete: "username",
+            hidden: true,
+            readOnly: true,
+            value: retained,
+          },
+          current,
+        ],
+        supplied,
+      );
+      expect(outcome.result).toBe(false);
+      expect(outcome.values).toEqual([
+        retained,
+        "",
+      ]);
+      expect(debug.mock.calls).toEqual([
+        [
+          "[Paw Fill] retain_username",
+        ],
+        [
+          "[Paw Fill]",
+          "username_mismatch",
+          "same_length",
+          username === "CAFÉ",
+          "case_insensitive_match",
+          username === "CAFÉ",
+          "trimmed_match",
+          username === " café ",
+          "trimmed_case_insensitive_match",
+          username !== undefined && username !== "cafe\u0301",
+          "nfc_match",
+          username === "cafe\u0301",
+        ],
+      ]);
+    }
+  } finally {
+    debug.mockRestore();
+  }
+});
+
 test("a hidden or noneditable username can confirm the account but cannot be filled", async () => {
   for (const state of [
     {

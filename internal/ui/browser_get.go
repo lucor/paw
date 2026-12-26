@@ -42,36 +42,9 @@ func (a *app) getLogin(ctx context.Context, generation uint64, params browser.Lo
 	if code != "" {
 		return browser.LoginGetResult{}, code
 	}
-	var target *model.VaultInfo
-	for i := range vaults {
-		if vaults[i].ID == params.VaultID {
-			target = &vaults[i]
-			break
-		}
-	}
-	if target == nil || !target.BrowserIntegrationEnabled || a.unlockedVault[params.VaultID] == nil {
-		return browser.LoginGetResult{}, browser.CodeLoginUnavailable
-	}
-	// Cancellation is checked before decoding credentials so a timed out request
-	// cannot continue into secret handling on the Fyne thread.
-	if ctx.Err() != nil {
-		return browser.LoginGetResult{}, browserRequestContextCode(ctx)
-	}
-	unlocked := a.unlockedVault[params.VaultID]
-	vault, err := a.storage.ReadVault(params.VaultID, unlocked.Key())
-	if ctx.Err() != nil {
-		return browser.LoginGetResult{}, browserRequestContextCode(ctx)
-	}
-	if err != nil {
-		return browser.LoginGetResult{}, browser.CodeLoginUnavailable
-	}
-	// LoadItem checks membership, exact ID, and the saved state hash.
-	item, err := a.storage.LoadItem(vault, params.ItemID)
-	if ctx.Err() != nil {
-		return browser.LoginGetResult{}, browserRequestContextCode(ctx)
-	}
-	if err != nil || item.Metadata.Type != model.LoginItemType {
-		return browser.LoginGetResult{}, browser.CodeLoginUnavailable
+	_, item, code := a.loadBrowserLogin(ctx, vaults, params.VaultID, params.ItemID)
+	if code != "" {
+		return browser.LoginGetResult{}, code
 	}
 	// Search matches can become stale, so fill checks the loaded item's websites again.
 	if params.Mode == browser.LoginModeFill && (item.Scope == nil || !model.LoginWebsitesMatchOrigin(item.Scope.URLs, params.URL)) {
@@ -114,4 +87,41 @@ func (a *app) getLogin(ctx context.Context, generation uint64, params browser.Lo
 		return browser.LoginGetResult{}, browser.CodeCredentialUnavailable
 	}
 	return result, ""
+}
+
+// loadBrowserLogin reads the current saved login in the requested eligible vault.
+// Only credential retrieval for Fill depends on the page origin.
+func (a *app) loadBrowserLogin(ctx context.Context, vaults []model.VaultInfo, vaultID, itemID string) (*model.Vault, *model.Item, string) {
+	var target *model.VaultInfo
+	for i := range vaults {
+		if vaults[i].ID == vaultID {
+			target = &vaults[i]
+			break
+		}
+	}
+	if target == nil || !target.BrowserIntegrationEnabled || a.unlockedVault[vaultID] == nil {
+		return nil, nil, browser.CodeLoginUnavailable
+	}
+	// Cancellation is checked before decoding credentials so a timed out request
+	// cannot continue into secret handling on the Fyne thread.
+	if ctx.Err() != nil {
+		return nil, nil, browserRequestContextCode(ctx)
+	}
+	unlocked := a.unlockedVault[vaultID]
+	vault, err := a.storage.ReadVault(vaultID, unlocked.Key())
+	if ctx.Err() != nil {
+		return nil, nil, browserRequestContextCode(ctx)
+	}
+	if err != nil {
+		return nil, nil, browser.CodeLoginUnavailable
+	}
+	// LoadItem checks membership, exact ID, and the saved state hash.
+	item, err := a.storage.LoadItem(vault, itemID)
+	if ctx.Err() != nil {
+		return nil, nil, browserRequestContextCode(ctx)
+	}
+	if err != nil || item.Metadata.Type != model.LoginItemType {
+		return nil, nil, browser.CodeLoginUnavailable
+	}
+	return vault, item, ""
 }

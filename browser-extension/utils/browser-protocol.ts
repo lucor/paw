@@ -61,6 +61,9 @@ export const ACTION_LOGIN_SEARCH = "login.search";
  */
 export const ACTION_LOGIN_GET = "login.get";
 
+// ACTION_LOGIN_VIEW opens the saved login without requesting credentials.
+export const ACTION_LOGIN_VIEW = "login.view";
+
 // ACTION_VAULT_OPEN requests navigation in Paw without unlocking the vault.
 export const ACTION_VAULT_OPEN = "vault.open";
 
@@ -193,6 +196,15 @@ export type FillRequest = {
  */
 export type LoginGetRequest = CopyRequest | FillRequest;
 
+// LoginViewRequest identifies a login independently of any page or fill target.
+export type LoginViewRequest = {
+  action: typeof ACTION_LOGIN_VIEW;
+  params: {
+    vault_id: string;
+    item_id: string;
+  };
+};
+
 // VaultOpenRequest identifies a vault in Paw's current catalog.
 export type VaultOpenRequest = {
   action: typeof ACTION_VAULT_OPEN;
@@ -204,7 +216,11 @@ export type VaultOpenRequest = {
  * BrowserRequest represents any outgoing browser protocol request.
  */
 export type BrowserRequest =
-  AuthorizeRequest | SearchRequest | LoginGetRequest | VaultOpenRequest;
+  | AuthorizeRequest
+  | SearchRequest
+  | LoginGetRequest
+  | VaultOpenRequest
+  | LoginViewRequest;
 
 // Display favicon data as an image; never insert it as inline SVG or HTML.
 /**
@@ -283,14 +299,14 @@ export type ProtocolErrorResponse = {
  * BrowserResponse represents any valid flattened backend response.
  */
 export type BrowserResponse =
-  | VaultOpenResponse
+  | NavigationResponse
   | AuthorizationResponse
   | SearchResponse
   | CredentialResponse
   | ProtocolErrorResponse;
 
-// VaultOpenResponse confirms navigation without revealing lock state.
-export type VaultOpenResponse = {
+// NavigationResponse confirms navigation without returning credentials.
+export type NavigationResponse = {
   result: {
     opened: true;
   };
@@ -545,6 +561,18 @@ export function validateRequest(value: unknown): value is BrowserRequest {
         isBrowserName(value.params.browser_name))
     );
   }
+  if (value.action === ACTION_LOGIN_VIEW) {
+    return (
+      hasOnlyKeys(value.params, [
+        "vault_id",
+        "item_id",
+      ]) &&
+      typeof value.params.vault_id === "string" &&
+      value.params.vault_id.length > 0 &&
+      typeof value.params.item_id === "string" &&
+      value.params.item_id.length > 0
+    );
+  }
   if (value.action === ACTION_VAULT_OPEN) {
     return (
       hasOnlyKeys(value.params, [
@@ -665,7 +693,10 @@ export function decodeResponse(
         },
       };
     }
-  } else if (request.action === ACTION_VAULT_OPEN) {
+  } else if (
+    request.action === ACTION_VAULT_OPEN ||
+    request.action === ACTION_LOGIN_VIEW
+  ) {
     if (
       hasOnlyKeys(result, [
         "opened",

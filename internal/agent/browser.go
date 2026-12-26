@@ -30,16 +30,17 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	switch {
 	case err != nil:
 		code = browser.CodeInvalidRequest
-	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet && request.Action != browser.ActionVaultOpen:
+	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet &&
+		request.Action != browser.ActionVaultOpen && request.Action != browser.ActionLoginView:
 		code = browser.CodeUnsupportedAction
 	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
 	case request.Action == browser.ActionAuthorize && c.callbacks.AuthorizeBrowser != nil:
 		params, _ := browser.DecodeAuthorizeParams(request)
 		code = c.authorizeBrowserConnection(params.BrowserName)
-	case request.Action == browser.ActionVaultOpen && c.callbacks.OpenVault != nil:
-		params, _ := browser.DecodeVaultOpenParams(request)
-		code = c.openVaultConnection(params)
+	case request.Action == browser.ActionVaultOpen && c.callbacks.OpenVault != nil,
+		request.Action == browser.ActionLoginView && c.callbacks.ViewLogin != nil:
+		code = c.navigateBrowserConnection(request)
 		if code == "" {
 			return browser.Encode(browser.Response{Result: &browser.Result{Opened: true}})
 		}
@@ -76,15 +77,21 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	return browser.Encode(response)
 }
 
-// openVaultConnection limits navigation to the lifetime of this connection's consent.
-func (c *connectionAgent) openVaultConnection(params browser.VaultOpenParams) string {
+// navigateBrowserConnection limits navigation to the lifetime of this connection's consent.
+func (c *connectionAgent) navigateBrowserConnection(request browser.Request) string {
 	epoch, generation, code := c.browserRequestAuthorization()
 	if code != "" {
 		return code
 	}
 	ctx, cancel := context.WithTimeout(epoch, requestTimeout)
 	defer cancel()
-	code = c.callbacks.OpenVault(ctx, generation, params)
+	if request.Action == browser.ActionLoginView {
+		params, _ := browser.DecodeLoginViewParams(request)
+		code = c.callbacks.ViewLogin(ctx, generation, params)
+	} else {
+		params, _ := browser.DecodeVaultOpenParams(request)
+		code = c.callbacks.OpenVault(ctx, generation, params)
+	}
 	if requestCode := c.browserRequestError(epoch, ctx, code); requestCode != "" {
 		return requestCode
 	}
@@ -256,7 +263,7 @@ func browserResponseMatches(request browser.Request, result *browser.Result) boo
 	switch request.Action {
 	case browser.ActionAuthorize:
 		return result.Authorized
-	case browser.ActionVaultOpen:
+	case browser.ActionVaultOpen, browser.ActionLoginView:
 		return result.Opened
 	case browser.ActionLoginSearch:
 		params, err := browser.DecodeSearchParams(request)

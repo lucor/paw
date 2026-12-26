@@ -103,11 +103,26 @@ test("only authorized connections notify on closure even without a popup", async
   expect(notify).toHaveBeenCalledTimes(2);
 });
 
-describe("vault navigation", () => {
+// checkNavigation exercises both actions against the same connection lifecycle.
+describe.each([
+  "vault.open",
+  "login.view",
+] as const)("%s navigation", function checkNavigation(action) {
   // target contains only the catalog ID.
   const target = {
     vault_id: "work",
   };
+  // login identifies a saved entry without a page target.
+  const login = {
+    ...target,
+    item_id: "item",
+  };
+  // navigate sends the action under test.
+  function navigate(session: AuthorizationSession) {
+    return action === "vault.open"
+      ? session.openVault(target)
+      : session.viewLogin(login);
+  }
   // busy represents a local rejection before dispatch.
   const busy = {
     kind: "failure",
@@ -125,13 +140,13 @@ describe("vault navigation", () => {
     };
     const handler = createSessionMessageHandler(session, sender.id, sender.url);
     const command = {
-      type: "vault.open",
-      params: target,
+      type: action,
+      params: action === "vault.open" ? target : login,
     };
-    expect((await session.openVault(target)).kind).toBe("unavailable");
+    expect((await navigate(session)).kind).toBe("unavailable");
     expect(created()).toBe(0);
     const auth = session.authorize();
-    expect((await session.openVault(target)).kind).toBe("unavailable");
+    expect((await navigate(session)).kind).toBe("unavailable");
     port.receive(authorizedResponse);
     await auth;
     const reply = Promise.withResolvers();
@@ -161,17 +176,24 @@ describe("vault navigation", () => {
       isSessionMessage({
         ...command,
         params: {
-          ...target,
+          ...command.params,
           fields: [],
         },
       }),
     ).toBe(false);
     expect(port.sent).toHaveLength(1);
     expect(handler(command, sender, reply.resolve)).toBe(true);
-    expect(port.sent[1]).toEqual({
-      action: "vault.open",
-      params: target,
-    });
+    expect(port.sent[1]).toEqual(
+      action === "vault.open"
+        ? {
+            action,
+            params: target,
+          }
+        : {
+            action,
+            params: login,
+          },
+    );
     const result = {
       opened: true,
     };
@@ -203,24 +225,29 @@ describe("vault navigation", () => {
     };
     const search = session.search({});
     const queued = session.copy(copy);
-    expect(await session.openVault(target)).toEqual(busy);
+    expect(await navigate(session)).toEqual(busy);
     port.receive({
       error: {
         code: "application_busy",
       },
     });
     await search;
-    expect(await session.openVault(target)).toEqual(busy);
+    expect(await navigate(session)).toEqual(busy);
     port.receive({
       error: {
         code: "login_unavailable",
       },
     });
     await queued;
-    const opening = session.openVault(target);
+    expect(session.beginFill()).toBeDefined();
+    expect(await navigate(session)).toEqual(busy);
+    session.endFill();
+    const opening = navigate(session);
+    expect(session.beginFill()).toBeUndefined();
+    expect(await session.openVault(target)).toEqual(busy);
+    expect(await session.viewLogin(login)).toEqual(busy);
     expect(await session.search({})).toEqual(busy);
     expect(await session.copy(copy)).toEqual(busy);
-    expect(await session.openVault(target)).toEqual(busy);
     port.receive({
       error: {
         code: "application_busy",
@@ -235,7 +262,7 @@ describe("vault navigation", () => {
       "session.authorize",
       "login.search",
       "login.get",
-      "vault.open",
+      action,
     ]);
   });
 
@@ -249,7 +276,7 @@ describe("vault navigation", () => {
     const auth = session.authorize();
     first.receive(authorizedResponse);
     await auth;
-    const lost = session.openVault(target);
+    const lost = navigate(session);
     first.receive({
       error: {
         code: "authorization_required",
@@ -260,7 +287,7 @@ describe("vault navigation", () => {
     const reconnect = session.authorize();
     second.receive(authorizedResponse);
     await reconnect;
-    const pending = session.openVault(target);
+    const pending = navigate(session);
     second.receive({
       result: {
         opened: true,

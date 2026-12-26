@@ -326,3 +326,23 @@ func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
 	_, err = DecodeResponse([]byte(`{"id":1,"result":{"authorized":true}}`))
 	require.Error(t, err, "responses must reject the removed id field")
 }
+
+// TestLoginViewProtocol checks that navigation accepts only a pair of saved IDs.
+func TestLoginViewProtocol(t *testing.T) {
+	request, err := Decode([]byte(`{"action":"login.view","params":{"vault_id":"v","item_id":"i"}}`))
+	require.NoError(t, err)
+	params, err := DecodeLoginViewParams(request)
+	require.NoError(t, err)
+	require.Equal(t, "v", params.VaultID)
+	require.Equal(t, "i", params.ItemID)
+	for _, invalid := range []string{
+		`null`, `[]`, `{}`, `{"vault_id":"v"}`, `{"item_id":"i"}`,
+		`{"vault_id":"","item_id":"i"}`, `{"vault_id":"v","item_id":""}`,
+		`{"vault_id":"v","item_id":1}`, `{"vault_id":null,"item_id":"i"}`,
+		`{"vault_id":"v","item_id":"i","url":"extra"}`,
+		`{"vault_id":"v","item_id":"i","item_id":"j"}`,
+	} {
+		_, err := Decode([]byte(`{"action":"login.view","params":` + invalid + `}`))
+		require.ErrorIs(t, err, ErrInvalidRequest)
+	}
+}

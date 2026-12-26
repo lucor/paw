@@ -28,6 +28,8 @@ const (
 	ActionAuthorize   = "session.authorize"
 	ActionLoginSearch = "login.search"
 	ActionLoginGet    = "login.get"
+	// ActionLoginView opens a login in Paw without returning credentials.
+	ActionLoginView = "login.view"
 	// ActionVaultOpen requests navigation without unlocking a vault.
 	ActionVaultOpen = "vault.open"
 	// CodeVaultUnavailable hides whether a vault exists or allows browser access.
@@ -77,6 +79,12 @@ type Result struct {
 	Opened     bool            `json:"opened,omitzero"`
 	Search     *SearchResult   `json:",embed"`
 	Get        *LoginGetResult `json:",embed"`
+}
+
+// LoginViewParams identifies one login independently of the current page.
+type LoginViewParams struct {
+	VaultID string `json:"vault_id"`
+	ItemID  string `json:"item_id"`
 }
 
 // VaultOpenParams identifies the requested vault in the current catalog.
@@ -239,12 +247,26 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionLoginView {
+		if _, err := DecodeLoginViewParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	if request.Action == ActionVaultOpen {
 		if _, err := DecodeVaultOpenParams(request); err != nil {
 			return request, ErrInvalidRequest
 		}
 	}
 	return request, nil
+}
+
+// DecodeLoginViewParams accepts only the two required identifiers.
+func DecodeLoginViewParams(request Request) (LoginViewParams, error) {
+	var params LoginViewParams
+	if request.Action != ActionLoginView || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil || params.VaultID == "" || params.ItemID == "" {
+		return LoginViewParams{}, ErrInvalidRequest
+	}
+	return params, nil
 }
 
 // DecodeVaultOpenParams requires exactly one nonempty vault ID.
@@ -430,7 +452,7 @@ func DecodeResponse(data []byte) (Response, error) {
 			return Response{}, errors.New("invalid browser response")
 		}
 		if _, present := wire["result"]["opened"]; present && (!response.Result.Opened || len(wire) != 1 || len(wire["result"]) != 1) {
-			return Response{}, errors.New("invalid vault open response")
+			return Response{}, errors.New("invalid navigation response")
 		}
 	}
 	if response.Result != nil && response.Result.Search != nil {

@@ -365,16 +365,31 @@ export function validateLoginForm(
   )
     return false;
 
-  if (
-    populatedUsername &&
-    (!isUnchangedTarget(context, populatedUsername, login.form, "validate") ||
-      (populatedUsername.input.value !== populatedUsername.value &&
-        !failed("username_changed")) ||
-      (credentials &&
-        credentials.username !== populatedUsername.value &&
-        !failed("username_mismatch")))
-  )
-    return false;
+  if (populatedUsername) {
+    if (!isUnchangedTarget(context, populatedUsername, login.form, "validate"))
+      return false;
+    const retained = populatedUsername.value;
+    if (populatedUsername.input.value !== retained)
+      return failed("username_changed");
+    if (credentials && credentials.username !== retained) {
+      const username = credentials.username;
+      console.debug(
+        "[Paw Fill]",
+        "username_mismatch",
+        "same_length",
+        username?.length === retained.length,
+        "case_insensitive_match",
+        username?.toLowerCase() === retained.toLowerCase(),
+        "trimmed_match",
+        username?.trim() === retained.trim(),
+        "trimmed_case_insensitive_match",
+        username?.trim().toLowerCase() === retained.trim().toLowerCase(),
+        "nfc_match",
+        username?.normalize("NFC") === retained.normalize("NFC"),
+      );
+      return false;
+    }
+  }
 
   for (const [index, target] of plan.targets.entries()) {
     if (!isUnchangedTarget(context, target, login.form)) return false;

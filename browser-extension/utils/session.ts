@@ -6,15 +6,17 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  ACTION_LOGIN_VIEW,
   ACTION_VAULT_OPEN,
   type CopyRequest,
   type CredentialResult,
   type FillRequest,
+  type LoginViewRequest,
+  type NavigationResponse,
   type ProtocolErrorCode,
   type SearchRequest,
   type SearchResult,
   type VaultOpenRequest,
-  type VaultOpenResponse,
 } from "./browser-protocol.ts";
 import {
   type NativeMessagingClient,
@@ -77,8 +79,8 @@ export type SearchOutcome = RequestOutcome<SearchResult>;
  */
 export type CopyOutcome = RequestOutcome<CredentialResult>;
 
-// VaultOpenOutcome reports navigation without exposing credentials.
-export type VaultOpenOutcome = RequestOutcome<VaultOpenResponse["result"]>;
+// NavigationOutcome reports navigation without exposing credentials.
+export type NavigationOutcome = RequestOutcome<NavigationResponse["result"]>;
 
 // FillGuard lets the session revalidate a pending fill against its original connection and target.
 export interface FillGuard {
@@ -179,16 +181,31 @@ export class AuthorizationSession {
   }
 
   // openVault uses only the existing authorized connection and never queues.
-  openVault(params: VaultOpenRequest["params"]): Promise<VaultOpenOutcome> {
+  openVault(params: VaultOpenRequest["params"]): Promise<NavigationOutcome> {
     return this.request({
       action: ACTION_VAULT_OPEN,
       params,
     });
   }
 
+  // viewLogin uses the same exclusive connection as vault navigation.
+  viewLogin(params: LoginViewRequest["params"]): Promise<NavigationOutcome> {
+    return this.request({
+      action: ACTION_LOGIN_VIEW,
+      params,
+    });
+  }
+
+  // navigationPending blocks other requests even before a fill has a page target.
+  private navigationPending(): boolean {
+    return (
+      this.pending.has(ACTION_VAULT_OPEN) || this.pending.has(ACTION_LOGIN_VIEW)
+    );
+  }
+
   // beginFill reserves the connection before the first asynchronous page check.
   beginFill(): AbortSignal | undefined {
-    if (this.pending.has(ACTION_VAULT_OPEN) || this.filling) return;
+    if (this.navigationPending() || this.filling) return;
     this.filling = this.connection;
     return this.filling;
   }
@@ -220,7 +237,9 @@ export class AuthorizationSession {
   }
 
   // request serializes native operations and keeps navigation exclusive.
-  private request(request: VaultOpenRequest): Promise<VaultOpenOutcome>;
+  private request(
+    request: VaultOpenRequest | LoginViewRequest,
+  ): Promise<NavigationOutcome>;
   private request(request: SearchRequest): Promise<SearchOutcome>;
   private request(request: CopyRequest): Promise<CopyOutcome>;
   private request(
@@ -228,9 +247,14 @@ export class AuthorizationSession {
     guard: FillGuard,
   ): Promise<RequestOutcome<CredentialResult>>;
   private async request(
-    request: SearchRequest | CopyRequest | FillRequest | VaultOpenRequest,
+    request:
+      | SearchRequest
+      | CopyRequest
+      | FillRequest
+      | VaultOpenRequest
+      | LoginViewRequest,
     guard?: FillGuard,
-  ): Promise<SearchOutcome | CopyOutcome | VaultOpenOutcome> {
+  ): Promise<SearchOutcome | CopyOutcome | NavigationOutcome> {
     this.reconcileClosedClient();
     const client = this.client;
     const state = this.state;
@@ -246,11 +270,13 @@ export class AuthorizationSession {
     const attempt = this.attempt;
     // Reserve one slot per action before waiting. Only completion signals
     // survive here, so the session never caches a credential response.
+    const navigation =
+      request.action === ACTION_VAULT_OPEN ||
+      request.action === ACTION_LOGIN_VIEW;
     if (
       this.pending.has(request.action) ||
-      this.pending.has(ACTION_VAULT_OPEN) ||
-      (request.action === ACTION_VAULT_OPEN &&
-        (this.pending.size > 0 || this.filling))
+      this.navigationPending() ||
+      (navigation && (this.pending.size > 0 || this.filling))
     ) {
       return {
         kind: "failure",
@@ -318,7 +344,7 @@ export class AuthorizationSession {
         return {
           kind: "superseded",
         };
-      if (request.action === ACTION_VAULT_OPEN && "opened" in response.result) {
+      if (navigation && "opened" in response.result) {
         return {
           kind: "success",
           result: response.result,

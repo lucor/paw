@@ -6,6 +6,7 @@ import {
   ACTION_LOGIN_GET,
   type CopyRequest,
   isObject,
+  type LoginViewRequest,
   PROTOCOL_ERROR_CODES,
   type SearchRequest,
   type VaultOpenRequest,
@@ -15,15 +16,19 @@ import type { NativeMessagingErrorCode } from "./native-messaging.ts";
 import type {
   AuthorizationSession,
   CopyOutcome,
+  NavigationOutcome,
   SearchOutcome,
   SessionState,
-  VaultOpenOutcome,
 } from "./session.ts";
 
 /**
  * SessionMessage defines the popup's limited internal session commands.
  */
 export type SessionMessage =
+  | {
+      type: "login.view";
+      params: LoginViewRequest["params"];
+    }
   | {
       type: "vault.open";
       params: VaultOpenRequest["params"];
@@ -101,7 +106,11 @@ export function isSessionMessage(value: unknown): value is SessionMessage {
       })
     );
   }
-  if (type === "login.search" || type === "vault.open") {
+  if (
+    type === "login.search" ||
+    type === "vault.open" ||
+    type === "login.view"
+  ) {
     return (
       Object.keys(value).length === 2 &&
       Object.hasOwn(value, "params") &&
@@ -135,7 +144,7 @@ export function createSessionMessageHandler(
   message: unknown,
   sender: Browser.runtime.MessageSender,
   sendResponse: (
-    response: SessionState | SearchOutcome | CopyOutcome | VaultOpenOutcome,
+    response: SessionState | SearchOutcome | CopyOutcome | NavigationOutcome,
   ) => void,
 ) => boolean | undefined {
   return (message, sender, sendResponse) => {
@@ -161,9 +170,11 @@ export function createSessionMessageHandler(
         ? session.authorize()
         : message.type === "vault.open"
           ? session.openVault(message.params)
-          : message.type === "login.copy"
-            ? session.copy(message.params)
-            : session.search(message.params);
+          : message.type === "login.view"
+            ? session.viewLogin(message.params)
+            : message.type === "login.copy"
+              ? session.copy(message.params)
+              : session.search(message.params);
     void operation.then(
       (state) => {
         try {

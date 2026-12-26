@@ -465,6 +465,12 @@ button:disabled {
   width: max-content;
 }
 
+#credential-menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+
 .credential-shortcut {
   margin-inline-start: auto;
   padding-inline-start: 0.5rem;

@@ -16,6 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/agent"
 	"go.lucor.dev/paw/internal/browser"
 	"go.lucor.dev/paw/internal/model"
+	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	test "go.lucor.dev/paw/internal/test"
 )
@@ -126,6 +127,25 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 				}
 			}
 			if granted != 0 {
+				// Navigate from a real search result after consent, without a website.
+				login, err := model.NewLogin("Example", "saved-user", "secret", model.PasswordSettings{Mode: paw.CustomPassword})
+				require.NoError(t, err)
+				require.NoError(t, store.StoreItem(vault, login))
+				found, code := gui.SearchBrowser(t.Context(), granted, browser.SearchParams{})
+				require.Empty(t, code)
+				require.Len(t, found.Logins, 1)
+				require.NotNil(t, gui.ViewLogin)
+				require.Empty(t, gui.ViewLogin(t.Context(), granted, browser.LoginViewParams{
+					VaultID: found.Logins[0].VaultID,
+					ItemID:  found.Logins[0].ItemID,
+				}))
+				var detail []string
+				fyne.DoAndWait(func() {
+					detail = auditTexts(window.Content())
+					fynetest.Tap(findIconButtonByLabel(t, window.Content(), "Back"))
+				})
+				require.Contains(t, detail, "saved-user")
+
 				// A vault added after consent must be resolved from the live catalog.
 				target := test.CreateVault(t, store, "New vault")
 				id := target.Accounts[0].ID

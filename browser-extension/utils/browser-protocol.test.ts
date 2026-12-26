@@ -6,12 +6,14 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_GET,
   ACTION_LOGIN_SEARCH,
+  ACTION_LOGIN_VIEW,
   ACTION_VAULT_OPEN,
   type AuthorizeRequest,
   type CopyRequest,
   decodeResponse,
   type FillRequest,
   type LoginSummary,
+  type LoginViewRequest,
   MAX_FAVICON_SIZE,
   MAX_LOGIN_RESULTS,
   MAX_REQUEST_SIZE,
@@ -21,6 +23,81 @@ import {
   validateOutgoingRequest,
   validateRequest,
 } from "./browser-protocol.ts";
+
+// checkLoginView verifies the ID-only request and credential-free response.
+test("login.view accepts only saved IDs and navigation success", function checkLoginView() {
+  const request: LoginViewRequest = {
+    action: ACTION_LOGIN_VIEW,
+    params: {
+      vault_id: "v",
+      item_id: "i",
+    },
+  };
+  expect(validateOutgoingRequest(request)).toBe(true);
+  for (const params of [
+    null,
+    {
+      vault_id: "v",
+    },
+    {
+      item_id: "i",
+    },
+    {
+      ...request.params,
+      item_id: "",
+    },
+    {
+      ...request.params,
+      vault_id: "",
+    },
+    {
+      ...request.params,
+      item_id: 1,
+    },
+    {
+      ...request.params,
+      url: "https://example.org",
+    },
+    {
+      ...request.params,
+      fields: [],
+    },
+  ]) {
+    expect(
+      validateOutgoingRequest({
+        ...request,
+        params,
+      }),
+    ).toBe(false);
+  }
+  const success = {
+    result: {
+      opened: true as const,
+    },
+  };
+  expect(decodeResponse(request, success)).toEqual(success);
+  for (const result of [
+    {
+      opened: false,
+    },
+    {
+      authorized: true,
+    },
+    {
+      username: "secret",
+    },
+    {
+      opened: true,
+      password: "extra",
+    },
+  ]) {
+    expect(() =>
+      decodeResponse(request, {
+        result,
+      }),
+    ).toThrow();
+  }
+});
 
 test("vault.open accepts only a vault ID and an explicit navigation success", () => {
   const request: VaultOpenRequest = {

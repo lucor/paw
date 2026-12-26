@@ -719,6 +719,15 @@ test("navigation cannot interrupt a fill awaiting the document", async () => {
     kind: "failure",
     code: "request_in_progress",
   });
+  expect(
+    await session.viewLogin({
+      vault_id: "work",
+      item_id: "item",
+    }),
+  ).toEqual({
+    kind: "failure",
+    code: "request_in_progress",
+  });
   finished.resolve("denied");
   expect(await status).toBe("cancelled");
   expect(port.sent).toHaveLength(1);

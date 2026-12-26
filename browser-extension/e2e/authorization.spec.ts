@@ -704,7 +704,9 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       });
     }
 
-    const menu = popup.getByRole("menu");
+    const menu = popup.getByRole("menu", {
+      name: "Login actions",
+    });
     const actions = login.locator(".login-actions");
     await search.press("ArrowDown");
     await expect(actions).toBeFocused();
@@ -737,11 +739,14 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
       "Copy usernameAlt+U",
       "Copy passwordAlt+P",
       "Copy OTPAlt+O",
+      "View in Paw",
     ]);
+    await expect(menu.getByRole("separator")).toHaveCount(1);
     for (const [index, icon] of [
       "user",
       "key-round",
       "otp",
+      "paw",
     ].entries()) {
       const item = menu.getByRole("menuitem").nth(index);
       for (const theme of [
@@ -974,6 +979,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Copy usernameAlt+U",
       "Copy passwordAlt+P",
+      "View in Paw",
     ]);
     await checkMenuBounds(popup);
     await menu.getByText("Copy username").click();

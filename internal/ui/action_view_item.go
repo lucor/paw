@@ -49,6 +49,7 @@ func (a *app) makeShowItemViewWithBack(item *model.Item, back func()) fyne.Canva
 	})
 	if err == nil {
 		a.detailClear = clear
+		a.currentDetail = view
 		return view
 	}
 	a.closeItemDetail()
