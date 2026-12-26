@@ -4,11 +4,16 @@
 package ui
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/driver/mobile"
+	fynestorage "fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/paw/internal/model"
@@ -128,6 +133,7 @@ func TestExportCredentialsRejectsAttachmentsBeforeOpeningPicker(t *testing.T) {
 	require.Contains(t, view.errorText.Text, "cannot include attachment files")
 }
 
+// TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker checks the desktop two-step workflow.
 func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
@@ -144,6 +150,9 @@ func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	view := newExportCredentialsView(window, store, vault, ExportCredentialsOptions{
 		Back: func() {},
 	})
+	parent := test.TempDir(t)
+	require.NoError(t, os.Mkdir(filepath.Join(parent, "archives"), 0700))
+	setFilePickerStartDirectory(t, parent)
 	window.SetContent(view.View)
 	view.Mode.SetSelected(exportPawLabel)
 	view.Password.Entry.SetText("archive password")
@@ -160,6 +169,186 @@ func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	})
 	require.NotNil(t, overlay, "Paw archive export must ask for a folder without creating a file-save writer")
 	require.Empty(t, message, "the Paw format preserves attachments")
+	selectFilePickerItem(t, window, "archives")
+	tapFilePickerButton(t, window, "Open")
+	filenameDialog := test.TopOverlay(t, window)
+	require.NotNil(t, test.FindButton(t, filenameDialog, "Export"))
+	require.Equal(t, "Personal.paw", archivePickerFilename(filenameDialog))
+}
+
+// TestAndroidPawExportSavesDocument verifies that one file holds the encrypted vault and attachment.
+func TestAndroidPawExportSavesDocument(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	defer store.Close()
+	vault := test.CreateVault(t, store, "Personal")
+	item, err := model.NewNote("Note", "content")
+	require.NoError(t, err)
+	require.NoError(t, store.StoreItem(vault, item))
+	history, err := store.AddAttachment(vault, item.ID, "old.txt", strings.NewReader("historical"))
+	require.NoError(t, err)
+	attachment, err := store.AddAttachment(vault, item.ID, "file.txt", strings.NewReader("payload"))
+	require.NoError(t, err)
+	require.NoError(t, store.RemoveAttachment(vault, item.ID, history.ID))
+	directory := test.TempDir(t)
+	setFilePickerStartDirectory(t, directory)
+	done := make(chan struct{})
+	// onBack signals that the writer closed successfully.
+	onBack := func() { close(done) }
+	view := newExportCredentialsView(window, store, vault, ExportCredentialsOptions{Back: onBack})
+	view.android = true
+	window.Resize(fyne.NewSize(400, 640))
+	window.SetContent(view.View)
+	view.Mode.SetSelected(exportPawLabel)
+	view.Password.Entry.SetText("archive password")
+	view.Confirm.SetText("archive password")
+	test.TapUI(t, view.ExportButton)
+	picker := test.TopOverlay(t, window)
+	require.NotNil(t, picker)
+	filename := archivePickerFilename(picker)
+	require.Equal(t, "Personal.paw", filename)
+	tapFilePickerButton(t, window, "Cancel")
+	require.Same(t, view.View, window.Content())
+	require.Equal(t, "archive password", view.Password.Entry.Text)
+	require.Equal(t, "archive password", view.Confirm.Text)
+	require.NoFileExists(t, filepath.Join(directory, filename))
+	test.TapUI(t, view.ExportButton)
+	tapFilePickerButton(t, window, "Save")
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("archive export did not finish")
+	}
+	file, err := os.Open(filepath.Join(directory, filename))
+	require.NoError(t, err)
+	defer file.Close()
+	backup, err := storage.ReadPawArchive(t.Context(), file, "archive password")
+	require.NoError(t, err)
+	defer backup.Close()
+	require.Equal(t, "Personal", backup.Name)
+	destination, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	defer destination.Close()
+	restored, err := destination.Restore(t.Context(), backup, "Restored", "master password")
+	require.NoError(t, err)
+	path := filepath.Join(directory, "restored.txt")
+	require.NoError(t, destination.SaveAttachment(restored, item.ID, attachment.ID, path))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "payload", string(data))
+}
+
+// archivePickerFilename reads the suggested name from either archive dialog.
+func archivePickerFilename(picker fyne.CanvasObject) string {
+	var filename string
+	// readFilename inspects the visible entry on the UI thread.
+	readFilename := func() {
+		for _, object := range test.LaidOutObjects(picker) {
+			if entry, ok := object.(*widget.Entry); ok {
+				filename = entry.Text
+				break
+			}
+		}
+	}
+	fyne.DoAndWait(readFilename)
+	return filename
+}
+
+// archiveDocument simulates a provider that can fail during writing or closing.
+type archiveDocument struct {
+	uri      fyne.URI
+	writeErr error
+	closeErr error
+	writes   int
+	closes   int
+}
+
+// URI identifies the selected document.
+func (d *archiveDocument) URI() fyne.URI { return d.uri }
+
+// Write discards archive bytes unless the provider rejects the write.
+func (d *archiveDocument) Write(p []byte) (int, error) {
+	d.writes++
+	if d.writeErr != nil {
+		return 0, d.writeErr
+	}
+	return len(p), nil
+}
+
+// Close records each attempt to finalize the document.
+func (d *archiveDocument) Close() error {
+	d.closes++
+	return d.closeErr
+}
+
+// TestAndroidPawExportErrorsKeepForm checks that detected failures never complete an export.
+func TestAndroidPawExportErrorsKeepForm(t *testing.T) {
+	test.NewSerializedTempApp(t)
+	window := test.NewTempWindow(t, nil)
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	defer store.Close()
+	vault := test.CreateVault(t, store, "Personal")
+	view := newExportCredentialsView(window, store, vault, ExportCredentialsOptions{})
+	window.SetContent(view.View)
+	view.Mode.SetSelected(exportPawLabel)
+	view.Password.Entry.SetText("password")
+	view.Confirm.SetText("password")
+	path := filepath.Join(test.TempDir(t), "wrong.txt")
+	require.NoError(t, os.WriteFile(path, []byte("existing"), 0600))
+	wrong := &archiveDocument{uri: fynestorage.NewFileURI(path)}
+	view.exportSelectedFile(wrong, "password", exportPawLabel)
+	require.Contains(t, view.errorText.Text, ".paw")
+	require.Equal(t, 1, wrong.closes)
+	require.Zero(t, wrong.writes)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "existing", string(data))
+	writeErr := errors.New("write failed")
+	closeErr := errors.New("close failed")
+	uri, err := fynestorage.ParseURI("content://downloads/document/42")
+	require.NoError(t, err)
+	require.Equal(t, "content", uri.Scheme())
+	for _, doc := range []*archiveDocument{
+		{writeErr: writeErr},
+		{closeErr: closeErr},
+		{
+			writeErr: writeErr,
+			closeErr: closeErr,
+		},
+	} {
+		doc.uri = uri
+		// save starts the same worker as the Android picker.
+		save := func() { view.exportSelectedFile(doc, "password", exportPawLabel) }
+		fyne.DoAndWait(save)
+		var message, password, confirmation string
+		var busy bool
+		// snapshot reads the result on the UI thread after the worker finishes.
+		snapshot := func() {
+			busy = view.busy
+			message = view.errorText.Text
+			password = view.Password.Entry.Text
+			confirmation = view.Confirm.Text
+		}
+		// finished waits for the export controls to become available.
+		finished := func() bool {
+			fyne.DoAndWait(snapshot)
+			return !busy
+		}
+		require.Eventually(t, finished, 10*time.Second, 10*time.Millisecond)
+		require.Positive(t, doc.writes)
+		require.Equal(t, 1, doc.closes)
+		if doc.closeErr != nil {
+			require.Contains(t, message, closeErr.Error())
+		}
+		if doc.writeErr != nil {
+			require.Contains(t, message, writeErr.Error())
+		}
+		require.Equal(t, "password", password)
+		require.Equal(t, "password", confirmation)
+	}
 }
 
 func TestExportCredentialsBackClearsPasswords(t *testing.T) {

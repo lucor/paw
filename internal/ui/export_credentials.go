@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -30,11 +31,13 @@ const (
 	exportConsentError   = "Confirm that you understand the plaintext warning."
 )
 
+// exportCredentialsView manages export options and destination selection.
 type exportCredentialsView struct {
-	window fyne.Window
-	store  *storage.FileStorage
-	vault  *model.Vault
-	back   func()
+	android bool
+	window  fyne.Window
+	store   *storage.FileStorage
+	vault   *model.Vault
+	back    func()
 
 	View         fyne.CanvasObject
 	Mode         *widget.RadioGroup
@@ -90,6 +93,7 @@ func NewExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 // newExportCredentialsView builds the export form and connects its validation controls.
 func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, vault *model.Vault, options ExportCredentialsOptions) *exportCredentialsView {
 	v := &exportCredentialsView{
+		android:  runtime.GOOS == "android",
 		window:   window,
 		store:    store,
 		vault:    vault,
@@ -245,9 +249,11 @@ func (v *exportCredentialsView) updateExportButton() {
 	}
 }
 
+// chooseDestination validates the selected format before opening the system picker.
 func (v *exportCredentialsView) chooseDestination() {
-	plaintext := v.Mode.Selected == exportPlaintextLabel
-	pawArchive := v.Mode.Selected == exportPawLabel
+	mode := v.Mode.Selected
+	plaintext := mode == exportPlaintextLabel
+	pawArchive := mode == exportPawLabel
 	password := v.Password.Entry.Text
 	if plaintext {
 		if !v.Consent.Checked {
@@ -266,23 +272,35 @@ func (v *exportCredentialsView) chooseDestination() {
 		}
 	}
 	v.setError("")
-	if pawArchive {
+	// Android SAF restricts directory access in Download. A single document
+	// grant allows streaming there, but providers cannot guarantee atomic publication.
+	if pawArchive && !v.android {
 		v.choosePawDestination(password)
 		return
 	}
 
-	picker := dialog.NewFileSave(func(writer fyne.URIWriteCloser, err error) {
+	// saveSelected uses the writer granted by the picker, including opaque Android document URIs.
+	saveSelected := func(writer fyne.URIWriteCloser, err error) {
 		if err != nil {
+			if writer != nil {
+				err = errors.Join(err, writer.Close())
+			}
 			v.setError(err.Error())
 			return
 		}
 		if writer == nil {
 			return
 		}
-		v.exportSelectedFile(writer, password, plaintext)
-	}, v.window)
-	picker.SetFileName(exportFilename(vaultName(v.vault), plaintext))
-	picker.SetFilter(exportFileFilter{plaintext: plaintext})
+		v.exportSelectedFile(writer, password, mode)
+	}
+	picker := dialog.NewFileSave(saveSelected, v.window)
+	if pawArchive {
+		picker.SetFileName(pawExportFilename(vaultName(v.vault)))
+		picker.SetFilter(fynestorage.NewExtensionFileFilter([]string{".paw"}))
+	} else {
+		picker.SetFileName(exportFilename(vaultName(v.vault), plaintext))
+		picker.SetFilter(exportFileFilter{plaintext: plaintext})
+	}
 	configureFilePicker(picker)
 	picker.Show()
 }
@@ -344,14 +362,27 @@ func (v *exportCredentialsView) performPawExport(path, password string) {
 	}()
 }
 
-func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, password string, plaintext bool) {
+// exportSelectedFile validates a selected document and transfers its writer to the export worker.
+func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, password, mode string) {
 	uri := writer.URI()
 	if uri == nil {
-		_ = writer.Close()
-		v.setError("The selected destination is unavailable.")
+		err := errors.Join(errors.New("the selected destination is unavailable"), writer.Close())
+		v.setError(err.Error())
 		return
 	}
-	filename := normalizeExportFilename(uri.Name(), plaintext)
+	if mode == exportPawLabel {
+		// SAF may expose only an opaque document ID. Never derive a sibling
+		// path or reopen the document when the user chose a different suffix.
+		ext := filepath.Ext(uri.Name())
+		if !strings.EqualFold(ext, ".paw") && !(uri.Scheme() == "content" && ext == "") {
+			err := errors.Join(errors.New("choose a file with the .paw extension"), writer.Close())
+			v.setError(err.Error())
+			return
+		}
+		v.performExport(writer, password, mode)
+		return
+	}
+	filename := normalizeExportFilename(uri.Name(), mode == exportPlaintextLabel)
 	if filename != uri.Name() {
 		if err := writer.Close(); err != nil {
 			v.setError(err.Error())
@@ -367,7 +398,8 @@ func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, p
 			return
 		}
 		if exists, _ := fynestorage.Exists(target); exists {
-			dialog.ShowConfirm("Overwrite?", "Are you sure you want to overwrite the file\n"+filename+"?", func(ok bool) {
+			// overwrite opens the normalized file only after explicit confirmation.
+			overwrite := func(ok bool) {
 				if !ok {
 					return
 				}
@@ -376,8 +408,9 @@ func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, p
 					v.setError(err.Error())
 					return
 				}
-				v.performExport(next, password, plaintext)
-			}, v.window)
+				v.performExport(next, password, mode)
+			}
+			dialog.ShowConfirm("Overwrite?", "Are you sure you want to overwrite the file\n"+filename+"?", overwrite, v.window)
 			return
 		}
 		next, err := fynestorage.Writer(target)
@@ -385,28 +418,35 @@ func (v *exportCredentialsView) exportSelectedFile(writer fyne.URIWriteCloser, p
 			v.setError(err.Error())
 			return
 		}
-		v.performExport(next, password, plaintext)
+		v.performExport(next, password, mode)
 		return
 	}
-	v.performExport(writer, password, plaintext)
+	v.performExport(writer, password, mode)
 }
 
-func (v *exportCredentialsView) performExport(writer fyne.URIWriteCloser, password string, plaintext bool) {
+// performExport writes the selected format and closes the document before reporting success.
+func (v *exportCredentialsView) performExport(writer fyne.URIWriteCloser, password, mode string) {
 	v.busy = true
 	v.ExportButton.SetText("Exporting…")
 	v.updateExportButton()
 	ctx := context.Background()
 	uri := writer.URI()
-	go func() {
-		err := storage.WriteExport(ctx, writer, v.store, v.vault, password, plaintext)
-		closeErr := writer.Close()
-		if err == nil {
-			err = closeErr
+	// writeDocument keeps encryption and storage I/O off the UI thread.
+	writeDocument := func() {
+		var err error
+		message := "Credentials exported successfully."
+		if mode == exportPawLabel {
+			err = storage.WritePawArchive(ctx, writer, v.store, v.vault, password)
+			message = "Paw archive exported successfully."
+		} else {
+			err = storage.WriteExport(ctx, writer, v.store, v.vault, password, mode == exportPlaintextLabel)
 		}
-		if err != nil && uri != nil && uri.Scheme() == "file" {
+		err = errors.Join(err, writer.Close())
+		if err != nil && mode != exportPawLabel && uri != nil && uri.Scheme() == "file" {
 			_ = os.Remove(uri.Path())
 		}
-		fyne.Do(func() {
+		// finish updates the form on the UI thread after the document is closed.
+		finish := func() {
 			v.busy = false
 			v.ExportButton.SetText("Export…")
 			v.updateExportButton()
@@ -414,10 +454,15 @@ func (v *exportCredentialsView) performExport(writer fyne.URIWriteCloser, passwo
 				v.setError(fmt.Sprintf("Export failed: %v", err))
 				return
 			}
-			fyne.CurrentApp().SendNotification(&fyne.Notification{Title: "Paw", Content: "Credentials exported successfully."})
+			fyne.CurrentApp().SendNotification(&fyne.Notification{
+				Title:   "Paw",
+				Content: message,
+			})
 			v.leave()
-		})
-	}()
+		}
+		fyne.Do(finish)
+	}
+	go writeDocument()
 }
 
 func (v *exportCredentialsView) leave() {
