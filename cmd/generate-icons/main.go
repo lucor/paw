@@ -39,9 +39,11 @@ const (
 	success
 )
 
+// icon describes the source and rendered variants of an interface icon.
 type icon struct {
 	name     string
 	variants colorVariant
+	custom   bool
 }
 
 var icons = []icon{
@@ -92,6 +94,11 @@ var icons = []icon{
 	{name: "lock-keyhole", variants: light | dark},
 	{name: "lock-open", variants: light | dark},
 	{name: "minus", variants: light | dark},
+	{
+		name:     "otp",
+		variants: light | dark | active,
+		custom:   true,
+	},
 	{name: "pencil", variants: light | dark},
 	{name: "play", variants: light | dark},
 	{name: "plus", variants: light | dark},
@@ -105,7 +112,6 @@ var icons = []icon{
 	{name: "settings-2", variants: light | dark},
 	{name: "shield", variants: light | dark},
 	{name: "shield-check", variants: light | dark},
-	{name: "shield-ellipsis", variants: light | dark | active},
 	{name: "square-pen", variants: light | dark},
 	{name: "sun-moon", variants: light | dark},
 	{name: "tag", variants: light | dark},
@@ -148,7 +154,9 @@ func (execToolRunner) output(ctx context.Context, executable string, args ...str
 	return output, nil
 }
 
+// generator renders icons from Lucide and the local artwork catalog.
 type generator struct {
+	repoRoot   string
 	client     *http.Client
 	baseURL    string
 	toolRunner toolRunner
@@ -161,6 +169,7 @@ func main() {
 	}
 }
 
+// run resolves the icon catalog and generates the requested assets.
 func run(args []string) error {
 	options, err := parseOptions(args)
 	if err != nil {
@@ -184,6 +193,7 @@ func run(args []string) error {
 		options.outputDir = filepath.Join(repoRoot, options.outputDir)
 	}
 	g := generator{
+		repoRoot:   repoRoot,
 		client:     &http.Client{Timeout: 15 * time.Second},
 		baseURL:    lucideBaseURL,
 		toolRunner: execToolRunner{},
@@ -328,6 +338,7 @@ func findRepoRoot() (string, error) {
 	return "", errors.New("cannot find the Paw repository root")
 }
 
+// generate renders and validates the selected icons before installing their PNGs.
 func (g generator) generate(ctx context.Context, options options, selected []icon) error {
 	if g.client == nil {
 		g.client = &http.Client{Timeout: 15 * time.Second}
@@ -362,9 +373,9 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 
 	stagedFiles := make([]stagedFile, 0, len(selected)*2+2)
 	for _, definition := range selected {
-		source, err := g.download(ctx, g.iconURL(options.lucideVersion, definition.name), maximumSVGSize)
+		source, err := g.iconSource(ctx, options.lucideVersion, definition)
 		if err != nil {
-			return fmt.Errorf("cannot download Lucide icon %s: %w", definition.name, err)
+			return fmt.Errorf("cannot load icon %s: %w", definition.name, err)
 		}
 		if err := validateSVG(definition.name, source); err != nil {
 			return err
@@ -444,7 +455,7 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 		}
 	}
 	if selective {
-		fmt.Printf("Generated selected Lucide icons using Lucide %s, resvg %s, and oxipng %s\n", options.lucideVersion, requiredResvgVersion, oxipngVersion)
+		fmt.Printf("Generated selected icons using resvg %s and oxipng %s\n", requiredResvgVersion, oxipngVersion)
 		return nil
 	}
 	fmt.Printf("Generated %d PNG icons using Lucide %s, resvg %s, and oxipng %s\n", len(stagedFiles)-2, options.lucideVersion, requiredResvgVersion, oxipngVersion)
@@ -454,6 +465,14 @@ func (g generator) generate(ctx context.Context, options options, selected []ico
 type stagedFile struct {
 	source      string
 	destination string
+}
+
+// iconSource reads Paw artwork from the repository and fetches Lucide icons from the pinned release.
+func (g generator) iconSource(ctx context.Context, version string, definition icon) ([]byte, error) {
+	if definition.custom {
+		return os.ReadFile(filepath.Join(g.repoRoot, "assets", "icons", definition.name+".svg"))
+	}
+	return g.download(ctx, g.iconURL(version, definition.name), maximumSVGSize)
 }
 
 func (g generator) iconURL(version, name string) string {
@@ -551,10 +570,11 @@ func reportedOxipngVersion(output string) string {
 	return "unknown"
 }
 
+// readmeContent describes the artwork sources and how to regenerate the PNG assets.
 func readmeContent(version, oxipngVersion string) string {
 	return fmt.Sprintf(
-		"# Paw Lucide icon assets\n\n"+
-			"These PNGs are generated from official [Lucide Icons](https://github.com/lucide-icons/lucide) SVGs at release %q. The SVG path geometry is preserved; only the stroke color is changed before rendering.\n\n"+
+		"# Paw interface icons\n\n"+
+			"Icons use [Lucide](https://github.com/lucide-icons/lucide) SVGs from release %q by default. Custom Paw artwork lives in `assets/icons`. Rendering preserves the SVG paths and changes the stroke color for each variant.\n\n"+
 			"- PNG: 64 x 64 pixels, 8-bit RGBA, transparent background.\n"+
 			"- Renderer: [resvg](https://github.com/linebender/resvg) %s with geometric precision.\n"+
 			"- Lossless PNG optimization: oxipng %s.\n"+

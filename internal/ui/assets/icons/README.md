@@ -1,6 +1,6 @@
-# Paw Lucide icon assets
+# Paw interface icons
 
-These PNGs are generated from official [Lucide Icons](https://github.com/lucide-icons/lucide) SVGs at release `1.54.0`. The SVG path geometry is preserved; only the stroke color is changed before rendering.
+Icons use [Lucide](https://github.com/lucide-icons/lucide) SVGs from release `1.54.0` by default. Custom Paw artwork lives in `assets/icons`. Rendering preserves the SVG paths and changes the stroke color for each variant.
 
 - PNG: 64 x 64 pixels, 8-bit RGBA, transparent background.
 - Renderer: [resvg](https://github.com/linebender/resvg) 0.48.1 with geometric precision.

@@ -41,6 +41,28 @@ func TestIconDefinitionsAreSortedAndUnique(t *testing.T) {
 	}
 }
 
+// TestOTPArtwork checks that the catalog uses local artwork for all Codes states.
+func TestOTPArtwork(t *testing.T) {
+	selected, err := selectIcons([]string{"otp"}, pinnedLucideVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 1 || !selected[0].custom || selected[0].variants != light|dark|active {
+		t.Fatalf("unexpected OTP icon definition: %+v", selected)
+	}
+	root, err := findRepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := (generator{repoRoot: root}).iconSource(t.Context(), pinnedLucideVersion, selected[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSVG("otp", source); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSelectIcons(t *testing.T) {
 	selected, err := selectIcons([]string{"wifi", "trash", "wifi"}, pinnedLucideVersion)
 	if err != nil {

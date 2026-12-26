@@ -94,6 +94,7 @@ func TestCodesViewCountCopyNavigationAndClear(t *testing.T) {
 	}
 }
 
+// TestCodesSectionReusesVaultHeaderAndHidesAddAction checks the Codes navigation and toolbar.
 func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	fynetest.NewTempApp(t)
 	codes := newCodesView(t.Context(), []codesEntry{{Title: "GitHub", Credential: testTOTPCredential()}}, nil)
@@ -104,7 +105,7 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	navigation := findPilotNavigation(t, view)
 	renderer := fynetest.WidgetRenderer(navigation.buttons[1]).(*navigationButtonRenderer)
 	require.Equal(t, icons.Codes, renderer.icon.Resource)
-	require.Contains(t, renderer.icon.Resource.Name(), "/shield-ellipsis.png")
+	require.Contains(t, renderer.icon.Resource.Name(), "/otp.png")
 	fynetest.Tap(navigation.buttons[1].button)
 	var vaultSelector, vaultActions, addHidden, loginResource, loginInitial bool
 	for _, object := range fynetest.LaidOutObjects(view) {
@@ -133,7 +134,7 @@ func TestCodesSectionReusesVaultHeaderAndHidesAddAction(t *testing.T) {
 	require.Equal(t, 1, navigation.Selected)
 	require.True(t, navigation.buttons[1].selected)
 	require.Equal(t, icons.CodesActive, renderer.icon.Resource)
-	require.Equal(t, "lucide-active/shield-ellipsis.png", renderer.icon.Resource.Name())
+	require.Equal(t, "lucide-active/otp.png", renderer.icon.Resource.Name())
 	require.Contains(t, auditTexts(view), "Verification codes")
 }
 

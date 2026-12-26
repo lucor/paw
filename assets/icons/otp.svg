@@ -1,0 +1,14 @@
+<!-- SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="24" height="24"
+     viewBox="0 0 24 24"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="2"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+  <path d="M4.5 7a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-5 0v-5A2.5 2.5 0 0 1 4.5 7Z"/>
+  <path d="M9 7h6m-3 0v10"/>
+  <path d="M17 17V7h2.5a2.5 2.5 0 0 1 0 5H17"/>
+</svg>
