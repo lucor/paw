@@ -1359,6 +1359,7 @@ func TestAutoLockDuringSyncShutdownTakesPriorityOverNavigation(t *testing.T) {
 	require.Contains(t, labels, "Your vaults")
 }
 
+// TestSyncVaultActionOpensConnectForUnlockedVault checks the Sync menu action in an open vault.
 func TestSyncVaultActionOpensConnectForUnlockedVault(t *testing.T) {
 	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
@@ -1375,9 +1376,10 @@ func TestSyncVaultActionOpensConnectForUnlockedVault(t *testing.T) {
 		main:     container.NewVScroll(widget.NewLabel("Vault")),
 	}
 
+	syncAction := vaultAction(t, a, "Sync")
 	var run *syncConnectRun
 	fyne.DoAndWait(func() {
-		a.makeVaultActions()[3].Action()
+		syncAction.Action()
 		run = a.syncRun
 	})
 	require.NotNil(t, run)

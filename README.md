@@ -174,7 +174,9 @@ Details: [Password generator](https://paw.pm/docs/desktop/) and the [`pwgen` com
 
 ### Backups
 
-Paw exports password-protected `.paw` archives (including attachments and item history), password-encrypted `.cxf.age`, and plaintext `.cxf` CXF documents. CXF exports cannot contain attachments. Restoring a backup always creates a separate vault with a new master password; it does not overwrite or merge existing vaults.
+Open **Vault settings → Backup → Export vault**. Paw defaults to a password-protected `.paw` archive that includes attachments and item history. You can also export password-encrypted `.cxf.age` or plaintext `.cxf` documents. Neither CXF format supports attachments. Paw suggests a filename based on the vault name and local date and time.
+
+Choose **Add vault → Restore from backup** to create a separate vault with a new master password. Existing vaults stay unchanged.
 
 Details: [Backup and restore](https://paw.pm/docs/backup-restore/).
 

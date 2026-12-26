@@ -14,6 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// vaultAction finds an action by its visible label so menu reordering cannot change the test.
+func vaultAction(t *testing.T, a *app, label string) *fyne.MenuItem {
+	t.Helper()
+	for _, item := range a.makeVaultActions() {
+		if item.Label == label {
+			require.NotNil(t, item.Action)
+			return item
+		}
+	}
+	t.Fatalf("missing vault action %q", label)
+	return nil
+}
+
 func TestVaultActionsGolden(t *testing.T) {
 	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
 		t.Run(variantName(variant), func(t *testing.T) {
@@ -50,17 +63,17 @@ func TestVaultSelectorMenuGolden(t *testing.T) {
 	}
 }
 
+// TestVaultHeaderMenus checks the actions and order of both header menus.
 func TestVaultHeaderMenus(t *testing.T) {
 	app := test.NewTempApp(t)
 	options := entryListFixture()
 	options.VaultName = "A vault with a long display name"
 	called := ""
 	options.VaultActions = NewVaultActions(VaultActionsOptions{
-		Settings:   func() { called = "settings" },
-		Audit:      func() { called = "audit" },
-		ExportFile: func() { called = "export" },
-		Sync:       func() { called = "sync" },
-		Lock:       func() { called = "lock" },
+		Settings: func() { called = "settings" },
+		Audit:    func() { called = "audit" },
+		Sync:     func() { called = "sync" },
+		Lock:     func() { called = "lock" },
 	})
 	view := NewEntryList(options)
 	window := test.NewTempWindow(t, view)
@@ -81,9 +94,9 @@ func TestVaultHeaderMenus(t *testing.T) {
 	require.Equal(t, []string{"Personal — Unlocked", "Work — Locked", "Add vault"}, labels)
 	// Tapping outside dismisses the selector before opening another menu.
 	test.TapCanvas(window.Canvas(), fyne.NewPos(300, 500))
-	for index, name := range []string{"Vault settings", "Password audit", "Export credentials", "Sync", "Lock vault"} {
+	for index, name := range []string{"Vault settings", "Password audit", "Sync", "Lock vault"} {
 		test.Tap(buttons["Vault actions"])
-		require.Equal(t, []string{"Vault settings", "Password audit", "Export credentials", "Sync", "Lock vault"}, menuLabels(t, window))
+		require.Equal(t, []string{"Vault settings", "Password audit", "Sync", "Lock vault"}, menuLabels(t, window))
 		menu := window.Canvas().Overlays().Top()
 		for _, object := range test.LaidOutObjects(menu) {
 			control, ok := object.(fyne.Widget)
@@ -96,7 +109,7 @@ func TestVaultHeaderMenus(t *testing.T) {
 				}
 			}
 		}
-		require.Equal(t, []string{"settings", "audit", "export", "sync", "lock"}[index], called)
+		require.Equal(t, []string{"settings", "audit", "sync", "lock"}[index], called)
 		require.Nil(t, window.Canvas().Overlays().Top())
 	}
 	for _, item := range options.VaultActions {

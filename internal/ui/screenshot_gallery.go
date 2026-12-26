@@ -673,15 +673,15 @@ func screenshotVariantName(variant fyne.ThemeVariant) string {
 	return "light"
 }
 
+// screenshotEntryListFixture provides sample vault data for gallery captures.
 func screenshotEntryListFixture() EntryListOptions {
 	return EntryListOptions{
 		VaultName: "Personal", Codes: widget.NewLabel("Codes"), Settings: widget.NewLabel("Settings"),
 		VaultActions: NewVaultActions(VaultActionsOptions{
-			Settings:   func() {},
-			Audit:      func() {},
-			ExportFile: func() {},
-			Sync:       func() {},
-			Lock:       func() {},
+			Settings: func() {},
+			Audit:    func() {},
+			Sync:     func() {},
+			Lock:     func() {},
 		}),
 		AddEntry: func(EntryKind) {}, AddVault: func() {},
 		Categories: []EntryCategory{

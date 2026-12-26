@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"go.lucor.dev/paw/internal/test"
 )
 
+// TestExportCredentialsViewDefaultsAndValidation checks format choices, password controls and consent.
 func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
@@ -32,16 +34,22 @@ func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 	window.Resize(fyne.NewSize(400, 640))
 	window.SetContent(view.View)
 
-	require.Equal(t, exportEncryptedLabel, view.Mode.Selected)
+	require.Equal(t, []string{"Paw archive (.paw)", "Encrypted CXF (.cxf.age)", "Plaintext CXF (.cxf)"}, view.Mode.Options)
+	require.False(t, view.Mode.Horizontal)
+	require.Equal(t, exportPawLabel, view.Mode.Selected)
+	require.Contains(t, auditTexts(window.Content()), "Encrypted backup including attachments and history.")
+	require.Empty(t, view.Password.actions.Objects)
 	require.True(t, view.Password.Entry.Password)
 	require.True(t, view.Confirm.Password)
 	require.True(t, view.ExportButton.Disabled())
-	require.Contains(t, auditTexts(window.Content()), "Export credentials")
+	require.Contains(t, auditTexts(window.Content()), "Export vault")
 	require.Nil(t, window.Canvas().Overlays().Top(), "the form is a view, not a modal")
 
 	view.Password.Entry.SetText("export password")
 	require.True(t, view.ExportButton.Disabled())
+	require.True(t, view.Password.strength.Visible())
 	view.Confirm.SetText("wrong")
+	require.False(t, view.confirmError.Visible())
 	view.Confirm.FocusLost()
 	require.ErrorContains(t, view.Confirm.Validate(), "passwords do not match")
 	require.True(t, view.confirmError.Visible())
@@ -52,7 +60,22 @@ func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 	require.False(t, view.confirmError.Visible())
 	require.False(t, view.ExportButton.Disabled())
 
+	for _, entry := range []*widget.Entry{view.Password.Entry, &view.Confirm.Entry} {
+		reveal, ok := entry.ActionItem.(fyne.Tappable)
+		require.True(t, ok)
+		test.Tap(reveal)
+		require.False(t, entry.Password)
+		test.Tap(reveal)
+		require.True(t, entry.Password)
+	}
+	for _, object := range test.LaidOutObjects(window.Content()) {
+		_, external := object.(*iconButton)
+		require.False(t, external)
+	}
+
 	view.Mode.SetSelected(exportPlaintextLabel)
+	require.Contains(t, auditTexts(window.Content()), "CXF document without encryption. Attachments are not supported.")
+	require.Equal(t, storage.PlaintextExportWarning, view.warning.Text)
 	require.False(t, view.passwordFields.Visible())
 	require.True(t, view.warning.Visible())
 	require.True(t, view.Consent.Visible())
@@ -60,11 +83,15 @@ func TestExportCredentialsViewDefaultsAndValidation(t *testing.T) {
 	test.Tap(view.Consent)
 	require.False(t, view.ExportButton.Disabled())
 	view.Mode.SetSelected(exportEncryptedLabel)
+	require.Contains(t, auditTexts(window.Content()), "Password-encrypted CXF document. Attachments are not supported.")
+	require.True(t, view.passwordFields.Visible())
+	require.False(t, view.ExportButton.Disabled())
 	view.Mode.SetSelected(exportPlaintextLabel)
 	require.False(t, view.Consent.Checked, "plaintext consent resets when entering that mode")
 	require.True(t, view.ExportButton.Disabled())
 }
 
+// TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm checks both CXF suggestions and cancellation.
 func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
@@ -74,6 +101,7 @@ func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T
 	})
 	window.Resize(fyne.NewSize(DefaultWindowWidth, DefaultWindowHeight))
 	window.SetContent(view.View)
+	view.Mode.SetSelected(exportEncryptedLabel)
 	view.Password.Entry.SetText("export password")
 	view.Confirm.SetText("export password")
 	test.Tap(view.ExportButton)
@@ -89,7 +117,7 @@ func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T
 		case *widget.List:
 			fileLists++
 		case *widget.Entry:
-			if object.Text == "Personal.cxf.age" {
+			if strings.HasSuffix(object.Text, ".cxf.age") {
 				filename = object
 			}
 		case *widget.Button:
@@ -99,6 +127,7 @@ func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T
 		}
 	}
 	require.NotNil(t, filename)
+	require.Regexp(t, `^Personal-\d{8}-\d{6}\.cxf\.age$`, filename.Text)
 	require.NotNil(t, cancel)
 	require.GreaterOrEqual(t, fileLists, 2, "the picker should use list view for favorites and files")
 	filename.SetText("renamed.cxf.age")
@@ -108,8 +137,16 @@ func TestExportCredentialsSavePickerUsesVaultNameAndCancelKeepsForm(t *testing.T
 	require.Same(t, view.View, window.Content())
 	require.Equal(t, "export password", view.Password.Entry.Text)
 	require.Equal(t, "export password", view.Confirm.Text)
+
+	view.Mode.SetSelected(exportPlaintextLabel)
+	test.Tap(view.Consent)
+	test.Tap(view.ExportButton)
+	require.Regexp(t, `^Personal-\d{8}-\d{6}\.cxf$`, archivePickerFilename(test.TopOverlay(t, window)))
+	tapFilePickerButton(t, window, "Cancel")
+	require.Same(t, view.View, window.Content())
 }
 
+// TestExportCredentialsRejectsAttachmentsBeforeOpeningPicker checks CXF preflight.
 func TestExportCredentialsRejectsAttachmentsBeforeOpeningPicker(t *testing.T) {
 	test.NewTempApp(t)
 	window := test.NewTempWindow(t, nil)
@@ -126,6 +163,7 @@ func TestExportCredentialsRejectsAttachmentsBeforeOpeningPicker(t *testing.T) {
 	view := newExportCredentialsView(window, store, vault, ExportCredentialsOptions{
 		Back: func() {},
 	})
+	view.Mode.SetSelected(exportEncryptedLabel)
 	view.Password.Entry.SetText("export password")
 	view.Confirm.SetText("export password")
 	test.Tap(view.ExportButton)
@@ -154,7 +192,7 @@ func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(parent, "archives"), 0700))
 	setFilePickerStartDirectory(t, parent)
 	window.SetContent(view.View)
-	view.Mode.SetSelected(exportPawLabel)
+	require.Equal(t, exportPawLabel, view.Mode.Selected)
 	view.Password.Entry.SetText("archive password")
 	view.Confirm.SetText("archive password")
 	var disabled bool
@@ -173,7 +211,14 @@ func TestPawExportOptionAcceptsAttachmentsAndOpensFolderPicker(t *testing.T) {
 	tapFilePickerButton(t, window, "Open")
 	filenameDialog := test.TopOverlay(t, window)
 	require.NotNil(t, test.FindButton(t, filenameDialog, "Export"))
-	require.Equal(t, "Personal.paw", archivePickerFilename(filenameDialog))
+	require.Regexp(t, `^Personal-\d{8}-\d{6}\.paw$`, archivePickerFilename(filenameDialog))
+	test.TapUI(t, test.FindButton(t, filenameDialog, "Cancel"))
+	require.Same(t, view.View, window.Content())
+	require.Equal(t, "archive password", view.Password.Entry.Text)
+	require.Equal(t, "archive password", view.Confirm.Text)
+	files, err := os.ReadDir(filepath.Join(parent, "archives"))
+	require.NoError(t, err)
+	require.Empty(t, files)
 }
 
 // TestAndroidPawExportSavesDocument verifies that one file holds the encrypted vault and attachment.
@@ -201,20 +246,21 @@ func TestAndroidPawExportSavesDocument(t *testing.T) {
 	view.android = true
 	window.Resize(fyne.NewSize(400, 640))
 	window.SetContent(view.View)
-	view.Mode.SetSelected(exportPawLabel)
+	require.Equal(t, exportPawLabel, view.Mode.Selected)
 	view.Password.Entry.SetText("archive password")
 	view.Confirm.SetText("archive password")
 	test.TapUI(t, view.ExportButton)
 	picker := test.TopOverlay(t, window)
 	require.NotNil(t, picker)
 	filename := archivePickerFilename(picker)
-	require.Equal(t, "Personal.paw", filename)
+	require.Regexp(t, `^Personal-\d{8}-\d{6}\.paw$`, filename)
 	tapFilePickerButton(t, window, "Cancel")
 	require.Same(t, view.View, window.Content())
 	require.Equal(t, "archive password", view.Password.Entry.Text)
 	require.Equal(t, "archive password", view.Confirm.Text)
 	require.NoFileExists(t, filepath.Join(directory, filename))
 	test.TapUI(t, view.ExportButton)
+	filename = archivePickerFilename(test.TopOverlay(t, window))
 	tapFilePickerButton(t, window, "Save")
 	select {
 	case <-done:
@@ -240,7 +286,7 @@ func TestAndroidPawExportSavesDocument(t *testing.T) {
 	require.Equal(t, "payload", string(data))
 }
 
-// archivePickerFilename reads the suggested name from either archive dialog.
+// archivePickerFilename reads the suggested name from the save picker or desktop archive dialog.
 func archivePickerFilename(picker fyne.CanvasObject) string {
 	var filename string
 	// readFilename inspects the visible entry on the UI thread.
@@ -369,27 +415,57 @@ func TestExportCredentialsBackClearsPasswords(t *testing.T) {
 	require.Empty(t, view.Confirm.Text)
 }
 
+// TestExportFilenameSanitizesUnsafeNames checks fallback names and normalized extensions.
 func TestExportFilenameSanitizesUnsafeNames(t *testing.T) {
-	require.Equal(t, "vault.cxf.age", exportFilename("../", false))
-	require.Equal(t, "vault.cxf", exportFilename("CON", true))
-	require.Equal(t, "Work- Paw-.cxf.age", exportFilename(`Work: Paw?`, false))
-	require.Equal(t, "vault.paw", pawExportFilename("../"))
-	require.Equal(t, "Personal.paw", pawExportFilename("Personal.paw"))
+	now := time.Date(2026, 12, 26, 16, 9, 0, 0, time.Local)
+	require.Equal(t, "vault-20261226-160900.cxf.age", suggestedExportFilename("../", exportEncryptedLabel, now))
+	require.Equal(t, "vault-20261226-160900.cxf", suggestedExportFilename("CON", exportPlaintextLabel, now))
+	require.Equal(t, "Work- Paw--20261226-160900.cxf.age", suggestedExportFilename("Work: Paw?", exportEncryptedLabel, now))
+	require.Equal(t, "vault-20261226-160900.paw", suggestedExportFilename("../", exportPawLabel, now))
+	require.Equal(t, "Personal-20261226-160900.paw", suggestedExportFilename("Personal.PAW", exportPawLabel, now))
+	require.Equal(t, "Personal-20261226-160900.cxf.age", suggestedExportFilename("Personal.cxf", exportEncryptedLabel, now))
+	require.Equal(t, "Personal-20261226-160900.cxf", suggestedExportFilename("Personal.cxf.age", exportPlaintextLabel, now))
+	require.Equal(t, "Work-Projects- Paw--20261226-160900.cxf.age", suggestedExportFilename("Work/Projects: Paw?", exportEncryptedLabel, now))
+	require.Equal(t, "custom.cxf.age", normalizeExportFilename("custom.cxf", false))
+	require.Equal(t, "custom.cxf", normalizeExportFilename("custom.cxf.age", true))
 }
 
 // TestExportVaultActionOpensSecondaryView checks navigation and mobile password focus.
 func TestExportVaultActionOpensSecondaryView(t *testing.T) {
-	test.NewTempApp(t)
+	test.NewSerializedTempApp(t)
 	window := test.NewTempWindow(t, nil)
-	vault := testExportVault(t, "Personal")
+	store, err := storage.NewFileStorage(test.TempDir(t))
+	require.NoError(t, err)
+	defer store.Close()
+	vault := test.CreateVault(t, store, "Personal")
+	id := vault.Accounts[0].ID
 	a := &app{
-		win:   window,
-		vault: vault,
+		win:     window,
+		storage: store,
+		vault:   vault,
+		vaultID: id,
 	}
-	window.Resize(fyne.NewSize(400, 640))
-	a.exportToFile()
+	window.Resize(fyne.NewSize(320, 640))
+	a.makeVaultActions()[0].Action()
+	labels := auditTexts(window.Content())
+	require.Contains(t, labels, "Security")
+	require.Less(t, slices.Index(labels, "Security"), slices.Index(labels, "Backup"))
+	require.Less(t, slices.Index(labels, "Backup"), slices.Index(labels, "Export vault"))
+	require.Less(t, slices.Index(labels, "Export vault"), slices.Index(labels, "Danger zone"))
+	test.Tap(findNavigationRowButton(t, window.Content(), "Export vault"))
+	for _, object := range test.LaidOutObjects(window.Content()) {
+		if mode, ok := object.(*widget.RadioGroup); ok {
+			mode.SetSelected(exportPlaintextLabel)
+		}
+	}
+	require.Contains(t, auditTexts(window.Content()), storage.PlaintextExportWarning)
+	test.TapUI(t, findUnlockBackButton(window.Content()))
+	require.Contains(t, auditTexts(window.Content()), "Vault settings")
+	require.Same(t, vault, a.vault)
+	test.Tap(findNavigationRowButton(t, window.Content(), "Export vault"))
+	require.Contains(t, auditTexts(window.Content()), "Encrypted backup including attachments and history.")
 
-	require.Contains(t, auditTexts(window.Content()), "Export credentials")
+	require.Contains(t, auditTexts(window.Content()), "Export vault")
 	var password *PasswordField
 	var confirm *exportConfirmEntry
 	for _, object := range test.LaidOutObjects(window.Content()) {
@@ -410,32 +486,43 @@ func TestExportVaultActionOpensSecondaryView(t *testing.T) {
 	confirm.TouchDown(&mobile.TouchEvent{})
 	require.Same(t, confirm, window.Canvas().Focused())
 	require.Equal(t, mobile.PasswordKeyboard, confirm.Keyboard())
+	confirm.SetText("export password")
+	parent := test.TempDir(t)
+	directory := filepath.Join(parent, "archives")
+	require.NoError(t, os.Mkdir(directory, 0700))
+	setFilePickerStartDirectory(t, parent)
+	test.TapUI(t, test.FindButton(t, window.Content(), "Export…"))
+	selectFilePickerItem(t, window, "archives")
+	tapFilePickerButton(t, window, "Open")
+	dialog := test.TopOverlay(t, window)
+	for _, object := range test.LaidOutObjects(dialog) {
+		if form, ok := object.(*widget.Form); ok {
+			test.SetFormEntry(t, form, "File name", "custom")
+		}
+	}
+	test.TapUI(t, test.FindButton(t, dialog, "Export"))
+	// returned waits for the export worker to restore the settings page.
+	returned := func() bool {
+		return strings.Contains(test.WindowText(t, window), "Vault settings")
+	}
+	require.Eventually(t, returned, 10*time.Second, 10*time.Millisecond)
+	require.FileExists(t, filepath.Join(directory, "custom.paw"))
+	require.Empty(t, password.Entry.Text)
+	require.Empty(t, confirm.Text)
+	require.Same(t, vault, a.vault)
+	require.Equal(t, id, a.settingsVaultID)
+	require.Equal(t, id, a.vaultID)
+	require.NotNil(t, findNavigationRowButton(t, window.Content(), "Change master password"))
+	require.NotNil(t, findNavigationRowButton(t, window.Content(), "Delete vault"))
 }
 
-func TestExportFilenameUsesVaultNameAndSelectedFormat(t *testing.T) {
-	tests := []struct {
-		name      string
-		plaintext bool
-		want      string
-	}{
-		{name: "Personal", want: "Personal.cxf.age"},
-		{name: "Personal.cxf", want: "Personal.cxf.age"},
-		{name: "Personal.cxf.age", plaintext: true, want: "Personal.cxf"},
-		{name: `Work/Projects: Paw?`, want: "Work-Projects- Paw-.cxf.age"},
-		{name: `../`, want: "vault.cxf.age"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, exportFilename(tt.name, tt.plaintext))
-		})
-	}
-}
-
+// TestExportFilenameUsesActiveVault checks all three suggestions at the same local time.
 func TestExportFilenameUsesActiveVault(t *testing.T) {
-	vault := testExportVault(t, "Personal")
-	require.Equal(t, "Personal.cxf.age", exportFilename(vaultName(vault), false))
-	require.Equal(t, "Personal.cxf", exportFilename(vaultName(vault), true))
-	require.Equal(t, "Personal.paw", pawExportFilename(vaultName(vault)))
+	name := vaultName(testExportVault(t, "Personal"))
+	now := time.Date(2026, 12, 26, 16, 9, 0, 0, time.Local)
+	require.Equal(t, "Personal-20261226-160900.cxf.age", suggestedExportFilename(name, exportEncryptedLabel, now))
+	require.Equal(t, "Personal-20261226-160900.cxf", suggestedExportFilename(name, exportPlaintextLabel, now))
+	require.Equal(t, "Personal-20261226-160900.paw", suggestedExportFilename(name, exportPawLabel, now))
 }
 
 func testExportVault(t *testing.T, name string) *model.Vault {

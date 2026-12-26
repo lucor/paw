@@ -85,6 +85,7 @@ func (c *auditBreachClient) SearchHash(_ context.Context, value [sha1.Size]byte)
 	return true, 1, nil
 }
 
+// TestAuditIsDiscardedOnLockAndVaultSwitch checks that audit results stay within one vault session.
 func TestAuditIsDiscardedOnLockAndVaultSwitch(t *testing.T) {
 	for _, action := range []string{"lock", "switch"} {
 		t.Run(action, func(t *testing.T) {
@@ -106,7 +107,7 @@ func TestAuditIsDiscardedOnLockAndVaultSwitch(t *testing.T) {
 			view := a.audit.View
 			window.SetContent(view)
 			if action == "lock" {
-				a.makeVaultActions()[5].Action()
+				vaultAction(t, a, "Lock vault").Action()
 			} else {
 				a.setVaultViewByInfo(model.VaultInfo{ID: "work", Name: "Work"}, nil, nil)
 			}

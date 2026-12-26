@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 
 	"fyne.io/fyne/v2"
@@ -24,11 +25,16 @@ import (
 )
 
 const (
-	exportEncryptedLabel = "Encrypted (recommended)"
-	exportPlaintextLabel = "Plaintext"
-	exportPawLabel       = "Paw archive (includes attachments)"
-	exportPasswordError  = "Enter an export password and matching confirmation."
-	exportConsentError   = "Confirm that you understand the plaintext warning."
+	// exportPawLabel identifies the default encrypted backup.
+	exportPawLabel = "Paw archive (.paw)"
+	// exportEncryptedLabel identifies password-protected CXF.
+	exportEncryptedLabel = "Encrypted CXF (.cxf.age)"
+	// exportPlaintextLabel identifies unencrypted CXF.
+	exportPlaintextLabel = "Plaintext CXF (.cxf)"
+	// exportTimestampLayout keeps local suggestions sortable to the second.
+	exportTimestampLayout = "20060102-150405"
+	exportPasswordError   = "Enter an export password and matching confirmation."
+	exportConsentError    = "Confirm that you understand the plaintext warning."
 )
 
 // exportCredentialsView manages export options and destination selection.
@@ -47,6 +53,7 @@ type exportCredentialsView struct {
 	ExportButton *widget.Button
 	BackButton   *widget.Button
 
+	description    *widget.Label
 	passwordFields *fyne.Container
 	confirmError   *widget.Label
 	warning        *widget.Label
@@ -98,7 +105,7 @@ func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 		store:    store,
 		vault:    vault,
 		back:     options.Back,
-		Mode:     widget.NewRadioGroup([]string{exportEncryptedLabel, exportPlaintextLabel, exportPawLabel}, nil),
+		Mode:     widget.NewRadioGroup([]string{exportPawLabel, exportEncryptedLabel, exportPlaintextLabel}, nil),
 		Password: NewPasswordField(options.PasswordEstimatorDisabled),
 		Confirm:  newExportConfirmEntry(),
 	}
@@ -124,28 +131,14 @@ func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 		v.updateConfirmationError()
 		v.updateExportButton()
 	}
-	showPassword := newIconButton("Show export password", icons.Show, nil)
-	showPassword.OnTapped = func() {
-		v.Password.Entry.Password = !v.Password.Entry.Password
-		if v.Password.Entry.Password {
-			showPassword.Icon = icons.Show
-			showPassword.label = "Show export password"
-		} else {
-			showPassword.Icon = icons.Hide
-			showPassword.label = "Hide export password"
-		}
-		showPassword.Refresh()
-		v.Password.Entry.Refresh()
-	}
-	v.Password.SetTrailingAction(showPassword)
 	v.Mode.Horizontal = false
-	v.Mode.SetSelected(exportEncryptedLabel)
-	v.Mode.OnChanged = v.modeChanged
+	v.Mode.Required = true
+	v.description = newText("", captionStyle)
 	v.passwordFields = container.NewVBox(
 		newText("Export password", captionStyle),
 		v.Password,
 		newText("Confirm export password", captionStyle),
-		v.confirmField(),
+		v.Confirm,
 		v.confirmError,
 	)
 	v.warning = newText(storage.PlaintextExportWarning, bodyStyle)
@@ -160,11 +153,12 @@ func newExportCredentialsView(window fyne.Window, store *storage.FileStorage, va
 
 	v.BackButton = widget.NewButtonWithIcon("", icons.Back, v.leave)
 	v.BackButton.Importance = widget.LowImportance
-	header := newPageHeader(v.BackButton, newText("Export credentials", titleStyle), nil)
-	fields := container.NewVBox(v.Mode, v.passwordFields, v.warning, v.Consent, v.errorText)
+	header := newPageHeader(v.BackButton, newText("Export vault", titleStyle), nil)
+	fields := container.NewVBox(v.Mode, v.description, v.passwordFields, v.warning, v.Consent, v.errorText)
 	footer := container.NewVBox(v.ExportButton)
 	v.View = newSecondaryPage(header, footer, container.NewVScroll(fields))
-	v.updateExportButton()
+	v.Mode.OnChanged = v.modeChanged
+	v.Mode.SetSelected(exportPawLabel)
 	return v
 }
 
@@ -180,27 +174,16 @@ func (v *exportCredentialsView) updateConfirmationError() {
 	}
 }
 
-// confirmField pairs the confirmation entry with its visibility control.
-func (v *exportCredentialsView) confirmField() fyne.CanvasObject {
-	show := false
-	button := newIconButton("Show confirmation", icons.Show, nil)
-	button.OnTapped = func() {
-		show = !show
-		v.Confirm.Password = !show
-		v.Confirm.Refresh()
-		if show {
-			button.Icon = icons.Hide
-			button.label = "Hide confirmation"
-		} else {
-			button.Icon = icons.Show
-			button.label = "Show confirmation"
-		}
-		button.Refresh()
-	}
-	return container.NewBorder(nil, nil, nil, button, v.Confirm)
-}
-
+// modeChanged explains the format and resets consent whenever it changes.
 func (v *exportCredentialsView) modeChanged(mode string) {
+	switch mode {
+	case exportPawLabel:
+		v.description.SetText("Encrypted backup including attachments and history.")
+	case exportEncryptedLabel:
+		v.description.SetText("Password-encrypted CXF document. Attachments are not supported.")
+	case exportPlaintextLabel:
+		v.description.SetText("CXF document without encryption. Attachments are not supported.")
+	}
 	if mode == exportPlaintextLabel {
 		v.passwordFields.Hide()
 		v.warning.Show()
@@ -294,11 +277,10 @@ func (v *exportCredentialsView) chooseDestination() {
 		v.exportSelectedFile(writer, password, mode)
 	}
 	picker := dialog.NewFileSave(saveSelected, v.window)
+	picker.SetFileName(suggestedExportFilename(vaultName(v.vault), mode, time.Now()))
 	if pawArchive {
-		picker.SetFileName(pawExportFilename(vaultName(v.vault)))
 		picker.SetFilter(fynestorage.NewExtensionFileFilter([]string{".paw"}))
 	} else {
-		picker.SetFileName(exportFilename(vaultName(v.vault), plaintext))
 		picker.SetFilter(exportFileFilter{plaintext: plaintext})
 	}
 	configureFilePicker(picker)
@@ -324,9 +306,10 @@ func (v *exportCredentialsView) choosePawDestination(password string) {
 	picker.Show()
 }
 
+// showPawFilename lets desktop users edit the suggested archive name before publication.
 func (v *exportCredentialsView) showPawFilename(directory, password string) {
 	filename := widget.NewEntry()
-	filename.SetText(pawExportFilename(vaultName(v.vault)))
+	filename.SetText(suggestedExportFilename(vaultName(v.vault), exportPawLabel, time.Now()))
 	content := container.NewVBox(newText("Choose a name for the encrypted Paw archive.", bodyStyle), widget.NewForm(widget.NewFormItem("File name", filename)))
 	dialog.NewCustomConfirm("Export Paw archive", "Export", "Cancel", content, func(confirm bool) {
 		if !confirm {
@@ -499,20 +482,23 @@ func vaultName(vault *model.Vault) string {
 	return name
 }
 
-func exportFilename(vaultName string, plaintext bool) string {
+// suggestedExportFilename inserts local time before the normalized extension.
+// Names edited in a picker go through normalization alone.
+func suggestedExportFilename(vaultName, mode string, now time.Time) string {
 	name := sanitizeExportName(vaultName)
-	if name == "" {
-		name = "vault"
+	var filename, suffix string
+	switch mode {
+	case exportPawLabel:
+		filename = normalizePawFilename(name)
+		suffix = ".paw"
+	case exportPlaintextLabel:
+		filename = normalizeExportFilename(name, true)
+		suffix = ".cxf"
+	default:
+		filename = normalizeExportFilename(name, false)
+		suffix = ".cxf.age"
 	}
-	return normalizeExportFilename(name, plaintext)
-}
-
-func pawExportFilename(vaultName string) string {
-	name := sanitizeExportName(vaultName)
-	if name == "" {
-		name = "vault"
-	}
-	return normalizePawFilename(name)
+	return strings.TrimSuffix(filename, suffix) + "-" + now.Format(exportTimestampLayout) + suffix
 }
 
 func normalizePawFilename(name string) string {

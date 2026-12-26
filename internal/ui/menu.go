@@ -77,12 +77,12 @@ func (a *app) clearMainMenu() {
 	a.win.SetMainMenu(nil)
 }
 
+// makeVaultActions binds the vault menu to the current session.
 func (a *app) makeVaultActions() []*fyne.MenuItem {
 	return NewVaultActions(VaultActionsOptions{
-		Settings:   func() { a.showVaultSettingsView() },
-		Audit:      a.showAuditPasswordView,
-		ExportFile: a.exportToFile,
-		Sync:       a.showSyncView,
+		Settings: func() { a.showVaultSettingsView() },
+		Audit:    a.showAuditPasswordView,
+		Sync:     a.showSyncView,
 		Lock: func() {
 			name, _ := a.vault.Name()
 			a.main.Content = a.makeUnlockVaultView(model.VaultInfo{ID: a.vaultID, Name: name}, nil, nil)

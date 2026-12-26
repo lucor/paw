@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ui: move Export vault to Vault settings under Backup, default to encrypted Paw archives, and suggest timestamped filenames.
 - ui: use an OTP icon for the Codes tab.
 - settings: default to a five-minute auto-lock for new profiles.
 - settings: disable automatic favicon downloads by default for new profiles.

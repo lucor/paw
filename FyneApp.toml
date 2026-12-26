@@ -6,6 +6,7 @@ Icon = "logo/paw.png"
 Name = "Paw"
 ID = "dev.lucor.paw"
 Version = "0.37.0"
+Build = 1
 
 [AdaptiveIcon]
 Foreground = "assets/icon-foreground.png"

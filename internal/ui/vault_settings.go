@@ -27,6 +27,7 @@ type VaultSettingsOptions struct {
 	BiometricRow   fyne.CanvasObject
 	Edit           func()
 	ChangePassword func()
+	ExportFile     func()
 	DeleteVault    func()
 	Back           func()
 }
@@ -41,8 +42,10 @@ func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
 	securityIcon := navigationRowIcon(icons.Password)
 	dangerIcon := navigationRowIcon(icons.Delete)
 	security := newNavigationRow("Change master password", securityIcon, options.ChangePassword)
+	backup := newNavigationRow("Export vault", navigationRowIcon(icons.Export), options.ExportFile)
 	danger := newNavigationRow("Delete vault", dangerIcon, options.DeleteVault)
 	securityHeading := newText("Security", sectionTitleStyle)
+	backupHeading := newText("Backup", sectionTitleStyle)
 	dangerHeading := newText("Danger zone", sectionTitleStyle)
 	section := container.New(layout.NewCustomPaddedVBoxLayout(0), securityHeading, security)
 	if options.BiometricRow != nil {
@@ -50,6 +53,8 @@ func NewVaultSettingsView(options VaultSettingsOptions) fyne.CanvasObject {
 	}
 	content := container.NewVBox(row, widget.NewSeparator(),
 		section,
+		widget.NewSeparator(),
+		container.New(layout.NewCustomPaddedVBoxLayout(0), backupHeading, backup),
 		widget.NewSeparator(),
 		container.New(layout.NewCustomPaddedVBoxLayout(0), dangerHeading, danger))
 	return newSecondaryPage(header, nil, container.NewVScroll(content))
@@ -190,6 +195,7 @@ func (a *app) showVaultSettings() {
 			a.closeBiometricSetting()
 			a.showChangeMasterPassword()
 		},
+		ExportFile: a.exportToFile,
 		DeleteVault: func() {
 			a.confirmDeleteVault(vaultID, name)
 		},

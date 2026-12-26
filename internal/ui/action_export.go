@@ -8,10 +8,10 @@ func (a *app) exportToFile() {
 	if a.vault == nil {
 		return
 	}
-	a.closeItemDetail()
+	a.closeBiometricSetting()
 	a.closePasswordAudit()
 	a.win.SetContent(NewExportCredentialsView(a.win, a.storage, a.vault, ExportCredentialsOptions{
-		Back:                      a.showCurrentVaultView,
+		Back:                      a.showVaultSettings,
 		PasswordEstimatorDisabled: a.passwordEstimatorDisabled(),
 	}))
 }

@@ -590,6 +590,7 @@ func TestMakeAppAndAutoLockUseLastUsedVaultSetting(t *testing.T) {
 	require.True(t, selectorFound, "missing last used vault should fall back to selector")
 }
 
+// TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist checks navigation after locking a vault.
 func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
@@ -626,7 +627,7 @@ func TestManualLockShowsVaultSelectorOnlyWhenMultipleVaultsExist(t *testing.T) {
 				unlockedVault: map[string]*model.Vault{currentID: current},
 			}
 			window.SetContent(application.main)
-			lock := application.makeVaultActions()[5]
+			lock := vaultAction(t, application, "Lock vault")
 			lock.Action()
 
 			unlock, ok := application.main.Content.(*UnlockVault)

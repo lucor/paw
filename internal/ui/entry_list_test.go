@@ -15,17 +15,17 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// entryListFixture supplies sample items and vault actions for list tests.
 func entryListFixture() EntryListOptions {
 	return EntryListOptions{
 		VaultName: "Personal",
 		Codes:     widget.NewLabel("Codes test view"),
 		Settings:  widget.NewLabel("Settings test view"),
 		VaultActions: NewVaultActions(VaultActionsOptions{
-			Settings:   func() {},
-			Audit:      func() {},
-			ExportFile: func() {},
-			Sync:       func() {},
-			Lock:       func() {},
+			Settings: func() {},
+			Audit:    func() {},
+			Sync:     func() {},
+			Lock:     func() {},
 		}),
 		AddEntry: func(EntryKind) {},
 		AddVault: func() {},
