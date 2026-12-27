@@ -48,7 +48,7 @@ func TestIconDefinitionsAreSortedAndUnique(t *testing.T) {
 func TestCredentialIconAssets(t *testing.T) {
 	gui := "../../internal/ui/assets/icons"
 	browser := "../../browser-extension/public/icons/ui"
-	for _, name := range []string{"user", "key-round", "otp", "copy", "timer"} {
+	for _, name := range []string{"user", "key-round", "otp", "copy", "timer", "plus"} {
 		definition := findIcon(name)
 		want := light | dark
 		if name == "otp" {

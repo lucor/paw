@@ -108,6 +108,7 @@ describe.each([
   "vault.open",
   "login.view",
   "login.add_website",
+  "login.new",
 ] as const)("%s navigation", function checkNavigation(action) {
   // target contains only the catalog ID.
   const target = {
@@ -125,6 +126,7 @@ describe.each([
   };
   // navigate sends the action under test.
   function navigate(session: AuthorizationSession) {
+    if (action === "login.new") return session.newLogin(target);
     return action === "vault.open"
       ? session.openVault(target)
       : action === "login.add_website"
@@ -150,7 +152,7 @@ describe.each([
     const command = {
       type: action,
       params:
-        action === "vault.open"
+        action === "vault.open" || action === "login.new"
           ? target
           : action === "login.add_website"
             ? website
@@ -251,6 +253,7 @@ describe.each([
     expect(await session.openVault(target)).toEqual(busy);
     expect(await session.viewLogin(login)).toEqual(busy);
     expect(await session.addLoginWebsite(website)).toEqual(busy);
+    expect(await session.newLogin(target)).toEqual(busy);
     expect(await session.search({})).toEqual(busy);
     expect(await session.copy(copy)).toEqual(busy);
     port.receive({

@@ -70,6 +70,7 @@ type FillOptions = {
 
 declare global {
   // Window exposes the simulated runtime and recorded browser actions to Playwright.
+  // Window exposes the simulated browser and popup controls to Playwright.
   interface Window {
     sendToBackground?: (message: unknown) => Promise<unknown>;
     redeem: (message: unknown) => Promise<unknown>;
@@ -116,9 +117,12 @@ declare global {
       vaultFailure?:
         | "request_in_progress"
         | "timeout"
+        | "vault_unavailable"
         | "login_unavailable"
         | "website_already_associated";
       disconnectOnQuery?: boolean;
+      pauseNavigation?: boolean;
+      resumeNavigation?: () => void;
       changedTab?: {
         id?: number;
         windowId?: number;
@@ -362,6 +366,7 @@ async function openProductionPopup(
   websiteFixtures = false,
   activeUrl = url,
   pauseSearch = false,
+  activeTitle?: string,
 ): Promise<void> {
   await page.route("https://popup.example/**", (route) =>
     route.fulfill({
@@ -377,6 +382,7 @@ async function openProductionPopup(
     url,
     websiteFixtures,
     activeUrl,
+    activeTitle,
     pauseSearch,
   };
   await page.addInitScript((fixture) => {
@@ -440,6 +446,7 @@ async function openProductionPopup(
                 id: 1,
                 windowId: 2,
                 url: activeUrl,
+                title: fixture.activeTitle,
                 ...window.popupState.changedTab,
               },
             ];
@@ -470,9 +477,15 @@ async function openProductionPopup(
               return window.sendToBackground(message);
             if (
               message.type === "vault.open" ||
+              message.type === "login.new" ||
               message.type === "login.view" ||
               message.type === "login.add_website"
             ) {
+              if (window.popupState.pauseNavigation) {
+                await new Promise<void>((resolve) => {
+                  window.popupState.resumeNavigation = resolve;
+                });
+              }
               return window.popupState.success
                 ? {
                     kind: "success",
@@ -1270,9 +1283,10 @@ test("production popup lists vault lock states and preserves an unlocked selecti
   await expect(notice).toBeVisible();
 });
 
-test("production popup anchors the vault menu and dismisses competing actions", async ({
+// checkPopupMenus verifies placement, keyboard order and outside dismissal.
+test("production popup anchors the vault menu and dismisses competing actions", async function checkPopupMenus({
   page,
-}, testInfo) => {
+}, testInfo) {
   await openProductionPopup(page);
   const search = page.locator("#search-input");
   await expect(page.locator(".login-title").first()).toHaveText("Match");
@@ -1295,7 +1309,11 @@ test("production popup anchors the vault menu and dismisses competing actions", 
   await expect(truncated).toHaveText("2+ results");
   await capturePopup(page, "both");
   await search.press("Tab");
+  await expect(page.locator("#new-login")).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.locator(".login-fill").first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator("#new-login")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(search).toBeFocused();
   await page.evaluate(() => {
@@ -1358,9 +1376,12 @@ test("production popup anchors the vault menu and dismisses competing actions", 
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
   await trigger.click();
+  // Click outside the menu while staying clear of the search field's reset control.
+  const field = await search.boundingBox();
+  if (!field) throw new Error("missing search field");
   await search.click({
     position: {
-      x: 310,
+      x: field.width - 34,
       y: 12,
     },
   });
@@ -1736,6 +1757,209 @@ test("production popup aligns login actions with keyboard order", async ({
   await page.keyboard.press("Shift+Tab");
   await expect(otherWebsite).toBeFocused();
 });
+
+// checkDraftNavigation verifies page binding and exclusive dispatch without results.
+test("new login uses the single vault and captured HTTPS defaults", async function checkDraftNavigation({
+  page,
+}) {
+  const title = "  Sign in to Example  ";
+  await openProductionPopup(
+    page,
+    false,
+    "https://accounts.example:8443/login?token=private#form",
+    false,
+    title,
+  );
+  const search = page.getByRole("searchbox");
+  const create = page.getByRole("button", {
+    name: "New login in Paw",
+  });
+  await search.fill("absent");
+  await expect(page.getByText("No matching logins.")).toBeVisible();
+  await expect(create).toHaveAttribute("title", "New login in Paw");
+  await expect(create).not.toHaveAttribute("aria-keyshortcuts");
+  await page.evaluate(() => {
+    window.popupState.changedTab = {
+      url: "https://accounts.example:8443/other",
+    };
+  });
+  await search.press("Tab");
+  await expect(create).toBeFocused();
+  await create.press("Enter");
+  await expect(page.locator("#action-feedback")).toContainText("Page changed");
+  await page.evaluate(() => {
+    delete window.popupState.changedTab;
+    window.popupState.pauseNavigation = true;
+    window.popupState.success = true;
+  });
+  await create.click();
+  await expect(create).toBeDisabled();
+  await create.dispatchEvent("click");
+  await page.evaluate(() => window.popupState.resumeNavigation?.());
+  await expect
+    .poll(() => page.evaluate(() => window.popupState.didClose))
+    .toBe(true);
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.filter(
+        (command) => command.type === "login.new",
+      ),
+    ),
+  ).toEqual([
+    {
+      type: "login.new",
+      params: {
+        vault_id: "v",
+        title,
+        url: "https://accounts.example:8443",
+      },
+    },
+  ]);
+});
+
+// checkUnavailableDestination verifies that a stale destination triggers a catalog refresh.
+test("new login refreshes a destination that locked after search", async function checkUnavailableDestination({
+  page,
+}) {
+  await openProductionPopup(page);
+  const search = page.getByRole("searchbox");
+  await search.fill("missing");
+  await expect(page.getByText("No matching logins.")).toBeVisible();
+  // lockDestination changes the next catalog without updating the displayed vault.
+  await page.evaluate(function lockDestination() {
+    window.popupState.unlockedVaultIDs = [];
+    window.popupState.lockedVaultIDs = [
+      "v",
+    ];
+    window.popupState.vaultFailure = "vault_unavailable";
+  });
+  const create = page.locator("#new-login");
+  await create.click();
+  await expect(page.locator("#action-feedback.error")).toHaveText(
+    "Could not open vault in Paw.",
+  );
+  await expect(page.locator("#unlock-vault")).toBeVisible();
+  await expect(create).toBeHidden();
+  await expect(search).toHaveValue("missing");
+});
+
+// checkDraftVault verifies that choosing a destination never selects a filter.
+test("new login requires an explicit unlocked destination under All vaults", async function checkDraftVault({
+  page,
+}) {
+  await openProductionPopup(
+    page,
+    false,
+    "http://example.org/login",
+    false,
+    "Private title",
+  );
+  const search = page.getByRole("searchbox");
+  const create = page.locator("#new-login");
+  const destinations = page.locator("#destination-menu button");
+  const filter = page.locator("#vault-trigger");
+  await page.evaluate(() => {
+    window.popupState.lockedVaultIDs.push("shared");
+  });
+  await search.fill("absent");
+  await expect(filter).toHaveAccessibleName("Vault: All vaults");
+  await create.click();
+  await expect(destinations).toHaveText([
+    "Vault",
+  ]);
+  const anchor = await create.boundingBox();
+  const menu = await page.locator("#destination-menu").boundingBox();
+  if (!anchor || !menu) throw new Error("missing destination menu geometry");
+  expect(menu.x + menu.width).toBeCloseTo(anchor.x + anchor.width);
+  expect(menu.y).toBeCloseTo(anchor.y + anchor.height);
+  await expect(destinations).toBeInViewport();
+  await expect(destinations).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(create).toBeFocused();
+  await create.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#action-feedback")).toContainText("Paw is busy");
+  await expect(search).toHaveValue("absent");
+  await expect(filter).toHaveJSProperty("value", "");
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs.push("work");
+  });
+  await search.fill("missing");
+  await expect(destinations).toHaveCount(2);
+  await create.press("ArrowUp");
+  await expect(destinations.last()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(destinations.first()).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#action-feedback")).toContainText("Paw is busy");
+  await expect(filter).toHaveJSProperty("value", "");
+  await filter.click();
+  await page
+    .getByRole("menuitemradio", {
+      name: "Work",
+    })
+    .click();
+  await expect(filter).toHaveJSProperty("value", "work");
+  await expect(page.getByText("No matching logins.")).toBeVisible();
+  await create.click();
+  await expect(page.locator("#action-feedback")).toContainText("Paw is busy");
+  await expect(search).toHaveValue("missing");
+  await expect(filter).toHaveJSProperty("value", "work");
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.filter(
+        (command) => command.type === "login.new",
+      ),
+    ),
+  ).toEqual(
+    [
+      "v",
+      "work",
+      "work",
+    ].map((vault_id) => ({
+      type: "login.new",
+      params: {
+        vault_id,
+      },
+    })),
+  );
+  await page.evaluate(() => {
+    window.popupState.unlockedVaultIDs = [];
+  });
+  await search.fill("empty");
+  await expect(create).toBeHidden();
+});
+
+for (const title of [
+  undefined,
+  "  ",
+  "é".repeat(4096),
+]) {
+  // checkDraftTitle keeps the origin even when the title cannot be sent.
+  test(`new login omits a title of length ${title?.length ?? 0}`, async function checkDraftTitle({
+    page,
+  }) {
+    await openProductionPopup(
+      page,
+      false,
+      "https://example.org/login",
+      false,
+      title,
+    );
+    await page.locator("#new-login").click();
+    await expect(page.locator("#action-feedback")).toContainText("Paw is busy");
+    expect(
+      await page.evaluate(() => window.popupState.commands.at(-1)),
+    ).toEqual({
+      type: "login.new",
+      params: {
+        vault_id: "v",
+        url: "https://example.org",
+      },
+    });
+  });
+}
 
 // checkWebsiteNavigation keeps the proposal tied to the original page and saved IDs.
 test("production popup adds only the retained website origin", async function checkWebsiteNavigation({

@@ -14,13 +14,13 @@ import {
   type CredentialField,
   decodeResponse,
   isObject,
-  type LoginAddWebsiteRequest,
+  type LoginNewRequest,
   type LoginSummary,
-  type LoginViewRequest,
+  type NavigationRequest,
   type SearchRequest,
   type SearchResult,
   type SearchVault,
-  type VaultOpenRequest,
+  validateOutgoingRequest,
 } from "../../utils/browser-protocol.ts";
 import { iconPalette } from "../../utils/icon-palette.ts";
 import { finishCopy } from "../../utils/popup-copy.ts";
@@ -53,6 +53,7 @@ import {
 } from "../../utils/session-messages.ts";
 import "./style.css";
 
+// SessionCommand limits connection controls to session lifecycle messages.
 type SessionCommand = Exclude<
   SessionMessage,
   {
@@ -61,6 +62,7 @@ type SessionCommand = Exclude<
       | "login.copy"
       | "vault.open"
       | "login.view"
+      | "login.new"
       | "login.add_website";
   }
 >;
@@ -95,6 +97,10 @@ const brand = getElement("brand", HTMLElement);
 const vaultHeader = getElement("vault-header", HTMLElement);
 const singleVault = getElement("single-vault", HTMLElement);
 const searchInput = getElement("search-input", HTMLInputElement);
+// newLogin opens the displayed vault directly or anchors the destination menu.
+const newLogin = getElement("new-login", HTMLButtonElement);
+// destinationMenu never changes the search filter.
+const destinationMenu = getElement("destination-menu", HTMLElement);
 const searchStatus = getElement("search-status", HTMLElement);
 const searchError = getElement("search-error", HTMLElement);
 const retryButton = getElement("retry-button", HTMLButtonElement);
@@ -123,6 +129,8 @@ let focusFirstMatch = false;
 let currentQuery = "";
 let currentVaults: SearchVault[] = [];
 let pageOrigin: string | undefined;
+// pageTitle stays separate because pageTarget is also sent with Fill requests.
+let pageTitle: string | undefined;
 let pageTarget:
   | {
       tabId: number;
@@ -142,6 +150,7 @@ const pageOriginPromise = Promise.resolve()
     pageOrigin = extractPageOrigin(tabs[0]?.url);
     const tab = tabs[0];
     if (pageOrigin && tab?.id !== undefined && tab.url) {
+      pageTitle = tab.title;
       pageTarget = {
         tabId: tab.id,
         windowId: tab.windowId,
@@ -241,6 +250,7 @@ function leaveAuthorizedView(): void {
   lifecycle++;
   copying = false;
   vaultTrigger.disabled = false;
+  newLogin.disabled = false;
   unlockButton.disabled = false;
   clearFeedback();
   connectionError.after(feedback);
@@ -371,7 +381,17 @@ function vaultBadge(vault: SearchVault, compact = false): HTMLSpanElement {
   return badge;
 }
 
-// renderVaults separates locked actions from filters.
+// vaultMenuButton shares the badge and keyboard focus rules of both vault menus.
+function vaultMenuButton(vault: SearchVault): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.tabIndex = -1;
+  button.value = vault.id;
+  button.append(vaultBadge(vault));
+  return button;
+}
+
+// renderVaults separates locked actions from filters and creation destinations.
 function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   const { header, options, rows } = vaultPresentation(
     vaults,
@@ -380,6 +400,18 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   brand.hidden = !!header;
   vaultHeader.hidden = !header;
   currentVaults = vaults;
+  newLogin.hidden = !vaults.some((vault) => !vault.locked);
+  newLogin.value = header?.id ?? "";
+  destinationMenu.replaceChildren();
+  if (header && !header.id) {
+    newLogin.setAttribute("aria-haspopup", "menu");
+    newLogin.setAttribute("aria-expanded", "false");
+    newLogin.setAttribute("aria-controls", destinationMenu.id);
+  } else {
+    newLogin.removeAttribute("aria-haspopup");
+    newLogin.removeAttribute("aria-expanded");
+    newLogin.removeAttribute("aria-controls");
+  }
   vaultTrigger.hidden = options.length === 0;
   unlockButton.hidden = vaults.length !== 1 || !header?.locked;
   singleVault.replaceChildren();
@@ -405,11 +437,7 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
   heading.textContent = "Locked vaults";
   locked.append(heading);
   for (const vault of options) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.tabIndex = -1;
-    button.value = vault.id;
-    button.append(vaultBadge(vault));
+    const button = vaultMenuButton(vault);
     if (vault.locked) {
       button.setAttribute("role", "menuitem");
       button.setAttribute("aria-label", `Unlock ${vault.name} in Paw`);
@@ -422,11 +450,49 @@ function renderVaults(vaults: SearchVault[]): Map<string, SearchVault> {
       button.setAttribute("role", "menuitemradio");
       button.setAttribute("aria-checked", String(vault.id === header.id));
       vaultMenu.append(button);
+      if (!header.id && vault.id) {
+        const destination = vaultMenuButton(vault);
+        destination.setAttribute("role", "menuitem");
+        destination.addEventListener("click", requestNewLogin);
+        destinationMenu.append(destination);
+      }
     }
     button.addEventListener("click", selectVault);
   }
   if (locked.childElementCount > 1) vaultMenu.append(locked);
   return rows;
+}
+
+// requestNewLogin keeps the explicit destination independent of search and results.
+function requestNewLogin(event: MouseEvent | KeyboardEvent): void {
+  if (
+    !(event.currentTarget instanceof HTMLButtonElement) ||
+    newLogin.hidden ||
+    newLogin.disabled
+  )
+    return;
+  const id = event.currentTarget.value;
+  if (!id) {
+    openVaultMenu(event);
+    return;
+  }
+  if (event instanceof KeyboardEvent) return;
+  closeMenu();
+  const params: LoginNewRequest["params"] = {
+    vault_id: id,
+  };
+  const request: LoginNewRequest = {
+    action: "login.new",
+    params,
+  };
+  if (pageTarget && pageOrigin) {
+    params.url = pageOrigin;
+    if (pageTitle?.trim()) {
+      params.title = pageTitle;
+      if (!validateOutgoingRequest(request)) delete params.title;
+    }
+  }
+  void navigate(request);
 }
 
 // openVault requests navigation once without changing the query or vault filter.
@@ -440,16 +506,18 @@ async function openVault(id: string): Promise<void> {
 }
 
 // navigate keeps navigation exclusive until the popup gets a reply.
-async function navigate(
-  request: VaultOpenRequest | LoginViewRequest | LoginAddWebsiteRequest,
-): Promise<void> {
+async function navigate(request: NavigationRequest): Promise<void> {
   if (!authorizedViewActive || vaultTrigger.disabled) return;
   const generation = lifecycle;
   clearFeedback();
   vaultTrigger.disabled = true;
+  newLogin.disabled = true;
   unlockButton.disabled = true;
   try {
-    if (request.action === "login.add_website") {
+    if (
+      request.action === "login.add_website" ||
+      (request.action === "login.new" && request.params.url)
+    ) {
       const [tab] = await browser.tabs
         .query({
           active: true,
@@ -493,6 +561,15 @@ async function navigate(
         return;
       }
       if (
+        request.action === "login.new" &&
+        outcome.kind === "failure" &&
+        outcome.code === "vault_unavailable"
+      ) {
+        refreshLogins();
+        notify("Could not open vault in Paw.", "error");
+        return;
+      }
+      if (
         request.action === "login.add_website" &&
         outcome.kind === "failure" &&
         outcome.code === "website_already_associated"
@@ -529,16 +606,22 @@ async function navigate(
   } finally {
     if (generation === lifecycle) {
       vaultTrigger.disabled = false;
+      newLogin.disabled = false;
       unlockButton.disabled = false;
       if (document.activeElement === document.body)
-        (vaultTrigger.hidden ? unlockButton : vaultTrigger).focus();
+        (request.action === "login.new"
+          ? newLogin
+          : vaultTrigger.hidden
+            ? unlockButton
+            : vaultTrigger
+        ).focus();
     }
   }
   if (generation === lifecycle)
     notify(
       request.action === "login.add_website"
         ? "Could not add website in Paw."
-        : request.action === "login.view"
+        : request.action === "login.view" || request.action === "login.new"
           ? "Could not open login in Paw."
           : "Could not open vault in Paw.",
       "error",
@@ -680,18 +763,23 @@ function toggleMenu(trigger: HTMLButtonElement, target: HTMLElement): boolean {
   return true;
 }
 
-// openVaultMenu keeps the dropdown inside the measured toolbar popup.
+// openVaultMenu keeps either vault list inside the measured toolbar popup.
 function openVaultMenu(event: MouseEvent | KeyboardEvent): void {
   if (event instanceof KeyboardEvent) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
   }
-  if (!toggleMenu(vaultTrigger, vaultMenu)) return;
-  const anchor = vaultHeader.getBoundingClientRect();
+  const creating = event.currentTarget === newLogin;
+  const trigger = creating ? newLogin : vaultTrigger;
+  if (!toggleMenu(trigger, creating ? destinationMenu : vaultMenu)) return;
+  const anchor = (creating ? newLogin : vaultHeader).getBoundingClientRect();
   const bottom = Math.min(window.innerHeight, document.body.clientHeight);
-  vaultMenu.style.maxHeight = `${Math.max(0, bottom - anchor.bottom - 4)}px`;
-  vaultMenu.style.maxWidth = `${Math.min(window.innerWidth, document.body.clientWidth) - anchor.left - 4}px`;
-  const buttons = vaultMenu.querySelectorAll("button");
+  menu.style.maxHeight = `${Math.max(0, bottom - anchor.bottom - 4)}px`;
+  const width = creating
+    ? anchor.right
+    : Math.min(window.innerWidth, document.body.clientWidth) - anchor.left;
+  menu.style.maxWidth = `${width - 4}px`;
+  const buttons = menu.querySelectorAll("button");
   const last = event instanceof KeyboardEvent && event.key === "ArrowUp";
   buttons[last ? buttons.length - 1 : 0]?.focus();
 }
@@ -862,6 +950,7 @@ function navigateMenu(event: KeyboardEvent): void {
 
 credentialMenu.addEventListener("keydown", navigateMenu);
 vaultMenu.addEventListener("keydown", navigateMenu);
+destinationMenu.addEventListener("keydown", navigateMenu);
 
 document.addEventListener("pointerdown", (event) => {
   focusFirstMatch = false;
@@ -1111,8 +1200,10 @@ function handleShortcut(event: KeyboardEvent): void {
   runCredentialAction(login, shortcut.action, shortcut.field, event);
 }
 
+// createThemedIcon selects packaged artwork for both color schemes.
 function createThemedIcon(
   name:
+    | "plus"
     | "external-link"
     | "globe"
     | "ellipsis-vertical"
@@ -1374,6 +1465,9 @@ function unlockOnlyVault(): void {
 }
 
 vaultTrigger.addEventListener("click", openVaultMenu);
+newLogin.append(createThemedIcon("plus"));
+newLogin.addEventListener("click", requestNewLogin);
+newLogin.addEventListener("keydown", requestNewLogin);
 vaultTrigger.addEventListener("keydown", openVaultMenu);
 unlockButton.addEventListener("click", unlockOnlyVault);
 searchInput.addEventListener("input", () => {

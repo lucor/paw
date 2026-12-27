@@ -143,7 +143,11 @@ var icons = []icon{
 	},
 	{name: "pencil", variants: light | dark},
 	{name: "play", variants: light | dark},
-	{name: "plus", variants: light | dark},
+	{
+		name:     "plus",
+		variants: light | dark,
+		browser:  true,
+	},
 	{name: "qr-code", variants: light | dark},
 	{name: "refresh-cw", variants: light | dark},
 	{name: "rotate-ccw-key", variants: light | dark},

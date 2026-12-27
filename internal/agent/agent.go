@@ -72,6 +72,8 @@ type GUICallbacks struct {
 	GetLogin BrowserGet
 	// ViewLogin opens a detail on the Fyne thread after checking consent.
 	ViewLogin func(context.Context, uint64, browser.LoginViewParams) string
+	// NewLogin opens the normal editor on the Fyne thread.
+	NewLogin func(context.Context, uint64, browser.LoginNewParams) string
 	// AddLoginWebsite opens an unsaved proposal on the Fyne thread.
 	AddLoginWebsite func(context.Context, uint64, browser.LoginAddWebsiteParams) string
 	// OpenVault navigates on the Fyne thread after checking the consent generation.

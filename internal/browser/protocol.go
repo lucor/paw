@@ -33,6 +33,8 @@ const (
 	ActionLoginView = "login.view"
 	// ActionLoginAddWebsite proposes an HTTPS origin for review in the login editor.
 	ActionLoginAddWebsite = "login.add_website"
+	// ActionLoginNew opens an unsaved login in an unlocked vault.
+	ActionLoginNew = "login.new"
 	// CodeWebsiteAlreadyAssociated reports a stale non-matching search result.
 	CodeWebsiteAlreadyAssociated = "website_already_associated"
 	// ActionVaultOpen requests navigation without unlocking a vault.
@@ -90,6 +92,13 @@ type Result struct {
 type LoginViewParams struct {
 	VaultID string `json:"vault_id"`
 	ItemID  string `json:"item_id"`
+}
+
+// LoginNewParams identifies the destination and optional editor defaults.
+type LoginNewParams struct {
+	VaultID string `json:"vault_id"`
+	Title   string `json:"title,omitempty"`
+	URL     string `json:"url,omitempty"`
 }
 
 // LoginAddWebsiteParams identifies a saved login and the proposed HTTPS origin.
@@ -264,6 +273,11 @@ func Decode(data []byte) (Request, error) {
 			return request, ErrInvalidRequest
 		}
 	}
+	if request.Action == ActionLoginNew {
+		if _, err := DecodeLoginNewParams(request); err != nil {
+			return request, ErrInvalidRequest
+		}
+	}
 	if request.Action == ActionLoginAddWebsite {
 		if _, err := DecodeLoginAddWebsiteParams(request); err != nil {
 			return request, ErrInvalidRequest
@@ -277,21 +291,49 @@ func Decode(data []byte) (Request, error) {
 	return request, nil
 }
 
+// DecodeLoginNewParams distinguishes omitted defaults from explicit nulls.
+func DecodeLoginNewParams(request Request) (LoginNewParams, error) {
+	var params LoginNewParams
+	var fields map[string]jsontext.Value
+	if request.Action != ActionLoginNew || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil ||
+		params.VaultID == "" || json.Unmarshal(request.Params, &fields) != nil {
+		return LoginNewParams{}, ErrInvalidRequest
+	}
+	if title, ok := fields["title"]; ok && (title.Kind() != '"' || strings.TrimSpace(params.Title) == "") {
+		return LoginNewParams{}, ErrInvalidRequest
+	}
+	if _, supplied := fields["url"]; supplied {
+		origin, ok := loginOrigin(params.URL)
+		if !ok {
+			return LoginNewParams{}, ErrInvalidRequest
+		}
+		params.URL = origin
+	}
+	return params, nil
+}
+
 // DecodeLoginAddWebsiteParams accepts an origin without any page-specific suffix.
 func DecodeLoginAddWebsiteParams(request Request) (LoginAddWebsiteParams, error) {
 	var params LoginAddWebsiteParams
 	if request.Action != ActionLoginAddWebsite || json.Unmarshal(request.Params, &params, json.RejectUnknownMembers(true)) != nil || params.VaultID == "" || params.ItemID == "" {
 		return LoginAddWebsiteParams{}, ErrInvalidRequest
 	}
-	// Check delimiters even for empty queries and fragments. Equivalent IPv6
-	// spellings need not serialize identically in Go and the browser.
-	_, authority, found := strings.Cut(params.URL, "://")
-	origin, ok := model.LoginWebsiteOrigin(params.URL)
-	if !found || strings.ContainsAny(authority, "/?#") || !ok {
+	origin, ok := loginOrigin(params.URL)
+	if !ok {
 		return LoginAddWebsiteParams{}, ErrInvalidRequest
 	}
 	params.URL = origin
 	return params, nil
+}
+
+// loginOrigin rejects page suffixes, including empty queries and fragments.
+// Equivalent IPv6 spellings need not serialize identically in Go and the browser.
+func loginOrigin(url string) (string, bool) {
+	_, authority, found := strings.Cut(url, "://")
+	if !found || strings.ContainsAny(authority, "/?#") {
+		return "", false
+	}
+	return model.LoginWebsiteOrigin(url)
 }
 
 // DecodeLoginViewParams accepts only the two required identifiers.

@@ -428,7 +428,8 @@ function pawWindowTitle(): string {
   ).trim();
 }
 
-test("the real Paw GUI authorizes and denies the loaded extension", async () => {
+// checkDesktopSession exercises the loaded extension against the running Paw GUI.
+test("the real Paw GUI authorizes and denies the loaded extension", async function checkDesktopSession() {
   const manifest = JSON.parse(await readFile(hostManifestPath, "utf8")) as {
     name: string;
     description: string;
@@ -627,9 +628,9 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await captureThemes(popup, "vault-menu");
     await popup.keyboard.press("Escape");
     await expect(selector).toBeFocused();
-    await expect(popup.locator("#authorized-view > :first-child")).toHaveId(
-      "search-input",
-    );
+    await expect(
+      popup.locator("#authorized-view > :first-child > :first-child"),
+    ).toHaveId("search-input");
     await expect(login.locator(".vault-badge")).toHaveCount(0);
     await expect(login.getByText("E2E")).toHaveCount(0);
     const initial = login.getByText("S", {
@@ -798,6 +799,8 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     await chooser.press("Enter");
     await expect(chooser).toHaveAttribute("aria-expanded", "false");
     await search.press("Tab");
+    await expect(popup.locator("#new-login")).toBeFocused();
+    await popup.keyboard.press("Tab");
     await expect(chooser).toBeFocused();
     await chooser.press("Enter");
     await expect(menu).toBeHidden();
@@ -912,6 +915,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
               id: 1,
               windowId: 2,
               url: "https://example.invalid/path",
+              title: "Browser draft",
             },
           ],
         });
@@ -1125,6 +1129,28 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     clickLoginHeader("Back");
     await chooseVault(popup, "Work");
     await expect(popup.locator(".login-title")).toHaveCount(2);
+    await popup
+      .getByRole("button", {
+        name: "New login in Paw",
+      })
+      .click();
+    await expect(popup.locator("html")).toHaveAttribute(
+      "data-close-requested",
+      "true",
+    );
+    await expect.poll(pawHasFocus).toBe(true);
+    await popup.reload();
+    await expect(popup.locator(".login-title")).toHaveCount(3);
+    await expect(popup.getByText("Browser draft")).toHaveCount(0);
+    clickLoginHeader("Save");
+    await popup.reload();
+    await chooseVault(popup, "Work");
+    await expect(
+      popup.getByRole("button", {
+        name: "Fill Browser draft",
+      }),
+    ).toBeVisible();
+    clickLoginHeader("Back");
     // Keep a stale Work result while the first popup confirms the lock
     // through Paw's real search response.
     const stale = await context.newPage();
@@ -1193,6 +1219,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async () => 
     markProgress("extension-disconnected");
     await stale.bringToFront();
     await expect(stale.locator("#connect-button")).toBeVisible();
+    await expect(stale.locator("#new-login")).toBeHidden();
     await expect(stale.locator("#credential-menu")).toBeEmpty();
     await expect(stale.locator("#vault-menu")).toBeEmpty();
     await expect(stale.locator(".vault-badge")).toHaveCount(0);

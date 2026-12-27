@@ -6,6 +6,7 @@ import {
   ACTION_AUTHORIZE,
   ACTION_LOGIN_ADD_WEBSITE,
   ACTION_LOGIN_GET,
+  ACTION_LOGIN_NEW,
   ACTION_LOGIN_SEARCH,
   ACTION_LOGIN_VIEW,
   ACTION_VAULT_OPEN,
@@ -13,7 +14,9 @@ import {
   type CredentialResult,
   type FillRequest,
   type LoginAddWebsiteRequest,
+  type LoginNewRequest,
   type LoginViewRequest,
+  type NavigationRequest,
   type NavigationResponse,
   type ProtocolErrorCode,
   type SearchRequest,
@@ -208,10 +211,19 @@ export class AuthorizationSession {
     });
   }
 
+  // newLogin opens an editable draft over the authorized connection.
+  newLogin(params: LoginNewRequest["params"]): Promise<NavigationOutcome> {
+    return this.request({
+      action: ACTION_LOGIN_NEW,
+      params,
+    });
+  }
+
   // navigationPending blocks other requests even before a fill has a page target.
   private navigationPending(): boolean {
     return (
       this.pending.has(ACTION_VAULT_OPEN) ||
+      this.pending.has(ACTION_LOGIN_NEW) ||
       this.pending.has(ACTION_LOGIN_VIEW) ||
       this.pending.has(ACTION_LOGIN_ADD_WEBSITE)
     );
@@ -251,9 +263,7 @@ export class AuthorizationSession {
   }
 
   // request serializes native operations and keeps navigation exclusive.
-  private request(
-    request: VaultOpenRequest | LoginViewRequest | LoginAddWebsiteRequest,
-  ): Promise<NavigationOutcome>;
+  private request(request: NavigationRequest): Promise<NavigationOutcome>;
   private request(request: SearchRequest): Promise<SearchOutcome>;
   private request(request: CopyRequest): Promise<CopyOutcome>;
   private request(
@@ -261,13 +271,7 @@ export class AuthorizationSession {
     guard: FillGuard,
   ): Promise<RequestOutcome<CredentialResult>>;
   private async request(
-    request:
-      | SearchRequest
-      | CopyRequest
-      | FillRequest
-      | VaultOpenRequest
-      | LoginViewRequest
-      | LoginAddWebsiteRequest,
+    request: SearchRequest | CopyRequest | FillRequest | NavigationRequest,
     guard?: FillGuard,
   ): Promise<SearchOutcome | CopyOutcome | NavigationOutcome> {
     this.reconcileClosedClient();
@@ -287,6 +291,7 @@ export class AuthorizationSession {
     // survive here, so the session never caches a credential response.
     const navigation =
       request.action === ACTION_VAULT_OPEN ||
+      request.action === ACTION_LOGIN_NEW ||
       request.action === ACTION_LOGIN_VIEW ||
       request.action === ACTION_LOGIN_ADD_WEBSITE;
     if (

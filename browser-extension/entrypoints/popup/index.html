@@ -28,7 +28,11 @@
         </div>
       </section>
       <section id="authorized-view" aria-label="Connected to Paw" hidden>
-        <input id="search-input" type="search" aria-label="Search logins" placeholder="Search logins…" autocomplete="off" />
+        <div id="search-row">
+          <input id="search-input" type="search" aria-label="Search logins" placeholder="Search logins…" autocomplete="off" />
+          <button id="new-login" type="button" title="New login in Paw" aria-label="New login in Paw" hidden></button>
+          <div id="destination-menu" class="action-menu" role="menu" aria-label="New login destination" hidden></div>
+        </div>
         <div id="search-badges">
           <span id="locked-notice" role="status" hidden><span class="vault-lock" aria-hidden="true"></span><span id="locked-count"></span></span>
           <span id="truncated-notice" role="status" hidden></span>

@@ -419,7 +419,8 @@ func (e *LoginEditor) primaryWebsite() string {
 	return values[0]
 }
 
-// updateWebsitePreview tracks primary URL edits and downloads missing logos on focus loss.
+// updateWebsitePreview tracks primary URL edits and can fetch a missing logo
+// when the field loses focus or a browser draft opens with a website.
 func (e *LoginEditor) updateWebsitePreview(download bool) {
 	primary := e.primaryWebsite()
 	host := model.LoginWebsiteHostname(primary)

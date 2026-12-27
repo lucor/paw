@@ -31,7 +31,8 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 	case err != nil:
 		code = browser.CodeInvalidRequest
 	case request.Action != browser.ActionAuthorize && request.Action != browser.ActionLoginSearch && request.Action != browser.ActionLoginGet &&
-		request.Action != browser.ActionVaultOpen && request.Action != browser.ActionLoginView && request.Action != browser.ActionLoginAddWebsite:
+		request.Action != browser.ActionVaultOpen && request.Action != browser.ActionLoginView &&
+		request.Action != browser.ActionLoginNew && request.Action != browser.ActionLoginAddWebsite:
 		code = browser.CodeUnsupportedAction
 	case c.t != GUI:
 		code = browser.CodeIntegrationUnavailable
@@ -39,6 +40,7 @@ func (c *connectionAgent) browserExtension(payload []byte) ([]byte, error) {
 		params, _ := browser.DecodeAuthorizeParams(request)
 		code = c.authorizeBrowserConnection(params.BrowserName)
 	case request.Action == browser.ActionVaultOpen && c.callbacks.OpenVault != nil,
+		request.Action == browser.ActionLoginNew && c.callbacks.NewLogin != nil,
 		request.Action == browser.ActionLoginView && c.callbacks.ViewLogin != nil,
 		request.Action == browser.ActionLoginAddWebsite && c.callbacks.AddLoginWebsite != nil:
 		code = c.navigateBrowserConnection(request)
@@ -87,6 +89,9 @@ func (c *connectionAgent) navigateBrowserConnection(request browser.Request) str
 	ctx, cancel := context.WithTimeout(epoch, requestTimeout)
 	defer cancel()
 	switch request.Action {
+	case browser.ActionLoginNew:
+		params, _ := browser.DecodeLoginNewParams(request)
+		code = c.callbacks.NewLogin(ctx, generation, params)
 	case browser.ActionLoginAddWebsite:
 		params, _ := browser.DecodeLoginAddWebsiteParams(request)
 		code = c.callbacks.AddLoginWebsite(ctx, generation, params)
@@ -268,7 +273,7 @@ func browserResponseMatches(request browser.Request, result *browser.Result) boo
 	switch request.Action {
 	case browser.ActionAuthorize:
 		return result.Authorized
-	case browser.ActionVaultOpen, browser.ActionLoginView, browser.ActionLoginAddWebsite:
+	case browser.ActionVaultOpen, browser.ActionLoginView, browser.ActionLoginAddWebsite, browser.ActionLoginNew:
 		return result.Opened
 	case browser.ActionLoginSearch:
 		params, err := browser.DecodeSearchParams(request)

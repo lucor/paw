@@ -79,6 +79,13 @@ func TestNativeMessagingProcessHelper(t *testing.T) {
 				}
 				return ""
 			},
+			// NewLogin verifies optional defaults on the same authorized connection.
+			NewLogin: func(_ context.Context, generation uint64, params browser.LoginNewParams) string {
+				if generation != 1 || params.VaultID != "v" || params.Title != "Sign in" || params.URL != "https://example.org" {
+					return browser.CodeInvalidRequest
+				}
+				return ""
+			},
 			// AddLoginWebsite checks the canonical origin on the authorized connection.
 			AddLoginWebsite: func(_ context.Context, generation uint64, params browser.LoginAddWebsiteParams) string {
 				if generation != 1 || params.VaultID != "v" || params.ItemID != "i" || params.URL != "https://example.org" {
@@ -129,6 +136,7 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 		[]byte(`{"action":"login.get","params":{"vault_id":"v","item_id":"i","mode":"copy","fields":["password"]}}`),
 		[]byte(`{"action":"login.view","params":{"vault_id":"v","item_id":"i"}}`),
 		[]byte(`{"action":"login.add_website","params":{"vault_id":"v","item_id":"i","url":"https://EXAMPLE.org:443"}}`),
+		[]byte(`{"action":"login.new","params":{"vault_id":"v","title":"Sign in","url":"https://EXAMPLE.org:443"}}`),
 		[]byte(`{"action":"unknown.action","params":{}}`),
 		[]byte("{"),
 	}
@@ -146,11 +154,11 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 		case 2:
 			require.Empty(t, response.Result.Get.Username)
 			require.Equal(t, "process-secret", response.Result.Get.Password)
-		case 3, 4:
+		case 3, 4, 5:
 			require.JSONEq(t, `{"result":{"opened":true}}`, string(frame))
-		case 5:
-			require.Equal(t, browser.CodeUnsupportedAction, response.Error.Code)
 		case 6:
+			require.Equal(t, browser.CodeUnsupportedAction, response.Error.Code)
+		case 7:
 			require.Equal(t, browser.CodeInvalidRequest, response.Error.Code)
 		}
 	}
@@ -171,12 +179,16 @@ func TestNativeMessagingProcessUsesOneConsentConnection(t *testing.T) {
 	require.NoError(t, newHost.Start())
 	t.Cleanup(func() { stopNativeProcess(t, newHost) })
 	require.NoError(t, browser.WriteNativeMessage(newInput, requests[1]))
+	require.NoError(t, browser.WriteNativeMessage(newInput, requests[5]))
 	require.NoError(t, newInput.Close())
 	frame, err := browser.ReadNativeMessage(newOutput)
 	require.NoError(t, err)
 	response, err := browser.DecodeResponse(frame)
 	require.NoError(t, err)
 	require.Equal(t, browser.CodeAuthorizationRequired, response.Error.Code)
+	frame, err = browser.ReadNativeMessage(newOutput)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"error":{"code":"authorization_required"}}`, string(frame))
 	remaining, err = io.ReadAll(newOutput)
 	require.NoError(t, err)
 	require.Empty(t, remaining)

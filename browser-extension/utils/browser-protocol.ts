@@ -61,6 +61,8 @@ export const ACTION_LOGIN_SEARCH = "login.search";
  */
 export const ACTION_LOGIN_GET = "login.get";
 
+// ACTION_LOGIN_NEW opens an unsaved draft in the chosen vault.
+export const ACTION_LOGIN_NEW = "login.new";
 // ACTION_LOGIN_VIEW opens the saved login without requesting credentials.
 export const ACTION_LOGIN_VIEW = "login.view";
 // ACTION_LOGIN_ADD_WEBSITE proposes an origin for explicit review in Paw.
@@ -208,6 +210,16 @@ export type LoginViewRequest = {
   };
 };
 
+// LoginNewRequest supplies optional defaults without any credential fields.
+export type LoginNewRequest = {
+  action: typeof ACTION_LOGIN_NEW;
+  params: {
+    vault_id: string;
+    title?: string;
+    url?: string;
+  };
+};
+
 // LoginAddWebsiteRequest carries only saved IDs and the current HTTPS origin.
 export type LoginAddWebsiteRequest = {
   action: typeof ACTION_LOGIN_ADD_WEBSITE;
@@ -227,9 +239,11 @@ export type VaultOpenRequest = {
  * BrowserRequest represents any outgoing browser protocol request.
  */
 export type BrowserRequest =
-  | AuthorizeRequest
-  | SearchRequest
-  | LoginGetRequest
+  AuthorizeRequest | SearchRequest | LoginGetRequest | NavigationRequest;
+
+// NavigationRequest groups operations acknowledged by the same opened reply.
+export type NavigationRequest =
+  | LoginNewRequest
   | VaultOpenRequest
   | LoginViewRequest
   | LoginAddWebsiteRequest;
@@ -575,13 +589,29 @@ export function validateRequest(value: unknown): value is BrowserRequest {
   }
   if (
     value.action === ACTION_LOGIN_VIEW ||
+    value.action === ACTION_LOGIN_NEW ||
     value.action === ACTION_LOGIN_ADD_WEBSITE
   ) {
     const keys = [
       "vault_id",
-      "item_id",
     ];
-    if (value.action === ACTION_LOGIN_ADD_WEBSITE) {
+    const creating = value.action === ACTION_LOGIN_NEW;
+    if (creating) {
+      keys.push("title");
+      if (
+        "title" in value.params &&
+        (typeof value.params.title !== "string" || !value.params.title.trim())
+      )
+        return false;
+    } else {
+      keys.push("item_id");
+      if (typeof value.params.item_id !== "string" || !value.params.item_id)
+        return false;
+    }
+    if (
+      value.action === ACTION_LOGIN_ADD_WEBSITE ||
+      (creating && "url" in value.params)
+    ) {
       keys.push("url");
       const url = value.params.url;
       // URL parsing alone would discard empty suffixes and normalize paths.
@@ -596,9 +626,7 @@ export function validateRequest(value: unknown): value is BrowserRequest {
     return (
       hasOnlyKeys(value.params, keys) &&
       typeof value.params.vault_id === "string" &&
-      value.params.vault_id.length > 0 &&
-      typeof value.params.item_id === "string" &&
-      value.params.item_id.length > 0
+      value.params.vault_id.length > 0
     );
   }
   if (value.action === ACTION_VAULT_OPEN) {
@@ -723,6 +751,7 @@ export function decodeResponse(
     }
   } else if (
     request.action === ACTION_VAULT_OPEN ||
+    request.action === ACTION_LOGIN_NEW ||
     request.action === ACTION_LOGIN_VIEW ||
     request.action === ACTION_LOGIN_ADD_WEBSITE
   ) {

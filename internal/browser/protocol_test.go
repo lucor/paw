@@ -327,6 +327,44 @@ func TestResponseRequiresExactlyOneValidOutcome(t *testing.T) {
 	require.Error(t, err, "responses must reject the removed id field")
 }
 
+// TestLoginNewProtocol checks optional defaults and the complete encoded limit.
+func TestLoginNewProtocol(t *testing.T) {
+	// prefix starts a draft request without supplying any optional fields.
+	const prefix = `{"action":"login.new","params":{"vault_id":"v"`
+	for _, suffix := range []string{"", `,"title":"Login"`, `,"url":"https://example.org"`} {
+		_, err := Decode([]byte(prefix + suffix + "}}"))
+		require.NoError(t, err)
+	}
+	request, err := Decode([]byte(prefix + `,"title":" Sign in ","url":"https://EXAMPLE.org:443"}}`))
+	require.NoError(t, err)
+	params, err := DecodeLoginNewParams(request)
+	require.NoError(t, err)
+	require.Equal(t, LoginNewParams{
+		VaultID: "v",
+		Title: " Sign in ",
+		URL: "https://example.org",
+	}, params)
+	for _, fields := range []string{
+		``, `"vault_id":""`, `"vault_id":null`, `"vault_id":1`,
+		`"vault_id":"v","item_id":"i"`, `"vault_id":"v","title":null`,
+		`"vault_id":"v","title":false`, `"vault_id":"v","title":" "`,
+		`"vault_id":"v","url":null`, `"vault_id":"v","url":42`,
+		`"vault_id":"v","url":""`, `"vault_id":"v","url":"http://example.org"`,
+		`"vault_id":"v","url":"https://example.org/login"`,
+		`"vault_id":"v","url":"https://example.org?"`,
+		`"vault_id":"v","url":"https://example.org#fragment"`,
+	} {
+		_, err := Decode([]byte(`{"action":"login.new","params":{` + fields + "}}"))
+		require.ErrorIs(t, err, ErrInvalidRequest, fields)
+	}
+	full := prefix + `,"title":"`
+	full += strings.Repeat("a", MaxRequestSize-len(full)-3) + `"}}`
+	_, err = Decode([]byte(full))
+	require.NoError(t, err)
+	_, err = Decode([]byte(full + " "))
+	require.ErrorIs(t, err, ErrInvalidRequest)
+}
+
 // TestLoginAddWebsiteProtocol rejects page URLs and ambiguous authorities.
 func TestLoginAddWebsiteProtocol(t *testing.T) {
 	// prefix starts a request whose params are supplied by each case.

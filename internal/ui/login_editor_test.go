@@ -1189,6 +1189,56 @@ func TestLoginEditorKeepsInitialWhenFaviconDownloadFails(t *testing.T) {
 	require.Equal(t, "G", letter, "a failed download leaves the title fallback visible")
 }
 
+// TestLoginEditorFaviconGuards checks skipped requests and a late success after cancellation.
+func TestLoginEditorFaviconGuards(t *testing.T) {
+	fynetest.NewTempApp(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	item := loginEditorFixture(t)
+	item.Scope.URLs = []string{"https://github.com"}
+	item.Metadata.Favicon = darkFaviconFixture()
+	var editor *LoginEditor
+	var err error
+	// lateDownload simulates a successful response racing with editor cleanup.
+	lateDownload := func(ctx context.Context, _ *url.URL, _ favicon.Options) ([]byte, string, error) {
+		<-ctx.Done()
+		return item.Metadata.Favicon.Data, "png", nil
+	}
+	fyne.DoAndWait(func() {
+		editor, err = NewLoginEditor(ctx, item, LoginEditorOptions{})
+		if err == nil {
+			editor.downloadFavicon = lateDownload
+		}
+	})
+	require.NoError(t, err)
+	for _, value := range []string{"", "http://example.org", "https://github.com/login"} {
+		fyne.DoAndWait(func() {
+			editor.Websites[0].SetText(value)
+			editor.Websites[0].FocusLost()
+		})
+		_, pending := loginEditorFaviconRequestState(editor)
+		require.False(t, pending, value)
+	}
+	var icon *model.Favicon
+	fyne.DoAndWait(func() {
+		icon = editor.faviconValue
+		editor.Websites[0].SetText("https://example.org")
+		editor.Websites[0].FocusLost()
+	})
+	require.Same(t, item.Metadata.Favicon, icon)
+	_, pending := loginEditorFaviconRequestState(editor)
+	require.True(t, pending)
+	cancel()
+	// finished waits until the UI has handled the late response.
+	finished := func() bool {
+		_, pending := loginEditorFaviconRequestState(editor)
+		return !pending
+	}
+	require.Eventually(t, finished, time.Second, 10*time.Millisecond)
+	fyne.DoAndWait(func() { icon = editor.faviconValue })
+	require.Nil(t, icon)
+}
+
 func loginEditorFaviconRequestState(editor *LoginEditor) (uint64, bool) {
 	var generation uint64
 	var pending bool

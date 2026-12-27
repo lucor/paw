@@ -208,9 +208,16 @@ button:disabled {
   pointer-events: none;
 }
 
-#search-input {
-  width: 100%;
+#search-row {
+  position: relative;
+  display: flex;
+  gap: 0.375rem;
   flex: none;
+}
+
+#search-input {
+  flex: 1;
+  min-width: 0;
 }
 
 #search-input::placeholder {
@@ -479,9 +486,17 @@ button:disabled {
   white-space: nowrap;
 }
 
+#destination-menu {
+  right: 0;
+}
+
 #vault-menu {
-  top: 100%;
   left: 0;
+}
+
+#vault-menu,
+#destination-menu {
+  top: 100%;
   box-sizing: border-box;
   width: max-content;
   min-width: min(13rem, 80vw);
@@ -553,6 +568,7 @@ button:disabled {
   outline-offset: -2px;
 }
 
+#new-login,
 .login-actions,
 .website-action {
   display: flex;
@@ -564,6 +580,7 @@ button:disabled {
   background: transparent;
 }
 
+#new-login[aria-expanded="true"],
 .login-actions[aria-expanded="true"],
 .website-action[aria-expanded="true"] {
   background: var(--surface);

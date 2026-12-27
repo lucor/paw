@@ -24,6 +24,73 @@ import {
   validateRequest,
 } from "./browser-protocol.ts";
 
+// checkNewLogin verifies draft defaults, field isolation and encoded size.
+test("login.new accepts only a vault and optional page defaults", function checkNewLogin() {
+  const action = "login.new";
+  const target = {
+    vault_id: "v",
+  };
+  for (const params of [
+    target,
+    {
+      ...target,
+      title: "Sign in",
+      url: "https://example.org:8443",
+    },
+  ]) {
+    expect(
+      validateOutgoingRequest({
+        action,
+        params,
+      }),
+    ).toBe(true);
+  }
+  for (const params of [
+    {},
+    {
+      vault_id: 1,
+    },
+    {
+      vault_id: "",
+    },
+    {
+      ...target,
+      title: null,
+    },
+    {
+      ...target,
+      title: " ",
+    },
+    {
+      ...target,
+      url: false,
+    },
+    {
+      ...target,
+      url: "https://example.org/",
+    },
+    {
+      ...target,
+      url: "http://example.org",
+    },
+    {
+      ...target,
+      item_id: "i",
+    },
+    {
+      ...target,
+      title: "é".repeat(MAX_REQUEST_SIZE / 2),
+    },
+  ]) {
+    expect(
+      validateOutgoingRequest({
+        action,
+        params,
+      }),
+    ).toBe(false);
+  }
+});
+
 // checkWebsite verifies the origin-only request and credential-free reply.
 test("login.add_website requires IDs and an HTTPS origin", function checkWebsite() {
   const request = {

@@ -92,28 +92,12 @@ func (a *app) getLogin(ctx context.Context, generation uint64, params browser.Lo
 // loadBrowserLogin reads the current saved login in the requested eligible vault.
 // Only credential retrieval for Fill depends on the page origin.
 func (a *app) loadBrowserLogin(ctx context.Context, vaults []model.VaultInfo, vaultID, itemID string) (*model.Vault, *model.Item, string) {
-	var target *model.VaultInfo
-	for i := range vaults {
-		if vaults[i].ID == vaultID {
-			target = &vaults[i]
-			break
-		}
+	vault, code := a.loadBrowserVault(ctx, vaults, vaultID)
+	if code == browser.CodeVaultUnavailable {
+		code = browser.CodeLoginUnavailable
 	}
-	if target == nil || !target.BrowserIntegrationEnabled || a.unlockedVault[vaultID] == nil {
-		return nil, nil, browser.CodeLoginUnavailable
-	}
-	// Cancellation is checked before decoding credentials so a timed out request
-	// cannot continue into secret handling on the Fyne thread.
-	if ctx.Err() != nil {
-		return nil, nil, browserRequestContextCode(ctx)
-	}
-	unlocked := a.unlockedVault[vaultID]
-	vault, err := a.storage.ReadVault(vaultID, unlocked.Key())
-	if ctx.Err() != nil {
-		return nil, nil, browserRequestContextCode(ctx)
-	}
-	if err != nil {
-		return nil, nil, browser.CodeLoginUnavailable
+	if code != "" {
+		return nil, nil, code
 	}
 	// LoadItem checks membership, exact ID, and the saved state hash.
 	item, err := a.storage.LoadItem(vault, itemID)
@@ -124,4 +108,32 @@ func (a *app) loadBrowserLogin(ctx context.Context, vaults []model.VaultInfo, va
 		return nil, nil, browser.CodeLoginUnavailable
 	}
 	return vault, item, ""
+}
+
+// loadBrowserVault reloads only the requested browser-enabled, unlocked vault.
+func (a *app) loadBrowserVault(ctx context.Context, vaults []model.VaultInfo, vaultID string) (*model.Vault, string) {
+	var target *model.VaultInfo
+	for i := range vaults {
+		if vaults[i].ID == vaultID {
+			target = &vaults[i]
+			break
+		}
+	}
+	if target == nil || !target.BrowserIntegrationEnabled || a.unlockedVault[vaultID] == nil {
+		return nil, browser.CodeVaultUnavailable
+	}
+	// Cancellation is checked before decoding credentials so a timed out request
+	// cannot continue into secret handling on the Fyne thread.
+	if ctx.Err() != nil {
+		return nil, browserRequestContextCode(ctx)
+	}
+	unlocked := a.unlockedVault[vaultID]
+	vault, err := a.storage.ReadVault(vaultID, unlocked.Key())
+	if ctx.Err() != nil {
+		return nil, browserRequestContextCode(ctx)
+	}
+	if err != nil {
+		return nil, browser.CodeVaultUnavailable
+	}
+	return vault, ""
 }

@@ -87,6 +87,58 @@ func (a *app) viewBrowserLogin(ctx context.Context, generation uint64, params br
 	return a.finishBrowserNavigation(ctx, "")
 }
 
+// newLoginForAgent waits only for Fyne to open the draft.
+func (a *app) newLoginForAgent(ctx context.Context, generation uint64, params browser.LoginNewParams) string {
+	done := make(chan string, 1)
+	fyne.Do(func() {
+		done <- a.newBrowserLogin(ctx, generation, params)
+	})
+	select {
+	case code := <-done:
+		return code
+	case <-ctx.Done():
+		return browserRequestContextCode(ctx)
+	}
+}
+
+// newBrowserLogin applies defaults after construction so Back detects unsaved changes.
+func (a *app) newBrowserLogin(ctx context.Context, generation uint64, params browser.LoginNewParams) string {
+	vaults, code := a.browserLoginNavigationState(ctx, generation)
+	if code != "" {
+		return a.finishBrowserNavigation(ctx, code)
+	}
+	vault, code := a.loadBrowserVault(ctx, vaults, params.VaultID)
+	if code != "" {
+		return code
+	}
+	item, err := newItemTemplate(model.LoginItemType)
+	if err != nil {
+		return browser.CodeLoginUnavailable
+	}
+	editor, cancel, err := a.buildLoginEditor(item, true, vault)
+	if err != nil {
+		return browser.CodeLoginUnavailable
+	}
+	focus := editor.Title
+	if params.Title != "" {
+		editor.Title.SetText(params.Title)
+		focus = editor.Username
+	}
+	if params.URL != "" {
+		editor.proposeWebsite(params.URL)
+	}
+	if code := a.installBrowserLoginEditor(ctx, vault, params.VaultID, editor, cancel, browser.CodeVaultUnavailable); code != "" {
+		return code
+	}
+	a.win.Canvas().Focus(focus)
+	code = a.finishBrowserNavigation(ctx, "")
+	if code == "" && params.URL != "" {
+		// The prefilled website may never receive focus, so it has no blur event.
+		editor.updateWebsitePreview(true)
+	}
+	return code
+}
+
 // addLoginWebsiteForAgent waits only for the editor to open on the Fyne thread.
 func (a *app) addLoginWebsiteForAgent(ctx context.Context, generation uint64, params browser.LoginAddWebsiteParams) string {
 	done := make(chan string, 1)
@@ -115,42 +167,60 @@ func (a *app) addBrowserLoginWebsite(ctx context.Context, generation uint64, par
 		return browser.CodeLoginUnavailable
 	}
 	entry := editor.proposeWebsite(params.URL)
+	if code := a.installBrowserLoginEditor(ctx, vault, params.VaultID, editor, cancel, browser.CodeLoginUnavailable); code != "" {
+		return code
+	}
+	editor.focusWebsite(a.win.Canvas(), entry)
+	return a.finishBrowserNavigation(ctx, "")
+}
+
+// installBrowserLoginEditor transfers cleanup ownership only after the final
+// cancellation and auto-lock checks on the Fyne thread.
+// Auto-lock invalidates the requested vault for a draft or the saved login for an edit.
+func (a *app) installBrowserLoginEditor(ctx context.Context, vault *model.Vault, vaultID string, editor *LoginEditor, cancel context.CancelFunc, autoLockCode string) string {
 	if ctx.Err() != nil {
 		cancel()
 		return browserRequestContextCode(ctx)
 	}
 	if a.autoLock != nil && a.autoLock.expired() {
 		cancel()
-		return browser.CodeLoginUnavailable
+		return autoLockCode
 	}
 	a.vaultSection = 0
-	a.setVaultView(vault, params.VaultID)
+	a.setVaultView(vault, vaultID)
 	a.detailCancel = cancel
 	a.win.SetContent(editor.View)
 	if a.win.Content() != editor.View {
 		a.closeItemDetail()
 		return browser.CodeLoginUnavailable
 	}
-	editor.focusWebsite(a.win.Canvas(), entry)
-	return a.finishBrowserNavigation(ctx, "")
+	return ""
 }
 
-// prepareBrowserLogin checks navigation availability and reloads the exact saved
-// login before either operation replaces the active screen.
-func (a *app) prepareBrowserLogin(ctx context.Context, generation uint64, vaultID, itemID string) (*model.Vault, *model.Item, string) {
+// browserLoginNavigationState protects interactive work from login navigation.
+func (a *app) browserLoginNavigationState(ctx context.Context, generation uint64) ([]model.VaultInfo, string) {
 	vaults, code := a.browserRequestState(ctx, generation)
 	if code != "" {
-		return nil, nil, code
+		return nil, code
 	}
 	// A secondary screen can retain the underlying detail's cleanup handlers.
 	// Only the normal detail itself and the main vault sections are replaceable.
 	content := a.win.Content()
 	if a.main == nil || a.vault == nil || a.settingsVaultID != "" ||
 		(content != a.main && (a.currentDetail == nil || content != a.currentDetail)) {
-		return nil, nil, browser.CodeApplicationBusy
+		return nil, browser.CodeApplicationBusy
 	}
 	if _, unlocking := a.main.Content.(*UnlockVault); unlocking {
-		return nil, nil, browser.CodeApplicationBusy
+		return nil, browser.CodeApplicationBusy
+	}
+	return vaults, ""
+}
+
+// prepareBrowserLogin checks navigation availability and reloads the exact saved login.
+func (a *app) prepareBrowserLogin(ctx context.Context, generation uint64, vaultID, itemID string) (*model.Vault, *model.Item, string) {
+	vaults, code := a.browserLoginNavigationState(ctx, generation)
+	if code != "" {
+		return nil, nil, code
 	}
 	vault, item, code := a.loadBrowserLogin(ctx, vaults, vaultID, itemID)
 	if code != "" {

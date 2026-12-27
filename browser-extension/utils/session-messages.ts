@@ -7,6 +7,7 @@ import {
   type CopyRequest,
   isObject,
   type LoginAddWebsiteRequest,
+  type LoginNewRequest,
   type LoginViewRequest,
   PROTOCOL_ERROR_CODES,
   type SearchRequest,
@@ -26,6 +27,10 @@ import type {
  * SessionMessage defines the popup's limited internal session commands.
  */
 export type SessionMessage =
+  | {
+      type: "login.new";
+      params: LoginNewRequest["params"];
+    }
   | {
       type: "login.add_website";
       params: LoginAddWebsiteRequest["params"];
@@ -115,6 +120,7 @@ export function isSessionMessage(value: unknown): value is SessionMessage {
     type === "login.search" ||
     type === "vault.open" ||
     type === "login.view" ||
+    type === "login.new" ||
     type === "login.add_website"
   ) {
     return (
@@ -180,9 +186,11 @@ export function createSessionMessageHandler(
             ? session.viewLogin(message.params)
             : message.type === "login.add_website"
               ? session.addLoginWebsite(message.params)
-              : message.type === "login.copy"
-                ? session.copy(message.params)
-                : session.search(message.params);
+              : message.type === "login.new"
+                ? session.newLogin(message.params)
+                : message.type === "login.copy"
+                  ? session.copy(message.params)
+                  : session.search(message.params);
     void operation.then(
       (state) => {
         try {
