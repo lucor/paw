@@ -434,7 +434,7 @@ func (s *FileStorage) Restore(ctx context.Context, backup *PawBackup, name, pass
 		return nil, err
 	}
 	for _, item := range items {
-		restored, err = prepareItemVault(restored, item)
+		restored, _, err = prepareItemVault(restored, item)
 		if err != nil {
 			return nil, fmt.Errorf("prepare restored item summary: %w", err)
 		}

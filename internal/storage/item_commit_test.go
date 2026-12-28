@@ -16,6 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 )
 
+// TestItemCommitCrashRecovery checks that reopening selects the version named by the committed summary.
 func TestItemCommitCrashRecovery(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before commit", true: "after commit"}[committed], func(t *testing.T) {
@@ -29,8 +30,10 @@ func TestItemCommitCrashRecovery(t *testing.T) {
 			// Simulate termination after writing the new version, with no cleanup.
 			require.NoError(t, store.storeEncryptedInRoot(root, itemRelativePath(item.ID, hash), vault.Key(), item))
 			if committed {
-				updated, err := prepareItemVault(vault, item)
+				updated, stateHash, err := prepareItemVault(vault, item)
 				require.NoError(t, err)
+				require.Equal(t, hash, stateHash)
+				require.Equal(t, stateHash, testSummaryStateHash(t, updated, item.ID))
 				require.NoError(t, store.storeEncryptedInRoot(root, vaultFileName, vault.Key(), updated))
 			}
 			require.NoError(t, root.Close())

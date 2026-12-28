@@ -327,13 +327,9 @@ func (s *FileStorage) storeItem(vault *model.Vault, item *model.Item) error {
 		return fmt.Errorf("cannot store Item with unavailable attachments: %w", err)
 	}
 
-	updated, err := prepareItemVault(vault, item)
+	updated, stateHash, err := prepareItemVault(vault, item)
 	if err != nil {
 		return err
-	}
-	stateHash, err := item.StateHash()
-	if err != nil {
-		return fmt.Errorf("could not calculate item state hash: %w", err)
 	}
 	itemDir := filepath.Join(itemsDirectoryName, filesystemID(item.ID))
 	if err := root.MkdirAll(itemDir, 0o700); err != nil {
@@ -712,21 +708,22 @@ func verifyItemVersion(root *os.Root, name string, vault *model.Vault, id, hash 
 	return nil
 }
 
-// prepareItemVault returns a separate vault with the item's derived summary.
-func prepareItemVault(vault *model.Vault, item *model.Item) (*model.Vault, error) {
+// prepareItemVault returns a separate vault with the item's derived summary
+// and the StateHash embedded in that summary.
+func prepareItemVault(vault *model.Vault, item *model.Item) (*model.Vault, string, error) {
 	if err := vault.Validate(); err != nil {
-		return nil, fmt.Errorf("could not prepare vault: %w", err)
+		return nil, "", fmt.Errorf("could not prepare vault: %w", err)
 	}
 	if vault.Key() == nil {
-		return nil, fmt.Errorf("could not store item: vault key is missing")
+		return nil, "", fmt.Errorf("could not store item: vault key is missing")
 	}
 	summary, err := item.Summary()
 	if err != nil {
-		return nil, fmt.Errorf("could not prepare item summary: %w", err)
+		return nil, "", fmt.Errorf("could not prepare item summary: %w", err)
 	}
 	stateHash, err := item.StateHash()
 	if err != nil {
-		return nil, fmt.Errorf("could not calculate item state hash: %w", err)
+		return nil, "", fmt.Errorf("could not calculate item state hash: %w", err)
 	}
 	hashExtension, err := json.Marshal(struct {
 		Name      string `json:"name"`
@@ -738,7 +735,7 @@ func prepareItemVault(vault *model.Vault, item *model.Item) (*model.Vault, error
 		Hash:      stateHash,
 	}, json.Deterministic(true))
 	if err != nil {
-		return nil, fmt.Errorf("could not encode item state hash: %w", err)
+		return nil, "", fmt.Errorf("could not encode item state hash: %w", err)
 	}
 	summary.Extensions = append(summary.Extensions, hashExtension)
 
@@ -757,9 +754,9 @@ func prepareItemVault(vault *model.Vault, item *model.Item) (*model.Vault, error
 		account.Items[index] = *summary
 	}
 	if err := updated.Validate(); err != nil {
-		return nil, fmt.Errorf("could not prepare updated vault: %w", err)
+		return nil, "", fmt.Errorf("could not prepare updated vault: %w", err)
 	}
-	return &updated, nil
+	return &updated, stateHash, nil
 }
 
 // prepareItemDeleteVault returns a separate vault without the selected item summary.

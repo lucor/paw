@@ -703,7 +703,7 @@ func TestPrepareItemVaultIsolated(t *testing.T) {
 	item.Title = "Updated title"
 	before, err := json.Marshal(&vault.Header, json.Deterministic(true))
 	require.NoError(t, err)
-	updated, err := prepareItemVault(vault, item)
+	updated, _, err := prepareItemVault(vault, item)
 	require.NoError(t, err)
 	_, err = json.Marshal(updated, json.Deterministic(true))
 	require.NoError(t, err)
