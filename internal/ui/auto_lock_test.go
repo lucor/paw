@@ -1,12 +1,59 @@
 package ui
 
 import (
+	"bytes"
+	"log"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/logging"
 	"go.lucor.dev/paw/internal/model"
 )
+
+// TestBackgroundAutoLockLogging checks both legacy and structured output at debug level.
+func TestBackgroundAutoLockLogging(t *testing.T) {
+	previousLogger := slog.Default()
+	previousOutput := log.Writer()
+	previousFlags := log.Flags()
+	// restoreLogging restores both destinations changed by logging.Configure.
+	restoreLogging := func() {
+		slog.SetDefault(previousLogger)
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	}
+	t.Cleanup(restoreLogging)
+	t.Setenv("PAW_LOG_LEVEL", "debug")
+	var output bytes.Buffer
+	require.NoError(t, logging.Configure(&output))
+
+	now := time.Now()
+	locks := 0
+	// countLock records expiration without opening a vault.
+	countLock := func() { locks++ }
+	controller := newBackgroundAutoLock(countLock)
+	// currentTime lets the test reach the deadline without sleeping.
+	currentTime := func() time.Time { return now }
+	controller.now = currentTime
+	t.Cleanup(controller.close)
+	controller.configure("")
+	controller.configure(model.AutoLockNever)
+	controller.configure(model.AutoLockOneMinute)
+	controller.exitedForeground()
+	now = now.Add(time.Minute)
+	controller.expire(controller.generation)
+	controller.enteredForeground()
+	require.Equal(t, 1, locks)
+	require.Empty(t, output.String())
+
+	controller.configure("1m0s")
+	require.Zero(t, controller.delay)
+	require.Contains(t, output.String(), "level=WARN")
+	require.Contains(t, output.String(), "component=ui.auto_lock")
+	require.Contains(t, output.String(), "unsupported timeout")
+	require.Contains(t, output.String(), "key=1m0s")
+}
 
 func TestAutoLockOptionsUseSupportedKeys(t *testing.T) {
 	for _, label := range autoLockLabels() {

@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"log"
+	"log/slog"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -73,27 +73,28 @@ func (a *backgroundAutoLock) stop() {
 		a.timer = nil
 	}
 }
+
+// configure applies the timeout to any background interval already in progress.
 func (a *backgroundAutoLock) configure(key string) {
 	a.stop()
 	a.delay, _ = autoLockByKey(key)
-	log.Printf("auto-lock: configured key=%q timeout=%s", key, a.delay)
 	if a.delay == 0 && key != "" && key != model.AutoLockNever {
-		log.Printf("auto-lock: unsupported timeout key=%q; disabled", key)
+		slog.Warn("auto-lock disabled due to unsupported timeout", "component", "ui.auto_lock", "key", key)
 	}
 	a.schedule()
 }
+
+// exitedForeground starts the timeout only on the first background notification.
 func (a *backgroundAutoLock) exitedForeground() {
 	if !a.started.IsZero() {
 		return
 	}
 	a.started = a.now()
-	log.Printf("auto-lock: entered background timeout=%s", a.delay)
 	a.schedule()
 }
 
 // enteredForeground handles a deadline whose timer has yet to deliver the lock.
 func (a *backgroundAutoLock) enteredForeground() {
-	log.Print("auto-lock: entered foreground")
 	expired := a.timer != nil && a.expired()
 	a.stop()
 	a.started = time.Time{}
@@ -104,6 +105,8 @@ func (a *backgroundAutoLock) enteredForeground() {
 func (a *backgroundAutoLock) expired() bool {
 	return a.delay > 0 && !a.started.IsZero() && !a.now().Before(a.started.Add(a.delay))
 }
+
+// schedule uses the original background entry time even when the timeout changes.
 func (a *backgroundAutoLock) schedule() {
 	if a.delay <= 0 || a.started.IsZero() {
 		return
@@ -117,14 +120,14 @@ func (a *backgroundAutoLock) schedule() {
 	a.timer = time.AfterFunc(remaining, func() {
 		fyne.Do(func() { a.expire(generation) })
 	})
-	log.Printf("auto-lock: timer scheduled remaining=%s", remaining)
 }
+
+// expire locks only if the current background interval has reached its deadline.
 func (a *backgroundAutoLock) expire(generation uint64) {
 	if generation != a.generation || !a.expired() {
 		return
 	}
 	a.stop()
-	log.Print("auto-lock: timeout expired")
 	a.lock()
 }
 func (a *backgroundAutoLock) close() {
