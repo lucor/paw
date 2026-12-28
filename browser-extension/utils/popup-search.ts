@@ -4,9 +4,11 @@
 import {
   isObject,
   isSearchResult,
+  type LoginNewRequest,
   type LoginSummary,
   type SearchResult,
   type SearchVault,
+  validateOutgoingRequest,
 } from "./browser-protocol.ts";
 import { isPopupSessionState } from "./popup-presentation.ts";
 import type { SearchOutcome } from "./session.ts";
@@ -53,6 +55,29 @@ export function extractPageOrigin(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// newLoginRequest keeps optional page defaults within the native request limits.
+export function newLoginRequest(
+  vaultID: string,
+  origin?: string,
+  title?: string,
+): LoginNewRequest {
+  const params: LoginNewRequest["params"] = {
+    vault_id: vaultID,
+  };
+  const request: LoginNewRequest = {
+    action: "login.new",
+    params,
+  };
+  if (origin) {
+    params.url = origin;
+    if (title?.trim()) {
+      params.title = title;
+      if (!validateOutgoingRequest(request)) delete params.title;
+    }
+  }
+  return request;
 }
 
 /**
@@ -233,8 +258,7 @@ export function searchStatusMessage(
       matches.length,
       mayBeIncomplete,
     );
-    if (matches.length >= 2)
-      return "Multiple logins found. Choose one to fill.";
+    if (matches.length >= 2) return "Multiple logins found. Choose one.";
     return matches.length === 0 && !mayBeIncomplete
       ? "No available login for this website."
       : undefined;

@@ -15,6 +15,8 @@ These shortcuts work from the browser while the Paw popup is closed.
 | --- | --- | --- | --- |
 | Open popup | Alt+Shift+S | Control+Shift+S | Open Paw and search for logins. |
 | Fill login | Alt+Shift+F | Control+Shift+F | Detect and fill the login's credential fields. |
+| New login in Paw | Alt+Shift+C | Control+Shift+C | Open an unsaved login in Paw or choose a destination in the popup. |
+| View in Paw | Alt+Shift+V | Control+Shift+V | Open a matching login in Paw or choose one in the popup. |
 
 On macOS, use the physical Control key (⌃) for these commands. Command (⌘)
 does not activate them by default.
@@ -29,6 +31,21 @@ If there are no matches, several matches, or too few results to confirm
 uniqueness, Paw opens the popup for explicit selection. However you open it,
 the popup searches afresh. With an empty search across all vaults, it tells you
 when no available login matches the website. You choose when to fill and submit.
+
+View in Paw uses the same exact HTTPS match and completeness rules as Fill
+login. Without a confirmed unique match or a valid HTTPS origin, it opens
+the popup. Neither navigation command reads credentials or fills fields.
+
+New login in Paw opens the editor directly only when exactly one vault is
+enabled for the browser and it is unlocked. On HTTPS pages, Paw suggests the
+origin and available page title. Other pages supply neither default. You
+review and save the login yourself. With multiple enabled vaults, you choose
+the destination in the popup even if only one vault is unlocked.
+
+Both commands open the normal popup if you need to authorize the browser
+or no vault is available. The popup starts a fresh search once authorized.
+The command never resumes automatically. Use Alt+C or Alt+V in the popup
+(Control+C or Control+V on macOS) to start the action yourself.
 
 Fill login also supports pages that manage sign-in without an HTML form.
 On those pages a username needs an explicit `autocomplete="username"` hint

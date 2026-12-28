@@ -13,6 +13,7 @@ import {
   groupSearchResults,
   isPopupSearchOutcome,
   navigableWebsites,
+  newLoginRequest,
   searchBadges,
   searchFailureMessage,
   searchStatusMessage,
@@ -20,6 +21,24 @@ import {
   vaultPresentation,
 } from "./popup-search.ts";
 import { isRequestFailure, isSessionMessage } from "./session-messages.ts";
+
+// checkDraftDefaults verifies that invalid optional titles never discard the origin.
+test("new login defaults require an origin and a valid title", function checkDraftDefaults() {
+  const origin = "https://example.org";
+  for (const title of [
+    undefined,
+    "  ",
+    "x".repeat(4096),
+  ]) {
+    expect(newLoginRequest("v", origin, title).params).toEqual({
+      vault_id: "v",
+      url: origin,
+    });
+  }
+  expect(newLoginRequest("v", undefined, "Private").params).toEqual({
+    vault_id: "v",
+  });
+});
 
 test("shared validators reject unsupported prototypes and malformed failures", () => {
   expect(
@@ -298,7 +317,7 @@ describe("popup search presentation", () => {
       },
     );
     expect(searchStatusMessage("", multiple, origin)).toBe(
-      "Multiple logins found. Choose one to fill.",
+      "Multiple logins found. Choose one.",
     );
     expect(searchStatusMessage("first", multiple, origin)).toBeUndefined();
     expect(searchStatusMessage("", multiple, origin, "v")).toBeUndefined();

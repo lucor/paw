@@ -13,6 +13,7 @@ import type {
 import type {
   CredentialField,
   CredentialResult,
+  SearchResult,
 } from "../utils/browser-protocol.ts";
 import type { SessionMessage } from "../utils/session-messages.ts";
 
@@ -163,9 +164,14 @@ const values = {
 const populatedLogin = `<input id="email" type="email" autocomplete="username" value="${values.username}"><input id="unrelated" autocomplete="off"><input id="password" type="password" autocomplete="current-password">`;
 /**
  * productionBackground runs the built background with an optional live target page.
+ * A null tabURL simulates a browser withholding the active tab's URL.
  * Only browser APIs and the Native Messaging transport are simulated.
  */
-async function productionBackground(build: "chrome" | "firefox", page?: Page) {
+async function productionBackground(
+  build: "chrome" | "firefox",
+  page?: Page,
+  tabURL: string | null = url,
+) {
   const port = new FakePort();
   const onMessage = new EventPort();
   const popup = {
@@ -195,6 +201,8 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
       onMessage,
       // connectNative returns the simulated Native Messaging transport.
       connectNative: () => port,
+      // sendMessage accepts disconnect notifications when no popup is listening.
+      sendMessage: async () => undefined,
       // getBrowserInfo supplies the runtime browser name on Firefox.
       getBrowserInfo:
         build === "firefox"
@@ -237,12 +245,16 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
         if (message.type === "fill.start") completed.resolve(status);
         return status;
       },
-      // get returns the active tab targeted by the fill command.
+      // get returns the active tab metadata exposed to the command.
       get: async () => ({
         active: true,
         id: 1,
         windowId: 2,
-        url,
+        ...(tabURL === null
+          ? {}
+          : {
+              url: tabURL,
+            }),
         status: "complete",
       }),
       onActivated: new EventPort(),
@@ -338,6 +350,488 @@ async function productionBackground(build: "chrome" | "firefox", page?: Page) {
     popupWindows,
   };
 }
+
+// navigationResult supplies a confirmed match and one eligible destination.
+const navigationResult: SearchResult = {
+  vaults: [
+    {
+      id: "v",
+      name: "Test",
+      icon: "vault",
+      color: "none",
+      locked: false,
+    },
+  ],
+  logins: [
+    {
+      vault_id: "v",
+      item_id: "i",
+      title: "Test",
+      matches_origin: true,
+      urls: [
+        url,
+      ],
+      has_totp: false,
+    },
+  ],
+  theme: "system",
+  truncated: false,
+};
+
+// settleCommand drains the simulated browser and native promise replies.
+async function settleCommand() {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+for (const build of [
+  "chrome",
+  "firefox",
+] as const) {
+  // checkNavigation drives both registered listeners through the production background.
+  test(`${build} global navigation serializes desktop actions without injection`, async function checkNavigation() {
+    const { api, port, popupWindows, injected } =
+      await productionBackground(build);
+    const tab = {
+      ...(await api.tabs.get()),
+      title: "Accounts",
+    };
+    let injectedScript = false;
+    // recordInjection detects any unexpected request for a page script.
+    void injected.promise.then(function recordInjection() {
+      injectedScript = true;
+    });
+    const commands = api.commands.onCommand;
+    commands.emit("view-login", tab);
+    commands.emit("new-login", tab);
+    expect(port.sent[1]).toEqual({
+      action: "login.search",
+      params: {
+        url: origin,
+      },
+    });
+    port.receive({
+      result: {
+        ...navigationResult,
+        vaults: [
+          ...navigationResult.vaults,
+          {
+            ...navigationResult.vaults[0],
+            id: "locked",
+            locked: true,
+          },
+        ],
+        truncated: true,
+        logins: [
+          ...navigationResult.logins,
+          {
+            ...navigationResult.logins[0],
+            item_id: "other",
+            matches_origin: false,
+            urls: [],
+          },
+        ],
+      },
+    });
+    await settleCommand();
+    expect(port.sent[2]).toEqual({
+      action: "login.view",
+      params: {
+        vault_id: "v",
+        item_id: "i",
+      },
+    });
+    commands.emit("view-login", tab);
+    const opened = {
+      result: {
+        opened: true,
+      },
+    };
+    port.receive(opened);
+    await settleCommand();
+    commands.emit("new-login", tab);
+    tab.title = "Changed";
+    port.receive({
+      result: navigationResult,
+    });
+    await settleCommand();
+    expect(port.sent[4]).toEqual({
+      action: "login.new",
+      params: {
+        vault_id: "v",
+        url: origin,
+        title: "Accounts",
+      },
+    });
+    port.receive(opened);
+    await settleCommand();
+    expect(port.sent).toHaveLength(5);
+    expect(port.sent[3]).toEqual(port.sent[1]);
+    expect(injectedScript).toBe(false);
+    expect(popupWindows).toEqual([]);
+  });
+}
+
+// checkFallback covers ambiguous, incomplete, locked and missing destinations.
+test("global navigation opens a fresh popup for unresolved targets", async function checkFallback({
+  page,
+}) {
+  const { api, port, popupWindows } = await productionBackground("chrome");
+  const tab = await api.tabs.get();
+  const [vault] = navigationResult.vaults;
+  const [match] = navigationResult.logins;
+  if (!vault || !match) throw new Error("missing navigation fixture");
+  const locked = {
+    ...vault,
+    id: "locked",
+    locked: true,
+  };
+  const open = api.action.openPopup;
+  // openPopup connects the first fallback to the built popup.
+  api.action.openPopup = async (options) => {
+    await open(options);
+    if (popupWindows.length === 1) await openProductionPopup(page);
+  };
+  // fallback checks that each invocation ends after its search.
+  async function fallback(command: string, changes: Partial<SearchResult>) {
+    const count = port.sent.length;
+    api.commands.onCommand.emit(command, tab);
+    port.receive({
+      result: {
+        ...navigationResult,
+        ...changes,
+      },
+    });
+    await settleCommand();
+    expect(popupWindows).toHaveLength(count);
+    expect(port.sent).toHaveLength(count + 1);
+    expect(port.sent[count]?.action).toBe("login.search");
+    expect(popupWindows.at(-1)).toBe(tab.windowId);
+  }
+  await fallback("view-login", {
+    logins: [],
+  });
+  await expect(page.locator(".login-title").first()).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.popupState.commands.map(({ type }) => type),
+    ),
+  ).toEqual([
+    "session.status",
+    "login.search",
+  ]);
+  await expect.poll(() => api.tabs.onUpdated.listeners.size).toBe(0);
+  await fallback("view-login", {
+    logins: [
+      match,
+      {
+        ...match,
+        item_id: "second",
+      },
+    ],
+  });
+  await fallback("view-login", {
+    truncated: true,
+  });
+  await fallback("view-login", {
+    logins: [
+      {
+        ...match,
+        urls: [
+          "https://other.example",
+        ],
+      },
+    ],
+  });
+  await fallback("view-login", {
+    vaults: [
+      locked,
+    ],
+    logins: [],
+  });
+  await fallback("new-login", {
+    vaults: [
+      vault,
+      {
+        ...vault,
+        id: "other",
+      },
+    ],
+  });
+  await fallback("new-login", {
+    vaults: [
+      vault,
+      locked,
+    ],
+  });
+  await fallback("new-login", {
+    vaults: [
+      locked,
+    ],
+    logins: [],
+  });
+  await fallback("new-login", {
+    vaults: [],
+    logins: [],
+  });
+});
+
+// checkStale verifies cancellation even if the original page appears current again.
+test("global navigation cancels stale pages and replacement sessions", async function checkStale() {
+  const { api, port, popupWindows, onMessage, popup } =
+    await productionBackground("chrome");
+  const tab = await api.tabs.get();
+  for (const change of [
+    "tab",
+    "focus",
+    "reload",
+    "url",
+    "detach",
+    "inactive",
+    "replacement",
+  ]) {
+    const count = port.sent.length;
+    api.commands.onCommand.emit("view-login", tab);
+    if (change === "tab")
+      api.tabs.onActivated.emit({
+        windowId: 2,
+        tabId: 3,
+      });
+    if (change === "focus") api.windows.onFocusChanged.emit(3);
+    if (change === "reload")
+      api.tabs.onUpdated.emit(1, {
+        status: "loading",
+      });
+    if (change === "url")
+      api.tabs.onUpdated.emit(1, {
+        url: origin,
+      });
+    if (change === "detach") api.tabs.onDetached.emit(1);
+    const next = new FakePort();
+    // get simulates a state change during the final browser query.
+    api.tabs.get = async () => {
+      if (change === "replacement") {
+        onMessage.emit(
+          {
+            type: "session.disconnect",
+          },
+          popup,
+          () => {},
+        );
+        // connectNative returns a distinct connection for reauthorization.
+        api.runtime.connectNative = () => next;
+        onMessage.emit(
+          {
+            type: "session.authorize",
+          },
+          popup,
+          () => {},
+        );
+        next.receive({
+          result: {
+            authorized: true,
+          },
+        });
+        await settleCommand();
+      }
+      return {
+        ...tab,
+        active: change !== "inactive",
+      };
+    };
+    port.receive({
+      result: navigationResult,
+    });
+    await expect.poll(() => api.tabs.onUpdated.listeners.size).toBe(0);
+    expect(port.sent).toHaveLength(count + 1);
+    expect(next.sent).toHaveLength(change === "replacement" ? 1 : 0);
+    expect(popupWindows).toEqual([]);
+  }
+});
+
+// checkRecovery verifies manual recovery without retrying a failed draft.
+test("global navigation handles HTTP, native failures and disconnection", async function checkRecovery() {
+  const { api, port, popupWindows, onMessage, popup } =
+    await productionBackground("chrome");
+  const tab = await api.tabs.get();
+  tab.url = "http://example.org/private";
+  // get keeps the browser query in sync with the current test page.
+  api.tabs.get = async () => tab;
+  const commands = api.commands.onCommand;
+  commands.emit("view-login", tab);
+  await settleCommand();
+  expect(port.sent).toHaveLength(1);
+  commands.emit("new-login", {
+    ...tab,
+    title: "Private",
+  });
+  expect(port.sent[1]).toEqual({
+    action: "login.search",
+    params: {},
+  });
+  port.receive({
+    result: navigationResult,
+  });
+  await settleCommand();
+  expect(port.sent[2]).toEqual({
+    action: "login.new",
+    params: {
+      vault_id: "v",
+    },
+  });
+  const failure = {
+    error: {
+      code: "application_busy",
+    },
+  };
+  port.receive(failure);
+  await settleCommand();
+  commands.emit("new-login", tab);
+  port.receive(failure);
+  await settleCommand();
+  tab.url = url;
+  onMessage.emit(
+    {
+      type: "session.disconnect",
+    },
+    popup,
+    () => {},
+  );
+  commands.emit("view-login", tab);
+  await settleCommand();
+  commands.emit("new-login", tab);
+  await settleCommand();
+  expect(port.sent).toHaveLength(4);
+  expect(popupWindows).toEqual([
+    2,
+    2,
+    2,
+    2,
+    2,
+  ]);
+});
+
+// checkMissingURL keeps restricted pages usable without sending page defaults.
+test("global navigation handles a missing tab URL", async function checkMissingURL() {
+  const { api, port, popupWindows, onMessage, popup } =
+    await productionBackground("chrome", undefined, null);
+  const tab = {
+    ...(await api.tabs.get()),
+    title: "Private",
+  };
+  const commands = api.commands.onCommand;
+  commands.emit("view-login", tab);
+  await settleCommand();
+  expect(port.sent).toHaveLength(1);
+  expect(popupWindows.pop()).toBe(tab.windowId);
+
+  commands.emit("new-login", tab);
+  expect(port.sent[1]).toEqual({
+    action: "login.search",
+    params: {},
+  });
+  port.receive({
+    result: navigationResult,
+  });
+  await settleCommand();
+  expect(port.sent[2]).toEqual({
+    action: "login.new",
+    params: {
+      vault_id: "v",
+    },
+  });
+  port.receive({
+    result: {
+      opened: true,
+    },
+  });
+  await settleCommand();
+  expect(popupWindows).toEqual([]);
+
+  const [vault] = navigationResult.vaults;
+  if (!vault) throw new Error("missing navigation vault");
+  const locked = {
+    ...vault,
+    id: "locked",
+    locked: true,
+  };
+  for (const vaults of [
+    [
+      vault,
+      locked,
+    ],
+    [
+      locked,
+    ],
+    [],
+  ]) {
+    commands.emit("new-login", tab);
+    port.receive({
+      result: {
+        ...navigationResult,
+        vaults,
+        logins: [],
+      },
+    });
+    await settleCommand();
+    expect(popupWindows.pop()).toBe(tab.windowId);
+  }
+  onMessage.emit(
+    {
+      type: "session.disconnect",
+    },
+    popup,
+    () => {},
+  );
+  for (const command of [
+    "view-login",
+    "new-login",
+  ]) {
+    commands.emit(command, tab);
+    await settleCommand();
+    expect(popupWindows.pop()).toBe(tab.windowId);
+  }
+  expect(port.sent).toHaveLength(6);
+});
+
+// checkMissingURLCancellation rejects target changes even without an initial URL.
+test("global navigation cancels stale drafts with a missing tab URL", async function checkMissingURLCancellation() {
+  const { api, port, popupWindows } = await productionBackground(
+    "firefox",
+    undefined,
+    null,
+  );
+  const tab = await api.tabs.get();
+  for (const change of [
+    "switch",
+    "reload",
+    "visible",
+  ]) {
+    const count = port.sent.length;
+    api.commands.onCommand.emit("new-login", tab);
+    expect(port.sent[count]?.action).toBe("login.search");
+    if (change === "switch")
+      api.tabs.onActivated.emit({
+        windowId: tab.windowId,
+        tabId: 3,
+      });
+    if (change === "reload")
+      api.tabs.onUpdated.emit(tab.id, {
+        status: "loading",
+      });
+    // get exposes a newly visible URL only during the final target check.
+    if (change === "visible")
+      api.tabs.get = async () => ({
+        ...tab,
+        url,
+      });
+    port.receive({
+      result: navigationResult,
+    });
+    await settleCommand();
+    expect(port.sent).toHaveLength(count + 1);
+    expect(popupWindows).toEqual([]);
+  }
+});
 
 // productionScript loads the file selected by the production popup fill path.
 async function productionScript(build: "chrome" | "firefox") {
@@ -968,7 +1462,7 @@ test("production popup lists vault lock states and preserves an unlocked selecti
       name: "For this website",
     }),
   ).toBeVisible();
-  await expect(status).toHaveText("Multiple logins found. Choose one to fill.");
+  await expect(status).toHaveText("Multiple logins found. Choose one.");
   await expect(status).toHaveClass("info");
   await capturePopup(page, "multiple");
   await expect(selector).toBeHidden();
@@ -3533,7 +4027,7 @@ for (const build of [
           }),
         ).toBeVisible();
         await expect(selection.locator("#search-status")).toHaveText(
-          "Multiple logins found. Choose one to fill.",
+          "Multiple logins found. Choose one.",
         );
         await expect(
           selection.getByRole("button", {

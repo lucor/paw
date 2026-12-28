@@ -14,13 +14,11 @@ import {
   type CredentialField,
   decodeResponse,
   isObject,
-  type LoginNewRequest,
   type LoginSummary,
   type NavigationRequest,
   type SearchRequest,
   type SearchResult,
   type SearchVault,
-  validateOutgoingRequest,
 } from "../../utils/browser-protocol.ts";
 import { iconPalette } from "../../utils/icon-palette.ts";
 import { finishCopy } from "../../utils/popup-copy.ts";
@@ -35,6 +33,7 @@ import {
   groupSearchResults,
   isPopupSearchOutcome,
   navigableWebsites,
+  newLoginRequest,
   searchBadges,
   searchFailureMessage,
   searchStatusMessage,
@@ -479,21 +478,7 @@ function requestNewLogin(event: MouseEvent | KeyboardEvent): void {
   }
   if (event instanceof KeyboardEvent) return;
   closeMenu();
-  const params: LoginNewRequest["params"] = {
-    vault_id: id,
-  };
-  const request: LoginNewRequest = {
-    action: "login.new",
-    params,
-  };
-  if (pageTarget && pageOrigin) {
-    params.url = pageOrigin;
-    if (pageTitle?.trim()) {
-      params.title = pageTitle;
-      if (!validateOutgoingRequest(request)) delete params.title;
-    }
-  }
-  void navigate(request);
+  void navigate(newLoginRequest(id, pageTarget && pageOrigin, pageTitle));
 }
 
 // openVault requests navigation once without changing the query or vault filter.

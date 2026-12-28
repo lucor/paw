@@ -50,6 +50,20 @@ export default defineConfig({
           mac: "MacCtrl+Shift+F",
         },
       },
+      "new-login": {
+        description: "New login in Paw",
+        suggested_key: {
+          default: "Alt+Shift+C",
+          mac: "MacCtrl+Shift+C",
+        },
+      },
+      "view-login": {
+        description: "View in Paw",
+        suggested_key: {
+          default: "Alt+Shift+V",
+          mac: "MacCtrl+Shift+V",
+        },
+      },
     },
     permissions: [
       "nativeMessaging",
