@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { expect, test } from "bun:test";
-import { popupShortcut, type ShortcutEvent } from "./popup-shortcuts.ts";
+import {
+  actionShortcutLabel,
+  popupShortcut,
+  type ShortcutEvent,
+} from "./popup-shortcuts.ts";
 
 // keydown builds a keyboard event with only the requested properties changed.
-function keydown(overrides: Partial<ShortcutEvent>): ShortcutEvent {
+function keydown(
+  overrides: Partial<ShortcutEvent & Pick<KeyboardEvent, "code">>,
+): ShortcutEvent {
   return {
     key: "",
-    code: "",
     altKey: false,
     ctrlKey: false,
     metaKey: false,
@@ -22,7 +27,8 @@ function keydown(overrides: Partial<ShortcutEvent>): ShortcutEvent {
   };
 }
 
-test("recognizes plain arrows and the exact Copy, Fill and website modifiers", () => {
+// checkFieldKeys verifies navigation and field shortcuts on both platforms.
+test("recognizes plain arrows and the exact Copy, Fill and website modifiers", function checkFieldKeys() {
   expect(
     popupShortcut(
       keydown({
@@ -62,6 +68,18 @@ test("recognizes plain arrows and the exact Copy, Fill and website modifiers", (
       field,
     });
     expect(popupShortcut(control, false)).toBeUndefined();
+    expect(
+      popupShortcut(
+        keydown({
+          key,
+          shiftKey: true,
+        }),
+        true,
+      ),
+    ).toEqual({
+      action: "Fill",
+      field,
+    });
     expect(
       popupShortcut(
         keydown({
@@ -160,7 +178,99 @@ test("ignores Alt+Shift and unrelated Shift combinations", function checkModifie
   }
 });
 
-test("reserves macOS Option for websites and prefers logical letters", () => {
+// checkActions verifies platform modifiers and labels for each popup action.
+test("requires exactly Alt or macOS Control for popup actions", function checkActions() {
+  for (const [key, action] of [
+    [
+      "g",
+      "website",
+    ],
+    [
+      "c",
+      "newLogin",
+    ],
+    [
+      "v",
+      "view",
+    ],
+    [
+      "a",
+      "addWebsite",
+    ],
+  ] as const) {
+    for (const mac of [
+      false,
+      true,
+    ]) {
+      const event = keydown({
+        key,
+        ctrlKey: mac,
+        altKey: !mac,
+      });
+      expect(popupShortcut(event, mac)).toBe(action);
+      expect(actionShortcutLabel(action, mac)).toBe(
+        `${mac ? "Control" : "Alt"}+${key.toUpperCase()}`,
+      );
+      expect(popupShortcut(event, !mac)).toBeUndefined();
+      expect(
+        popupShortcut(
+          keydown({
+            key,
+            shiftKey: true,
+          }),
+          mac,
+        ),
+      ).toBeUndefined();
+      expect(
+        popupShortcut(
+          keydown({
+            key,
+            metaKey: true,
+          }),
+          mac,
+        ),
+      ).toBeUndefined();
+      for (const flags of [
+        {
+          shiftKey: true,
+        },
+        {
+          ctrlKey: true,
+          altKey: true,
+        },
+        {
+          metaKey: true,
+        },
+        {
+          isComposing: true,
+        },
+        {
+          repeat: true,
+        },
+        {
+          defaultPrevented: true,
+        },
+        {
+          // getModifierState models AltGr even when only one modifier flag is set.
+          getModifierState: (modifier: string) => modifier === "AltGraph",
+        },
+      ]) {
+        expect(
+          popupShortcut(
+            keydown({
+              ...event,
+              ...flags,
+            }),
+            mac,
+          ),
+        ).toBeUndefined();
+      }
+    }
+  }
+});
+
+// checkLayout ensures physical key positions cannot override logical letters.
+test("ignores macOS Option and prefers logical letters", function checkLayout() {
   for (const [key, code] of [
     [
       "Dead",
@@ -201,7 +311,17 @@ test("reserves macOS Option for websites and prefers logical letters", () => {
     // getModifierState models Firefox reporting Option as AltGraph.
     getModifierState: (modifier) => modifier === "AltGraph",
   });
-  expect(popupShortcut(website, true)).toBe("website");
+  expect(popupShortcut(website, true)).toBeUndefined();
+  expect(
+    popupShortcut(
+      keydown({
+        key: "©",
+        code: "KeyG",
+        altKey: true,
+      }),
+      true,
+    ),
+  ).toBeUndefined();
   expect(popupShortcut(website, false)).toBeUndefined();
   const remapped = keydown({
     key: "p",

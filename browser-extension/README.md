@@ -106,9 +106,9 @@ the combination, choose an available shortcut in the same settings.
 
 ### Inside the popup
 
-Use Control (⌃) on macOS or Alt on Windows and Linux to copy. Use Shift
-alone to fill the focused page input. U selects the username, P the password,
-and O the current OTP.
+Use the Control (⌃) key on macOS or Alt on Windows and Linux for popup
+actions. Use Shift alone to fill the focused page input. U selects the
+username, P the password, and O the current OTP.
 While editing the search, Shift still types uppercase letters.
 
 | Shortcut | What it does |
@@ -123,7 +123,10 @@ While editing the search, Shift still types uppercase letters.
 | Shift+U | Fill the focused page input with the username. |
 | Shift+P | Fill the focused page input with the password. |
 | Shift+O | Fill the focused page input with the current OTP. |
-| Alt+G (Option+G on macOS) | Open a login's website in a new tab, or show its website choices. |
+| Alt+G (Control+G on macOS) | Open a login's website in a new tab, or show its website choices. |
+| Alt+C (Control+C on macOS) | Create a login in Paw. In All vaults, choose an unlocked destination. |
+| Alt+V (Control+V on macOS) | View the login in Paw. |
+| Alt+A (Control+A on macOS) | Add the current HTTPS website to the login when available. |
 
 Search has focus while logins load. The first matching login's Fill button
 receives focus when the initial search finishes, unless you've already
@@ -131,13 +134,14 @@ interacted with the popup. With no match, focus stays in search. Opening
 the popup alone never retrieves credentials or fills a login.
 
 The arrow keys focus each login's enabled Fill button when available, or
-its action menu button otherwise. Copy, Fill, and website shortcuts use the
-login with keyboard focus or the login whose action menu is open. The popup
+its action menu button otherwise. New login works even while editing search
+or when there are no results. Other letter shortcuts use the login with
+keyboard focus or the login whose action menu is open. The popup
 closes as soon as the username, password, or OTP is copied to the clipboard.
 Focus the page input before opening Paw to fill a single field. The selected
 login must match the page's exact HTTPS origin. When a login has
-multiple websites, Alt+G focuses the first choice. Press Enter to open
-the focused website.
+multiple websites, Alt+G (Control+G on macOS) focuses the first choice.
+Press Enter to open the focused website.
 
 ## Development
 

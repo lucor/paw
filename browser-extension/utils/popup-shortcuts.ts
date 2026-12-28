@@ -13,6 +13,22 @@ const credentialLetters = {
   totp: "O",
 };
 
+// actionLetters pairs each non-field action with its menu or button shortcut.
+const actionLetters = {
+  website: "G",
+  newLogin: "C",
+  view: "V",
+  addWebsite: "A",
+};
+
+// PopupAction identifies shortcuts that do not select a credential field.
+type PopupAction = keyof typeof actionLetters;
+
+// actionShortcutLabel uses the physical Control key on macOS.
+export function actionShortcutLabel(action: PopupAction, mac: boolean): string {
+  return `${mac ? "Control" : "Alt"}+${actionLetters[action]}`;
+}
+
 // credentialShortcutLabel returns the shortcut with its standard modifier names.
 export function credentialShortcutLabel(
   action: CredentialAction,
@@ -27,7 +43,6 @@ export function credentialShortcutLabel(
 export type ShortcutEvent = Pick<
   KeyboardEvent,
   | "altKey"
-  | "code"
   | "ctrlKey"
   | "defaultPrevented"
   | "getModifierState"
@@ -49,7 +64,7 @@ export function popupShortcut(
     }
   | "ArrowUp"
   | "ArrowDown"
-  | "website"
+  | PopupAction
   | undefined {
   if (
     event.defaultPrevented ||
@@ -58,26 +73,21 @@ export function popupShortcut(
     event.key === "Process" ||
     event.key === "Unidentified" ||
     event.metaKey ||
-    (event.ctrlKey && (!mac || event.altKey || event.shiftKey)) ||
-    (event.altKey && event.shiftKey)
+    event.getModifierState("AltGraph") ||
+    (mac ? event.altKey : event.ctrlKey) ||
+    (event.shiftKey && (event.ctrlKey || event.altKey))
   ) {
     return;
   }
-  // Firefox reports AltGraph for the macOS Option key.
-  if (!(mac && event.altKey) && event.getModifierState("AltGraph")) return;
   if (!event.ctrlKey && !event.altKey && !event.shiftKey) {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") return event.key;
     return;
   }
 
   const key = event.key.toUpperCase();
-  if (event.altKey) {
-    if (key === "G") return "website";
-    // Option+G can produce a symbol. Respect remapped letters on other layouts.
-    if (mac) {
-      if (event.code === "KeyG" && !/^[a-z]$/i.test(event.key))
-        return "website";
-      return;
+  if (!event.shiftKey) {
+    for (const action of Object.keys(actionLetters) as PopupAction[]) {
+      if (key === actionLetters[action]) return action;
     }
   }
   for (const field of CREDENTIAL_FIELDS) {

@@ -1776,8 +1776,14 @@ test("new login uses the single vault and captured HTTPS defaults", async functi
   });
   await search.fill("absent");
   await expect(page.getByText("No matching logins.")).toBeVisible();
-  await expect(create).toHaveAttribute("title", "New login in Paw");
-  await expect(create).not.toHaveAttribute("aria-keyshortcuts");
+  await expect(create).toHaveAttribute(
+    "title",
+    `New login in Paw (${copyModifier}+C)`,
+  );
+  await expect(create).toHaveAttribute(
+    "aria-keyshortcuts",
+    `${copyModifier}+C`,
+  );
   await page.evaluate(() => {
     window.popupState.changedTab = {
       url: "https://accounts.example:8443/other",
@@ -1792,8 +1798,9 @@ test("new login uses the single vault and captured HTTPS defaults", async functi
     window.popupState.pauseNavigation = true;
     window.popupState.success = true;
   });
-  await create.click();
+  await search.press(`${copyModifier}+c`);
   await expect(create).toBeDisabled();
+  await page.keyboard.press(`${copyModifier}+c`);
   await create.dispatchEvent("click");
   await page.evaluate(() => window.popupState.resumeNavigation?.());
   await expect
@@ -1840,6 +1847,15 @@ test("new login refreshes a destination that locked after search", async functio
   );
   await expect(page.locator("#unlock-vault")).toBeVisible();
   await expect(create).toBeHidden();
+  await search.press(`${copyModifier}+c`);
+  // draftRequests counts attempts before and after the destination became locked.
+  expect(
+    await page.evaluate(function draftRequests() {
+      return window.popupState.commands.filter(
+        ({ type }) => type === "login.new",
+      );
+    }),
+  ).toHaveLength(1);
   await expect(search).toHaveValue("missing");
 });
 
@@ -1863,7 +1879,8 @@ test("new login requires an explicit unlocked destination under All vaults", asy
   });
   await search.fill("absent");
   await expect(filter).toHaveAccessibleName("Vault: All vaults");
-  await create.click();
+  await expect(search).toBeFocused();
+  await page.keyboard.press(`${copyModifier}+c`);
   await expect(destinations).toHaveText([
     "Vault",
   ]);
@@ -1997,7 +2014,7 @@ test("production popup adds only the retained website origin", async function ch
     await trigger.click();
     await page.keyboard.press("End");
     await expect(add).toBeFocused();
-    await expect(add).not.toHaveAttribute("aria-keyshortcuts");
+    await expect(add).toHaveAttribute("aria-keyshortcuts", `${copyModifier}+A`);
     await page.keyboard.press("Enter");
     await expect(feedback).toHaveText(
       "Page changed. Reopen the popup and try again.",
@@ -2018,8 +2035,7 @@ test("production popup adds only the retained website origin", async function ch
   const search = page.getByRole("searchbox");
   await search.fill("other");
   await expect(page.locator(".login-title")).toHaveCount(1);
-  await trigger.click();
-  await add.click();
+  await trigger.press(`${copyModifier}+a`);
   await expect(feedback).toHaveText(
     "Website already associated with this login.",
   );
@@ -2111,7 +2127,9 @@ test("production popup opens a saved login without a page target", async functio
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(view).toBeFocused();
-  await expect(view).not.toHaveAttribute("aria-keyshortcuts");
+  await expect(view).toHaveAttribute("aria-keyshortcuts", `${copyModifier}+V`);
+  await page.keyboard.press(`${copyModifier}+a`);
+  await expect(view).toBeFocused();
   await page.keyboard.press("Enter");
   const feedback = page.locator("#action-feedback");
   await expect(feedback).toHaveText("Paw is busy. Try again.");
@@ -2152,7 +2170,7 @@ test("production popup opens a saved login without a page target", async functio
     window.popupState.success = true;
   });
   await trigger.click();
-  await view.click();
+  await page.keyboard.press(`${copyModifier}+v`);
   await expect(menu).toBeHidden();
   await expect
     .poll(() => page.evaluate(() => window.popupState.didClose))
@@ -2166,9 +2184,10 @@ test("production popup opens a saved login without a page target", async functio
   });
 });
 
-test("production popup offers explicit fill and copy actions for the selected login", async ({
+// checkCredentialMenu verifies the actions and hints available for each login.
+test("production popup offers explicit fill and copy actions for the selected login", async function checkCredentialMenu({
   page,
-}) => {
+}) {
   await openProductionPopup(page);
   await expect(page.locator(".login-fill").first()).toBeFocused();
   const fill = page.getByRole("button", {
@@ -2193,8 +2212,8 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Copy username(?:Alt|Control)\+U$/,
     /^Copy password(?:Alt|Control)\+P$/,
     /^Copy OTP(?:Alt|Control)\+O$/,
-    "View in Paw",
-    "Add website",
+    `View in Paw${copyModifier}+V`,
+    `Add website${copyModifier}+A`,
   ]);
   await page.keyboard.press("Escape");
   const matchActions = page.getByRole("button", {
@@ -2206,7 +2225,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Copy password(?:Alt|Control)\+P$/,
     /^Fill usernameShift\+U$/,
     /^Fill passwordShift\+P$/,
-    "View in Paw",
+    `View in Paw${copyModifier}+V`,
   ]);
   await page.keyboard.press("Escape");
   const codeActions = page.getByRole("button", {
@@ -2220,7 +2239,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
     /^Fill usernameShift\+U$/,
     /^Fill passwordShift\+P$/,
     /^Fill OTPShift\+O$/,
-    "View in Paw",
+    `View in Paw${copyModifier}+V`,
   ]);
   for (const name of [
     "Copy OTP",
@@ -2273,7 +2292,7 @@ test("production popup offers explicit fill and copy actions for the selected lo
   await codeActions.click();
   await page.keyboard.press("End");
   await expect(items.last()).toBeFocused();
-  await expect(items.last()).toHaveText("View in Paw");
+  await expect(items.last()).toHaveText(`View in Paw${copyModifier}+V`);
   await page.keyboard.press("ArrowUp");
   await expect(menu.getByText("Fill OTP")).toBeFocused();
   await page.keyboard.press("Enter");
@@ -2801,7 +2820,7 @@ test("production popup fills only from an explicitly focused login or its open m
 });
 
 // checkMacCopy verifies Control and rejects Option in the same login menu.
-test("production popup copies with macOS Control and keeps Option for websites", async function checkMacCopy({
+test("production popup uses macOS Control for copy and websites", async function checkMacCopy({
   page,
 }) {
   // useMacPlatform selects macOS shortcuts on every test host.
@@ -2857,6 +2876,8 @@ test("production popup copies with macOS Control and keeps Option for websites",
     })
     .click();
   await page.keyboard.press("Alt+g");
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("Control+g");
   await expect(
     page.locator(".website-destinations button").first(),
   ).toBeFocused();
@@ -2872,9 +2893,94 @@ for (const [platform, modifier] of [
     "Control",
   ],
 ] as const) {
-  test(`production popup shows ${modifier} shortcuts without adding tab stops`, async ({
+  // checkActionRouting verifies which keystrokes the popup consumes on each platform.
+  test(`production popup routes ${modifier} actions by focus and availability`, async function checkActionRouting({
     page,
-  }, testInfo) => {
+  }) {
+    // usePlatform selects the shortcut modifier independently of the test host.
+    await page.addInitScript(function usePlatform(platform) {
+      Object.defineProperty(navigator, "platform", {
+        value: platform,
+      });
+    }, platform);
+    await openProductionPopup(page);
+    const search = page.getByRole("searchbox");
+    const fill = page.locator(".login-fill").first();
+    await expect(fill).toBeFocused();
+
+    // consumed dispatches a cancelable keydown to observe preventDefault directly.
+    function consumed(key: string) {
+      // dispatch sends the shortcut to the actual focused control.
+      return page.evaluate(
+        function dispatch({ key, modifier }) {
+          return !document.activeElement?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key,
+              bubbles: true,
+              cancelable: true,
+              altKey: modifier === "Alt",
+              ctrlKey: modifier === "Control",
+            }),
+          );
+        },
+        {
+          key,
+          modifier,
+        },
+      );
+    }
+
+    expect(await consumed("a")).toBe(false);
+    await search.focus();
+    for (const key of [
+      "u",
+      "p",
+      "o",
+      "a",
+      "v",
+      "g",
+    ]) {
+      expect(await consumed(key)).toBe(false);
+    }
+    expect(await consumed("c")).toBe(true);
+    await expect(page.locator("#action-feedback")).toContainText("Paw is busy");
+    const other = page.getByRole("button", {
+      name: "Actions for Other",
+    });
+    await other.focus();
+    await page.keyboard.press(`${modifier}+v`);
+    await other.click();
+    await expect(
+      page
+        .getByRole("menuitem", {
+          name: "Add website",
+        })
+        .locator(".credential-shortcut"),
+    ).toHaveText(`${modifier}+A`);
+    await page.keyboard.press(`${modifier}+a`);
+    await expect(other).toBeFocused();
+    await other.click();
+    await page.keyboard.press(`${modifier}+c`);
+    await expect(page.getByRole("menu")).toBeHidden();
+    // commandTypes includes unexpected navigation from ignored keys.
+    expect(
+      await page.evaluate(function commandTypes() {
+        return window.popupState.commands.map(({ type }) => type);
+      }),
+    ).toEqual([
+      "session.status",
+      "login.search",
+      "login.new",
+      "login.view",
+      "login.add_website",
+      "login.new",
+    ]);
+  });
+
+  // checkHints verifies labels, accessibility and layout on both platforms.
+  test(`production popup shows ${modifier} shortcuts without adding tab stops`, async function checkHints({
+    page,
+  }, testInfo) {
     await page.addInitScript((platform) => {
       Object.defineProperty(navigator, "platform", {
         value: platform,
@@ -2913,6 +3019,10 @@ for (const [platform, modifier] of [
       [
         "Fill OTP",
         "Shift+O",
+      ],
+      [
+        "View in Paw",
+        `${modifier}+V`,
       ],
     ] as const) {
       const item = menu.getByRole("menuitem", {
@@ -2955,9 +3065,10 @@ for (const [platform, modifier] of [
   });
 }
 
-test("production popup opens websites only for the selected login and requires a destination choice", async ({
+// checkWebsiteChoice verifies focus and explicit selection for multiple websites.
+test("production popup opens websites only for the selected login and requires a destination choice", async function checkWebsiteChoice({
   page,
-}) => {
+}) {
   await openProductionPopup(page, true);
   const search = page.getByRole("searchbox");
   const actions = page.locator(".login-actions");
@@ -2973,6 +3084,11 @@ test("production popup opens websites only for the selected login and requires a
     0,
   );
   const noWebsiteBox = await noWebsite.boundingBox();
+  const website = matchActions.locator("..").locator(".website-action");
+  await expect(website).toHaveAttribute(
+    "aria-keyshortcuts",
+    `${copyModifier}+G`,
+  );
   const matchActionsBox = await matchActions.boundingBox();
   if (!noWebsiteBox || !matchActionsBox)
     throw new Error("login actions are not visible");
@@ -2980,13 +3096,13 @@ test("production popup opens websites only for the selected login and requires a
   await expect(page.locator(".login-fill").first()).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(search).toBeFocused();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   await page
     .getByRole("button", {
       name: "Actions for Other",
     })
     .focus();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([]);
 
   await search.press("ArrowDown");
@@ -2995,7 +3111,7 @@ test("production popup opens websites only for the selected login and requires a
       name: "Fill Match",
     }),
   ).toBeFocused();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([
     {
       url,
@@ -3003,7 +3119,7 @@ test("production popup opens websites only for the selected login and requires a
     },
   ]);
   await matchActions.focus();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   expect(await page.evaluate(() => window.popupState.openedTabs)).toEqual([
     {
       url,
@@ -3020,7 +3136,7 @@ test("production popup opens websites only for the selected login and requires a
     })
     .click();
   await expect(menu.getByText("Copy username")).toBeFocused();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   await expect(menu).toBeHidden();
   const chooser = page.getByRole("button", {
     name: "Open websites for With code",
@@ -3041,7 +3157,7 @@ test("production popup opens websites only for the selected login and requires a
   ).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(second).toBeFocused();
-  await page.keyboard.press("Alt+g");
+  await page.keyboard.press(`${copyModifier}+g`);
   await expect(first).toBeFocused();
   expect(await page.evaluate(() => window.popupState.openedTabs)).toHaveLength(
     2,

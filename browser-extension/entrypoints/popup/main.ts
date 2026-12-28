@@ -43,6 +43,7 @@ import {
 } from "../../utils/popup-search.ts";
 import { PopupSearchController } from "../../utils/popup-search-controller.ts";
 import {
+  actionShortcutLabel,
   type CredentialAction,
   credentialShortcutLabel,
   popupShortcut,
@@ -109,7 +110,7 @@ const lockedCount = getElement("locked-count", HTMLElement);
 const truncatedNotice = getElement("truncated-notice", HTMLElement);
 const results = getElement("results", HTMLElement);
 const credentialMenu = getElement("credential-menu", HTMLElement);
-// mac selects Control for Copy in both shortcut recognition and menu labels.
+// mac selects Control for popup actions in both recognition and labels.
 const mac = navigator.platform.startsWith("Mac");
 let menu = credentialMenu;
 const feedback = getElement("action-feedback", HTMLElement);
@@ -814,7 +815,62 @@ function runCredentialAction(
   }
 }
 
-// openCredentialMenu offers copy actions and shows fill actions only for the active page's matches.
+// setButtonShortcut exposes a toolbar or row shortcut without changing its accessible name.
+function setButtonShortcut(button: HTMLButtonElement, shortcut: string): void {
+  button.title += ` (${shortcut})`;
+  button.setAttribute("aria-keyshortcuts", shortcut);
+}
+
+// appendShortcut keeps the visible hint out of the menu item's accessible name.
+function appendShortcut(button: HTMLButtonElement, shortcut: string): void {
+  const hint = document.createElement("span");
+  hint.className = "credential-shortcut";
+  hint.setAttribute("aria-hidden", "true");
+  hint.textContent = shortcut;
+  button.setAttribute("aria-keyshortcuts", shortcut);
+  button.append(hint);
+}
+
+// addWebsiteOrigin limits both entry points to an unmatched, captured HTTPS origin.
+function addWebsiteOrigin(login: LoginSummary): string | undefined {
+  if (authorizedViewActive && pageTarget && !login.matches_origin)
+    return pageOrigin;
+}
+
+// runLoginAction restores row focus before Paw can take foreground focus.
+function runLoginAction(
+  login: LoginSummary,
+  action: "view" | "addWebsite",
+  event: MouseEvent | KeyboardEvent,
+): void {
+  if (!authorizedViewActive || vaultTrigger.disabled) return;
+  const params = {
+    vault_id: login.vault_id,
+    item_id: login.item_id,
+  };
+  let request: NavigationRequest;
+  if (action === "addWebsite") {
+    const url = addWebsiteOrigin(login);
+    if (!url) return;
+    request = {
+      action: "login.add_website",
+      params: {
+        ...params,
+        url,
+      },
+    };
+  } else {
+    request = {
+      action: "login.view",
+      params,
+    };
+  }
+  if (event instanceof KeyboardEvent) event.preventDefault();
+  closeMenu();
+  void navigate(request);
+}
+
+// openCredentialMenu offers field actions and navigation for the selected login.
 function openCredentialMenu(
   login: LoginSummary,
   trigger: HTMLButtonElement,
@@ -826,16 +882,10 @@ function openCredentialMenu(
   ] as const) {
     for (const field of CREDENTIAL_FIELDS) {
       if (!credentialActionAvailable(login, action, field)) continue;
-      const shortcut = credentialShortcutLabel(action, field, mac);
-      const hint = document.createElement("span");
-      hint.className = "credential-shortcut";
-      hint.setAttribute("aria-hidden", "true");
-      hint.textContent = shortcut;
       const button = document.createElement("button");
       button.type = "button";
       button.tabIndex = -1;
       button.setAttribute("role", "menuitem");
-      button.setAttribute("aria-keyshortcuts", shortcut);
       button.append(
         createThemedIcon(
           field === "username"
@@ -845,8 +895,8 @@ function openCredentialMenu(
               : "otp",
         ),
         `${action} ${field === "totp" ? "OTP" : field}`,
-        hint,
       );
+      appendShortcut(button, credentialShortcutLabel(action, field, mac));
       // activate runs the chosen credential action and closes the menu.
       function activate(event: MouseEvent) {
         runCredentialAction(login, action, field, event);
@@ -861,38 +911,23 @@ function openCredentialMenu(
   view.tabIndex = -1;
   view.setAttribute("role", "menuitem");
   view.append(createThemedIcon("paw"), "View in Paw");
-  // viewLogin restores focus to the row before Paw can take foreground focus.
-  function viewLogin(): void {
-    closeMenu();
-    void navigate({
-      action: "login.view",
-      params: {
-        vault_id: login.vault_id,
-        item_id: login.item_id,
-      },
-    });
+  appendShortcut(view, actionShortcutLabel("view", mac));
+  // viewLogin opens the login associated with this menu.
+  function viewLogin(event: MouseEvent): void {
+    runLoginAction(login, "view", event);
   }
   view.addEventListener("click", viewLogin);
   menu.append(document.createElement("hr"), view);
-  const origin = pageOrigin;
-  if (authorizedViewActive && pageTarget && origin && !login.matches_origin) {
+  if (addWebsiteOrigin(login)) {
     const add = document.createElement("button");
     add.type = "button";
     add.tabIndex = -1;
     add.setAttribute("role", "menuitem");
     add.append(createThemedIcon("globe"), "Add website");
-    // addWebsite binds the selected login to the origin shown at popup open.
-    function addWebsite(): void {
-      closeMenu();
-      if (!origin) return;
-      void navigate({
-        action: "login.add_website",
-        params: {
-          vault_id: login.vault_id,
-          item_id: login.item_id,
-          url: origin,
-        },
-      });
+    appendShortcut(add, actionShortcutLabel("addWebsite", mac));
+    // addWebsite associates the captured origin with this menu's login.
+    function addWebsite(event: MouseEvent): void {
+      runLoginAction(login, "addWebsite", event);
     }
     add.addEventListener("click", addWebsite);
     menu.append(add);
@@ -1112,12 +1147,15 @@ function createLoginRow(
   if (websites.length > 0) {
     const [website] = websites;
     if (websites.length === 1 && website !== undefined) {
-      row.append(createWebsiteButton(website, login.title, false));
+      const button = createWebsiteButton(website, login.title, false);
+      setButtonShortcut(button, actionShortcutLabel("website", mac));
+      row.append(button);
     } else {
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "website-action";
       toggle.title = "Choose website";
+      setButtonShortcut(toggle, actionShortcutLabel("website", mac));
       toggle.setAttribute("aria-label", `Open websites for ${login.title}`);
       toggle.setAttribute("aria-expanded", "false");
       toggle.append(createThemedIcon("external-link"));
@@ -1144,6 +1182,12 @@ function handleShortcut(event: KeyboardEvent): void {
   const shortcut = popupShortcut(event, mac);
   const focus = document.activeElement;
   if (!shortcut || !focus || !authorizedViewActive) return;
+  if (shortcut === "newLogin") {
+    if (newLogin.hidden || newLogin.disabled) return;
+    event.preventDefault();
+    newLogin.click();
+    return;
+  }
 
   const row = (menuTrigger ?? focus).closest(".login-row");
   if (shortcut === "ArrowUp" || shortcut === "ArrowDown") {
@@ -1179,6 +1223,10 @@ function handleShortcut(event: KeyboardEvent): void {
     return;
   const login = row && results.contains(row) ? rowLogins.get(row) : undefined;
   if (!row || !login) return;
+  if (shortcut === "view" || shortcut === "addWebsite") {
+    runLoginAction(login, shortcut, event);
+    return;
+  }
   if (shortcut === "website") {
     const website = row.querySelector<HTMLButtonElement>(
       ":scope > .website-action",
@@ -1466,6 +1514,7 @@ function unlockOnlyVault(): void {
 
 vaultTrigger.addEventListener("click", openVaultMenu);
 newLogin.append(createThemedIcon("plus"));
+setButtonShortcut(newLogin, actionShortcutLabel("newLogin", mac));
 newLogin.addEventListener("click", requestNewLogin);
 newLogin.addEventListener("keydown", requestNewLogin);
 vaultTrigger.addEventListener("keydown", openVaultMenu);

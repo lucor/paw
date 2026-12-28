@@ -741,7 +741,7 @@ test("the real Paw GUI authorizes and denies the loaded extension", async functi
       "Copy usernameAlt+U",
       "Copy passwordAlt+P",
       "Copy OTPAlt+O",
-      "View in Paw",
+      "View in PawAlt+V",
     ]);
     await expect(menu.getByRole("separator")).toHaveCount(1);
     for (const [index, icon] of [
@@ -986,14 +986,14 @@ test("the real Paw GUI authorizes and denies the loaded extension", async functi
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Copy usernameAlt+U",
       "Copy passwordAlt+P",
-      "View in Paw",
-      "Add website",
+      "View in PawAlt+V",
+      "Add websiteAlt+A",
     ]);
     await expect(menu.getByRole("separator")).toHaveCount(1);
     const addWebsite = menu.getByRole("menuitem", {
       name: "Add website",
     });
-    await expect(addWebsite).not.toHaveAttribute("aria-keyshortcuts");
+    await expect(addWebsite).toHaveAttribute("aria-keyshortcuts", "Alt+A");
     for (const theme of [
       "light",
       "dark",
