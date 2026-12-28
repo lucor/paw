@@ -35,6 +35,7 @@ type cloneCreateOptions struct {
 	PasswordEstimatorDisabled bool
 }
 
+// newCloneCreateView builds the review form for a local copy of a remote vault.
 func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 	view := &cloneCreateView{
 		back:     widget.NewButtonWithIcon("", icons.Back, options.Back),
@@ -61,21 +62,6 @@ func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 		}
 		return nil
 	}
-	updateSubmit := func() {
-		if strings.TrimSpace(view.name.Text) == "" || view.password.Entry.Text == "" || view.confirm.Text == "" || view.confirm.Text != view.password.Entry.Text {
-			view.create.Disable()
-			return
-		}
-		view.create.Enable()
-	}
-	showError := func(err error) {
-		if err == nil {
-			view.error.Hide()
-			return
-		}
-		view.error.SetText(err.Error())
-		view.error.Show()
-	}
 	view.create = widget.NewButton("Clone vault", func() {
 		if strings.TrimSpace(view.name.Text) == "" {
 			return
@@ -91,7 +77,7 @@ func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 		}
 		view.SetBusy(true)
 		if err := options.Create(strings.TrimSpace(view.name.Text), view.password.Entry.Text); err != nil {
-			showError(err)
+			view.SetError(err)
 			view.SetBusy(false)
 		}
 	})
@@ -108,10 +94,10 @@ func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 		if view.confirm.Text != "" {
 			view.confirm.Validate()
 		}
-		updateSubmit()
+		view.updateSubmit()
 	}
-	view.name.OnChanged = func(string) { updateSubmit() }
-	view.confirm.OnChanged = func(string) { updateSubmit() }
+	view.name.OnChanged = func(string) { view.updateSubmit() }
+	view.confirm.OnChanged = func(string) { view.updateSubmit() }
 	form = widget.NewForm(
 		widget.NewFormItem("Vault name", view.name),
 		widget.NewFormItem("Master password", view.password),
@@ -142,6 +128,7 @@ func newCloneCreateView(options cloneCreateOptions) *cloneCreateView {
 	return view
 }
 
+// SetBusy locks the form during creation and restores it for a retry.
 func (v *cloneCreateView) SetBusy(busy bool) {
 	if busy {
 		v.create.SetText("Creating vault…")
@@ -157,7 +144,13 @@ func (v *cloneCreateView) SetBusy(busy bool) {
 	v.name.Enable()
 	v.password.Entry.Enable()
 	v.confirm.Enable()
-	if strings.TrimSpace(v.name.Text) != "" && v.password.Entry.Text != "" && v.confirm.Text == v.password.Entry.Text {
+	v.updateSubmit()
+}
+
+// updateSubmit enables cloning only when the form is editable and complete.
+func (v *cloneCreateView) updateSubmit() {
+	password := v.password.Entry.Text
+	if !v.name.Disabled() && strings.TrimSpace(v.name.Text) != "" && password != "" && v.confirm.Text == password {
 		v.create.Enable()
 	} else {
 		v.create.Disable()

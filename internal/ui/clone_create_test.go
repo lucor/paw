@@ -10,15 +10,16 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
+	fynetest "fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	pawsync "go.lucor.dev/paw/internal/sync"
 )
 
+// TestCloneCreateViewRequiresMatchingLocalPassword checks readiness and submitted values.
 func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
-	testApp := test.NewApp()
+	testApp := fynetest.NewApp()
 	t.Cleanup(testApp.Quit)
 	var name, password, defaultName string
 	var labels []string
@@ -27,8 +28,10 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 		view = newCloneCreateView(cloneCreateOptions{
 			DeviceName: "phoenix.localdomain",
 			Vault: pawsync.VaultReference{
-				Name:  "Work vault",
-				Items: 5, Collections: 3, Attachments: 1,
+				Name:        "Work vault",
+				Items:       5,
+				Collections: 3,
+				Attachments: 1,
 			},
 			Back: func() {},
 			Create: func(gotName, gotPassword string) error {
@@ -38,19 +41,35 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 			},
 		})
 		defaultName = view.name.Text
+		require.True(t, view.create.Disabled())
+		require.EqualError(t, view.password.Entry.Validate(), "master password is required")
 		view.password.Entry.SetText("local secret")
 		require.True(t, view.password.strength.Visible())
+		require.True(t, view.create.Disabled())
+		require.EqualError(t, view.confirm.Validate(), "password confirmation is required")
 		view.confirm.SetText("different secret")
-		view.confirm.Validate()
+		require.EqualError(t, view.confirm.Validate(), "passwords do not match")
 		require.True(t, view.create.Disabled())
 		view.confirm.SetText("local secret")
 		require.False(t, view.create.Disabled())
-		for _, object := range test.LaidOutObjects(view.view) {
+		view.password.Entry.SetText("")
+		require.True(t, view.create.Disabled())
+		view.password.Entry.SetText(" local secret ")
+		require.True(t, view.create.Disabled())
+		view.confirm.SetText(" local secret ")
+		require.False(t, view.create.Disabled())
+		view.name.SetText("")
+		require.True(t, view.create.Disabled())
+		view.name.SetText("   ")
+		require.True(t, view.create.Disabled())
+		view.name.SetText("  Work vault  ")
+		require.False(t, view.create.Disabled())
+		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok {
 				labels = append(labels, label.Text)
 			}
 		}
-		test.Tap(view.create)
+		fynetest.Tap(view.create)
 	})
 	require.Contains(t, labels, "Review vault")
 	require.Contains(t, labels, "Clone from phoenix")
@@ -62,7 +81,7 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 	require.NotContains(t, labels, "3 collections")
 	require.Equal(t, "Work vault", defaultName)
 	require.Equal(t, "Work vault", name)
-	require.Equal(t, "local secret", password)
+	require.Equal(t, " local secret ", password)
 	var singularAndPluralCounts bool
 	fyne.DoAndWait(func() {
 		view := newCloneCreateView(cloneCreateOptions{
@@ -73,7 +92,7 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 			},
 			Back: func() {},
 		})
-		for _, object := range test.LaidOutObjects(view.view) {
+		for _, object := range fynetest.LaidOutObjects(view.view) {
 			if label, ok := object.(*widget.Label); ok && label.Text == "1 item · 3 attachments" {
 				singularAndPluralCounts = true
 			}
@@ -82,8 +101,9 @@ func TestCloneCreateViewRequiresMatchingLocalPassword(t *testing.T) {
 	require.True(t, singularAndPluralCounts)
 }
 
+// TestCloneCreateViewFitsNarrowWindowWithLongDeviceName checks layout in both themes.
 func TestCloneCreateViewFitsNarrowWindowWithLongDeviceName(t *testing.T) {
-	app := test.NewTempApp(t)
+	app := fynetest.NewTempApp(t)
 	window := app.NewWindow("Review vault")
 	t.Cleanup(window.Close)
 	view := newCloneCreateView(cloneCreateOptions{
@@ -105,7 +125,7 @@ func TestCloneCreateViewFitsNarrowWindowWithLongDeviceName(t *testing.T) {
 		app.Settings().SetTheme(variantTheme{Theme: theme.DefaultTheme(), variant: variant})
 		fyne.DoAndWait(func() {
 			var summary *widget.Label
-			for _, object := range test.LaidOutObjects(view.view) {
+			for _, object := range fynetest.LaidOutObjects(view.view) {
 				if label, ok := object.(*widget.Label); ok && strings.HasPrefix(label.Text, "Clone from ") {
 					summary = label
 				}
@@ -124,10 +144,12 @@ func TestCloneCreateViewFitsNarrowWindowWithLongDeviceName(t *testing.T) {
 	}
 }
 
+// TestCloneCreateViewShowsCreationError checks recovery and a successful retry.
 func TestCloneCreateViewShowsCreationError(t *testing.T) {
-	app := test.NewApp()
+	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 	var message string
+	var attempts int
 	fyne.DoAndWait(func() {
 		view := newCloneCreateView(cloneCreateOptions{
 			DeviceName: "phoenix",
@@ -136,13 +158,41 @@ func TestCloneCreateViewShowsCreationError(t *testing.T) {
 			},
 			Back: func() {},
 			Create: func(string, string) error {
-				return errors.New("storage failed")
+				attempts++
+				if attempts == 1 {
+					return errors.New("storage failed")
+				}
+				return nil
 			},
 		})
 		view.password.Entry.SetText("local secret")
 		view.confirm.SetText("local secret")
-		test.Tap(view.create)
+		fynetest.Tap(view.create)
 		message = view.error.Text
+		require.True(t, view.error.Visible())
+		require.Equal(t, "Clone vault", view.create.Text)
+		require.False(t, view.back.Disabled())
+		require.False(t, view.name.Disabled())
+		require.False(t, view.password.Entry.Disabled())
+		require.False(t, view.confirm.Disabled())
+		require.False(t, view.create.Disabled())
+		fynetest.Tap(view.create)
+		require.Equal(t, "Creating vault…", view.create.Text)
+		require.True(t, view.back.Disabled())
+		require.True(t, view.name.Disabled())
+		require.True(t, view.password.Entry.Disabled())
+		require.True(t, view.confirm.Disabled())
+		require.True(t, view.create.Disabled())
+
+		// Programmatic edits still trigger change handlers on disabled entries.
+		view.name.SetText("Personal")
+		require.True(t, view.create.Disabled())
+		view.confirm.SetText("different")
+		view.SetBusy(false)
+		require.True(t, view.create.Disabled())
+		view.password.Entry.SetText("different")
+		require.False(t, view.create.Disabled())
 	})
 	require.Equal(t, "storage failed", message)
+	require.Equal(t, 2, attempts)
 }
