@@ -1834,13 +1834,3 @@ func (a *app) loadSyncConnectionLink(run *syncConnectRun, loaded func(string)) {
 		})
 	}()
 }
-
-func newSyncQRCodeView(link string, qrImage fyne.CanvasObject, back func()) fyne.CanvasObject {
-	backButton := widget.NewButtonWithIcon("", icons.Back, back)
-	backButton.Importance = widget.LowImportance
-	header := newPageHeader(backButton, newText("Connection QR code", titleStyle), nil)
-	linkText := newText(link, captionStyle)
-	linkText.Wrapping = fyne.TextWrapBreak
-	content := container.NewVBox(container.NewCenter(qrImage), linkText)
-	return newSecondaryPage(header, nil, container.NewVScroll(content))
-}

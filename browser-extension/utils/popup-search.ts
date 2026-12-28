@@ -253,11 +253,6 @@ export function searchStatusMessage(
   }
   if (pageOrigin && !query && !selectedVault) {
     const { matches, mayBeIncomplete } = originMatches(result);
-    console.debug(
-      "[Paw Fill] popup_matches_incomplete",
-      matches.length,
-      mayBeIncomplete,
-    );
     if (matches.length >= 2) return "Multiple logins found. Choose one.";
     return matches.length === 0 && !mayBeIncomplete
       ? "No available login for this website."

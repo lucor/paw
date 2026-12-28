@@ -10,12 +10,6 @@ import {
   parseAutocomplete,
 } from "./form-detection.ts";
 
-// failed records only fixed validation codes on the short-circuited failure path.
-function failed(code: string): false {
-  console.debug("[Paw Fill]", code);
-  return false;
-}
-
 // FillContext binds validation to the document captured before the start message.
 export type FillContext = {
   originalDocument: Document;
@@ -104,17 +98,16 @@ export function isCurrentDocument({
   expires,
 }: FillContext) {
   return (
-    (!signal.aborted || failed("aborted")) &&
-    (Date.now() < expires || failed("expired")) &&
-    (window === window.top || failed("subframe")) &&
-    (document === originalDocument || failed("document_changed")) &&
-    (originalDocument.defaultView === window || failed("window_changed")) &&
-    (originalDocument.visibilityState === "visible" ||
-      failed("document_hidden")) &&
-    (location.href === url || failed("url_changed")) &&
-    (location.protocol === "https:" || failed("not_https")) &&
-    (location.origin === origin || failed("location_origin")) &&
-    (window.origin === origin || failed("window_origin"))
+    !signal.aborted &&
+    Date.now() < expires &&
+    window === window.top &&
+    document === originalDocument &&
+    originalDocument.defaultView === window &&
+    originalDocument.visibilityState === "visible" &&
+    location.href === url &&
+    location.protocol === "https:" &&
+    location.origin === origin &&
+    window.origin === origin
   );
 }
 
@@ -127,11 +120,7 @@ export function prepareFill(
   context: FillContext,
   login: LoginForm,
 ): FillPlan | undefined {
-  if (
-    !isCurrentDocument(context) ||
-    (login.form?.isConnected === false && !failed("form_detached"))
-  )
-    return;
+  if (!isCurrentDocument(context) || login.form?.isConnected === false) return;
   const destinations = submissionDestinations(context, login.form);
   if (!destinations) return;
   const targets: FillTarget[] = [];
@@ -145,22 +134,15 @@ export function prepareFill(
     const input = login[field];
     if (!input) continue;
     const hint = parseAutocomplete(input);
-    if (!hint) {
-      console.debug("[Paw Fill] invalid_hint");
-      return;
-    }
-    if (section !== undefined && section !== hint.section) {
-      console.debug("[Paw Fill] mixed_sections");
-      return;
-    }
+    if (!hint) return;
+    if (section !== undefined && section !== hint.section) return;
     section = hint.section;
     const value = input.value;
     const mode = field === "username" && value ? "validate" : "write";
     if (!isEligible(context.originalDocument, input, mode)) return;
     const target = recordTarget(field, input);
     if (value) {
-      if (field !== "username" && !failed("already_populated")) return;
-      console.debug("[Paw Fill] retain_username");
+      if (field !== "username") return;
       populatedUsername = {
         ...target,
         value,
@@ -169,11 +151,7 @@ export function prepareFill(
       targets.push(target);
     }
   }
-  if (
-    (!targets.length && !failed("no_writes")) ||
-    !hasSafeMethods(context, login.form, targets)
-  )
-    return;
+  if (!targets.length || !hasSafeMethods(context, login.form, targets)) return;
   return {
     context,
     login,
@@ -190,20 +168,15 @@ export function prepareFocusedFill(
 ): FocusedFillPlan | undefined {
   const { originalDocument } = context;
   const input = originalDocument.activeElement;
-  if (!(input instanceof HTMLInputElement)) {
-    console.debug("[Paw Fill] focus_not_input");
-    return;
-  }
+  if (!(input instanceof HTMLInputElement)) return;
   if (
-    (input.getRootNode() !== originalDocument && !failed("focus_wrong_root")) ||
-    (!focusedInputTypes[field].includes(input.type) &&
-      !failed("focus_wrong_type")) ||
-    (input.value && !failed("focus_populated")) ||
+    input.getRootNode() !== originalDocument ||
+    !focusedInputTypes[field].includes(input.type) ||
+    input.value ||
     !isEligible(originalDocument, input)
   )
     return;
   const form = input.form;
-  console.debug("[Paw Fill] focused_form", !!form);
   const destinations = submissionDestinations(context, form);
   const targets: FocusedFillPlan["targets"] = [
     recordTarget(field, input),
@@ -243,15 +216,14 @@ function isEligible(
   mode: "write" | "validate" = "write",
 ) {
   return (
-    (input.isConnected || failed("detached")) &&
-    (input.ownerDocument === originalDocument || failed("owner_document")) &&
+    input.isConnected &&
+    input.ownerDocument === originalDocument &&
     (mode === "validate" ||
-      ((!input.matches(":disabled") || failed("disabled")) &&
-        (!input.readOnly || failed("readonly")) &&
-        (!input.closest(concealedSelector) || failed("concealed")) &&
-        (isRendered(input) || failed("not_rendered")) &&
-        (intersectsViewport(input.getBoundingClientRect()) ||
-          failed("outside_viewport"))))
+      (!input.matches(":disabled") &&
+        !input.readOnly &&
+        !input.closest(concealedSelector) &&
+        isRendered(input) &&
+        intersectsViewport(input.getBoundingClientRect())))
   );
 }
 
@@ -291,7 +263,7 @@ function submissionDestinations(
   }
   for (const destination of urls) {
     const parsed = new URL(destination);
-    if (parsed.protocol !== "https:" && !failed("unsafe_destination")) return;
+    if (parsed.protocol !== "https:") return;
   }
   return urls;
 }
@@ -309,7 +281,7 @@ function hasSafeMethods(
 
   // Named form controls can shadow form properties and methods.
   if (!isSafeMethod(Element.prototype.getAttribute.call(form, "method")))
-    return failed("unsafe_method");
+    return false;
   const submitters = originalDocument.querySelectorAll<
     HTMLInputElement | HTMLButtonElement
   >("input[formmethod],button[formmethod]");
@@ -319,7 +291,7 @@ function hasSafeMethods(
       (button.type === "submit" || button.type === "image") &&
       !isSafeMethod(button.getAttribute("formmethod"))
     )
-      return failed("unsafe_override");
+      return false;
   }
   return true;
 }
@@ -344,19 +316,16 @@ export function validateLoginForm(
   written = 0,
 ) {
   const { context, login, populatedUsername } = plan;
-  if (
-    !isCurrentDocument(context) ||
-    (login.form?.isConnected === false && !failed("form_detached"))
-  )
+  if (!isCurrentDocument(context) || login.form?.isConnected === false)
     return false;
   const live = detectLoginForm(context.originalDocument);
   if (
     !live ||
-    (live.form !== login.form && !failed("form_identity")) ||
-    (live.username !== login.username && !failed("username_identity")) ||
-    (live.password !== login.password && !failed("password_identity")) ||
-    (live.totp !== login.totp && !failed("totp_identity")) ||
-    (live.submit !== login.submit && !failed("submit_identity"))
+    live.form !== login.form ||
+    live.username !== login.username ||
+    live.password !== login.password ||
+    live.totp !== login.totp ||
+    live.submit !== login.submit
   )
     return false;
   if (
@@ -369,26 +338,8 @@ export function validateLoginForm(
     if (!isUnchangedTarget(context, populatedUsername, login.form, "validate"))
       return false;
     const retained = populatedUsername.value;
-    if (populatedUsername.input.value !== retained)
-      return failed("username_changed");
-    if (credentials && credentials.username !== retained) {
-      const username = credentials.username;
-      console.debug(
-        "[Paw Fill]",
-        "username_mismatch",
-        "same_length",
-        username?.length === retained.length,
-        "case_insensitive_match",
-        username?.toLowerCase() === retained.toLowerCase(),
-        "trimmed_match",
-        username?.trim() === retained.trim(),
-        "trimmed_case_insensitive_match",
-        username?.trim().toLowerCase() === retained.trim().toLowerCase(),
-        "nfc_match",
-        username?.normalize("NFC") === retained.normalize("NFC"),
-      );
-      return false;
-    }
+    if (populatedUsername.input.value !== retained) return false;
+    if (credentials && credentials.username !== retained) return false;
   }
 
   for (const [index, target] of plan.targets.entries()) {
@@ -398,7 +349,7 @@ export function validateLoginForm(
     if (credentials && !canWriteValue(target, value)) return false;
     // Earlier writes must survive page handlers. Later fields must still be empty.
     const expected = index < written ? value : "";
-    if (target.input.value !== expected) return failed("value_changed");
+    if (target.input.value !== expected) return false;
   }
   return true;
 }
@@ -420,19 +371,15 @@ export function validateFocusedFill(
   return (
     isCurrentDocument(context) &&
     isUnchangedTarget(context, target, form) &&
-    (input.getRootNode() === context.originalDocument ||
-      failed("root_changed")) &&
-    (context.originalDocument.activeElement === input ||
-      failed("focus_changed")) &&
+    input.getRootNode() === context.originalDocument &&
+    context.originalDocument.activeElement === input &&
     focusedConstraints.every(
-      (name, index) =>
-        input.getAttribute(name) === plan.constraints[index] ||
-        failed("constraint_changed"),
+      (name, index) => input.getAttribute(name) === plan.constraints[index],
     ) &&
     hasUnchangedDestinations(context, form, plan.destinations) &&
     hasSafeMethods(context, form, plan.targets) &&
     (!credentials || canWriteValue(target, value)) &&
-    (input.value === (written ? value : "") || failed("focused_value_changed"))
+    input.value === (written ? value : "")
   );
 }
 
@@ -445,11 +392,8 @@ function hasUnchangedDestinations(
   const destinations = submissionDestinations(context, form);
   return (
     destinations !== undefined &&
-    (destinations.length === original.length || failed("destination_count")) &&
-    destinations.every(
-      (destination, index) =>
-        destination === original[index] || failed("destination_changed"),
-    )
+    destinations.length === original.length &&
+    destinations.every((destination, index) => destination === original[index])
   );
 }
 
@@ -466,11 +410,10 @@ function isUnchangedTarget(
 ) {
   const { input } = target;
   return (
-    (input.form === form || failed("form_changed")) &&
-    (input.type === target.type || failed("type_changed")) &&
-    (input.getAttribute("autocomplete") === target.autocomplete ||
-      failed("autocomplete_changed")) &&
-    (input.maxLength === target.maxLength || failed("maxlength_changed")) &&
+    input.form === form &&
+    input.type === target.type &&
+    input.getAttribute("autocomplete") === target.autocomplete &&
+    input.maxLength === target.maxLength &&
     isEligible(context.originalDocument, input, mode)
   );
 }
@@ -480,15 +423,9 @@ function isUnchangedTarget(
  * This helps avoid filling only some fields. The value is checked again after the write.
  */
 function canWriteValue(target: FillTarget, value: string | undefined) {
-  if (typeof value !== "string" || !value) return failed("missing_credential");
-  if (/[\r\n]/.test(value)) return failed("line_break");
-  if (target.type === "email" && value.trim() !== value)
-    return failed("email_format");
-  if (target.type === "number" && !/^\d+$/.test(value))
-    return failed("number_format");
-  return (
-    target.maxLength < 0 ||
-    value.length <= target.maxLength ||
-    failed("too_long")
-  );
+  if (typeof value !== "string" || !value) return false;
+  if (/[\r\n]/.test(value)) return false;
+  if (target.type === "email" && value.trim() !== value) return false;
+  if (target.type === "number" && !/^\d+$/.test(value)) return false;
+  return target.maxLength < 0 || value.length <= target.maxLength;
 }

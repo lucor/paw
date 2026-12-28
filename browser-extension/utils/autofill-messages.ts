@@ -110,78 +110,16 @@ export function isTargetDocument(
   origin: string,
 ): boolean {
   const { tab } = sender;
-  const checks = {
-    frame_match: sender.frameId === 0,
-    tab_id_match: tab?.id === target.tabId,
-    tab_active: Boolean(tab?.active),
-    window_id_match: tab?.windowId === target.windowId,
-    tab_url_match: tab?.url === target.url,
-    origin_match: sender.origin === origin,
-    document_lifecycle_valid:
-      sender.documentLifecycle === undefined ||
+  return [
+    sender.frameId === 0,
+    tab?.id === target.tabId,
+    Boolean(tab?.active),
+    tab?.windowId === target.windowId,
+    tab?.url === target.url,
+    sender.origin === origin,
+    sender.documentLifecycle === undefined ||
       sender.documentLifecycle === "active",
-  };
-  const valid = Object.values(checks).every(Boolean);
-  const senderURLMatch = sender.url === target.url;
-  if (!valid || !senderURLMatch) {
-    console.debug(
-      valid ? "[Paw Fill] sender_url_info" : "[Paw Fill] sender_mismatch",
-      {
-        ...checks,
-        sender_url_match: senderURLMatch,
-        ...(!senderURLMatch
-          ? {
-              urls: compareSenderURLs(target.url, sender.url, tab?.url),
-            }
-          : {}),
-      },
-    );
-  }
-  return valid;
-}
-
-// compareSenderURLs compares original components but returns only redacted summaries and flags.
-function compareSenderURLs(
-  targetURL: string,
-  senderURL?: string,
-  tabURL?: string,
-) {
-  // parse excludes opaque URLs whose pathname can contain arbitrary page data.
-  function parse(value?: string) {
-    if (!value) return null;
-    try {
-      const url = new URL(value);
-      return url.protocol === "https:" || url.protocol === "http:" ? url : null;
-    } catch {
-      return null;
-    }
-  }
-
-  // summary omits user information, query values and fragment contents.
-  function summary(url: URL | null) {
-    if (!url) return null;
-    return {
-      origin: url.origin,
-      pathname: url.pathname,
-      query_names: Array.from(url.searchParams.keys()),
-      has_fragment: url.href.includes("#"),
-    };
-  }
-
-  const target = parse(targetURL);
-  const sender = parse(senderURL);
-  return {
-    target: summary(target),
-    sender: summary(sender),
-    tab: summary(parse(tabURL)),
-    matches: target &&
-      sender && {
-        origin: target.origin === sender.origin,
-        pathname: target.pathname === sender.pathname,
-        search: target.search === sender.search,
-        hash: target.hash === sender.hash,
-      },
-  };
+  ].every(Boolean);
 }
 
 /**

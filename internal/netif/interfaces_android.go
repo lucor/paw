@@ -26,46 +26,6 @@ type Info struct {
 	Addrs []net.Addr
 }
 
-// Interfaces returns the network interfaces visible to the current process.
-func Interfaces() ([]net.Interface, error) {
-	snap, err := Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	result := make([]net.Interface, 0, len(snap))
-	for _, s := range snap {
-		result = append(result, s.Interface)
-	}
-	return result, nil
-}
-
-// InterfaceAddrs returns the IP addresses assigned to visible interfaces.
-func InterfaceAddrs() ([]net.Addr, error) {
-	snap, err := Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	var result []net.Addr
-	for _, s := range snap {
-		result = append(result, s.Addrs...)
-	}
-	return result, nil
-}
-
-// Addrs returns the IP addresses assigned to ifi, matched by interface index.
-func Addrs(ifi net.Interface) ([]net.Addr, error) {
-	snap, err := Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	for _, s := range snap {
-		if s.Interface.Index == ifi.Index {
-			return append([]net.Addr(nil), s.Addrs...), nil
-		}
-	}
-	return nil, fmt.Errorf("interface index %d not found", ifi.Index)
-}
-
 // Snapshot returns interfaces and their assigned IP addresses from one enumeration.
 func Snapshot() ([]Info, error) {
 	messages, err := getAddrMessages()

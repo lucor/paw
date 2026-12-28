@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { CredentialField, CredentialResult } from "./browser-protocol.ts";
 import { fillFields } from "./field-filling.ts";
 import { detectLoginForm } from "./form-detection.ts";
@@ -188,47 +188,6 @@ async function expectRequest(controls: Field[], ...fields: CredentialField[]) {
   ]);
   expect(outcome.result).toBe(true);
 }
-
-test("fill diagnostics report fixed codes and roles without credential values", async () => {
-  const debug = spyOn(console, "debug").mockImplementation(() => {});
-  try {
-    await expectRequest(
-      [
-        current,
-      ],
-      "password",
-    );
-    await fill(
-      [
-        {
-          ...current,
-          maxLength: 1,
-        },
-      ],
-      credentials,
-    );
-    expect(debug.mock.calls).toEqual([
-      [
-        "[Paw Fill] before_write_valid",
-        true,
-      ],
-      [
-        "[Paw Fill] write",
-        "password",
-      ],
-      [
-        "[Paw Fill] write_ok",
-        "password",
-      ],
-      [
-        "[Paw Fill]",
-        "too_long",
-      ],
-    ]);
-  } finally {
-    debug.mockRestore();
-  }
-});
 
 test("concealed passwords without a purpose or with current-password allow a username-only fill", async () => {
   // identifier and auxiliary share the default autocomplete section.
@@ -543,62 +502,42 @@ test("explicit email supplies a username only without primary candidates", async
   }
 });
 
-// checkMismatchDiagnostics verifies that only exact matches can authorize writes.
-test("retained username failures log only fixed labels and booleans", async function checkMismatchDiagnostics() {
-  const debug = spyOn(console, "debug");
-  try {
-    const retained = "café";
-    for (const username of [
-      "CAFÉ",
-      " café ",
-      " CAFÉ ",
-      "cafe\u0301",
-      undefined,
-    ]) {
-      debug.mockClear();
-      const supplied: CredentialResult = {
-        password: credentials.password,
-      };
-      if (username !== undefined) supplied.username = username;
-      const outcome = await fill(
-        [
-          {
-            autocomplete: "username",
-            hidden: true,
-            readOnly: true,
-            value: retained,
-          },
-          current,
-        ],
-        supplied,
-      );
-      expect(outcome.result).toBe(false);
-      expect(outcome.values).toEqual([
-        retained,
-        "",
-      ]);
-      expect(debug.mock.calls).toEqual([
-        [
-          "[Paw Fill] retain_username",
-        ],
-        [
-          "[Paw Fill]",
-          "username_mismatch",
-          "same_length",
-          username === "CAFÉ",
-          "case_insensitive_match",
-          username === "CAFÉ",
-          "trimmed_match",
-          username === " café ",
-          "trimmed_case_insensitive_match",
-          username !== undefined && username !== "cafe\u0301",
-          "nfc_match",
-          username === "cafe\u0301",
-        ],
-      ]);
-    }
-  } finally {
-    debug.mockRestore();
+test("a retained username requires an exact credential match before writing", async () => {
+  const retained = "café";
+  for (const username of [
+    "CAFÉ",
+    " café ",
+    " CAFÉ ",
+    "cafe\u0301",
+    undefined,
+  ]) {
+    const supplied: CredentialResult = {
+      password: credentials.password,
+    };
+    if (username !== undefined) supplied.username = username;
+    const outcome = await fill(
+      [
+        {
+          autocomplete: "username",
+          hidden: true,
+          readOnly: true,
+          value: retained,
+        },
+        current,
+      ],
+      supplied,
+    );
+    expect(outcome.requests).toEqual([
+      [
+        "username",
+        "password",
+      ],
+    ]);
+    expect(outcome.result).toBe(false);
+    expect(outcome.values).toEqual([
+      retained,
+      "",
+    ]);
   }
 });
 

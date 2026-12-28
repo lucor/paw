@@ -23,6 +23,7 @@ import (
 	pawsync "go.lucor.dev/paw/internal/sync"
 	test "go.lucor.dev/paw/internal/test"
 	"golang.org/x/crypto/ssh"
+	"rsc.io/qr"
 )
 
 func TestRefreshSSHAgentIdentitiesUsesCanonicalVaultAndExistingSession(t *testing.T) {
@@ -525,17 +526,47 @@ func TestSyncConnectDevicesMergeByFingerprintAndSortByStatus(t *testing.T) {
 	require.NotEqual(t, fingerprintCaptions[0], fingerprintCaptions[1])
 }
 
-func TestSyncQRCodeViewDisplaysConnectionURI(t *testing.T) {
-	fynetest.NewTempApp(t)
+// TestSyncQRCodeDialog checks that the share action encodes the current link and Done returns to Sync.
+func TestSyncQRCodeDialog(t *testing.T) {
+	application, store := newCodesNavigationApp(t)
+	application.settings = model.NewDefaultSettings()
+	application.vault = test.CreateVault(t, store, "Personal")
+	window := application.win
 	link := "paw://127.0.0.1:61654/sync?fp=7a2a9d534f4b092dcc8e5a53f644508ed498fdd0203f387f717c74f8b63c118d"
-	view := newSyncQRCodeView(link, widget.NewLabel("qr image"), func() {})
-	found := false
-	for _, object := range fynetest.LaidOutObjects(view) {
-		if label, ok := object.(*widget.Label); ok && label.Text == link {
-			found = true
+	code, err := qr.Encode(link, qr.M)
+	require.NoError(t, err)
+
+	var run *syncConnectRun
+	fyne.DoAndWait(func() {
+		application.openSyncConnect(false)
+		run = application.syncRun
+		run.connectionLink = link
+	})
+	defer waitSyncConnectRun(t, run)
+	defer fyne.DoAndWait(application.closeSyncConnect)
+
+	test.TapUI(t, uiIconButton(t, run.view.view, "Show connection QR code"))
+	overlay := test.TopOverlay(t, window)
+	require.Contains(t, test.ObjectText(t, overlay), "Connection QR code")
+	require.Contains(t, test.WindowText(t, window), link)
+	wantPNG := code.PNG()
+	var matched bool
+	fyne.DoAndWait(func() {
+		for _, object := range test.LaidOutObjects(overlay) {
+			image, ok := object.(*canvas.Image)
+			if ok && image.Resource != nil && bytes.Equal(image.Resource.Content(), wantPNG) {
+				matched = true
+				break
+			}
 		}
-	}
-	require.True(t, found)
+	})
+	require.True(t, matched, "dialog should show the QR code for the connection link")
+
+	test.TapUI(t, test.FindButton(t, overlay, "Done"))
+	var remaining fyne.CanvasObject
+	fyne.DoAndWait(func() { remaining = window.Canvas().Overlays().Top() })
+	require.Nil(t, remaining)
+	require.Same(t, run.view.view, test.WindowContent(t, window))
 }
 
 func TestCloneConnectViewUsesCloneHeading(t *testing.T) {

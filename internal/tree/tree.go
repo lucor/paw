@@ -7,8 +7,6 @@ package tree
 import (
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -18,22 +16,12 @@ type Node struct {
 	Child []Node
 }
 
-func Print(node Node) {
-	_ = Fprint(os.Stdout, node)
-}
-
 // Fprint renders a tree to w.
 func Fprint(w io.Writer, node Node) error {
 	if _, err := fmt.Fprintln(w, safeText(node.Value)); err != nil {
 		return err
 	}
 	return print(w, node.Child, "")
-}
-
-func PrintDir(dir string) {
-	node := Node{}
-	dirEntryToNode(dir, &node)
-	Print(node)
 }
 
 func print(w io.Writer, nodes []Node, prefix string) error {
@@ -68,16 +56,4 @@ func safeText(value string) string {
 		safe.WriteRune(r)
 	}
 	return safe.String()
-}
-
-func dirEntryToNode(dir string, tn *Node) {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		node := Node{}
-		node.Value = e.Name()
-		if e.IsDir() {
-			dirEntryToNode(filepath.Join(dir, e.Name()), &node)
-		}
-		tn.Child = append(tn.Child, node)
-	}
 }

@@ -152,7 +152,6 @@ export function createNavigationHandler(
         });
     } catch {
       // A closed window or rejected popup cannot be recovered by retargeting.
-      console.debug("[Paw] navigation_target_unavailable");
     } finally {
       tabs.onActivated.removeListener(onActivated);
       windows.onFocusChanged.removeListener(onFocusChanged);

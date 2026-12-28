@@ -35,12 +35,3 @@ func Snapshot() ([]Info, error) {
 	}
 	return result, nil
 }
-
-// Interfaces returns the network interfaces visible to the current process.
-func Interfaces() ([]net.Interface, error) { return net.Interfaces() }
-
-// InterfaceAddrs returns the IP addresses assigned to visible interfaces.
-func InterfaceAddrs() ([]net.Addr, error) { return net.InterfaceAddrs() }
-
-// Addrs returns the IP addresses assigned to ifi, matched by interface index.
-func Addrs(ifi net.Interface) ([]net.Addr, error) { return ifi.Addrs() }

@@ -23,55 +23,29 @@ export type LoginForm = {
  * external controls associated through the form attribute. A single identifier
  * can supply the username when no primary candidates exist.
  */
-export function detectLoginForm(
-  page: Document,
-  initial = false,
-): LoginForm | undefined {
+export function detectLoginForm(page: Document): LoginForm | undefined {
   const inputs = Array.from(page.getElementsByTagName("input"));
-  const primary = inputs.filter((input) =>
-    isCredentialCandidate(input, initial),
-  );
+  const primary = inputs.filter(isCredentialCandidate);
   const candidates = primary.length
     ? primary
     : inputs.filter(isIdentifierCandidate);
   const first = candidates[0];
-  if (!first) {
-    console.debug("[Paw Fill] no_candidates");
-    return;
-  }
+  if (!first) return;
   const { form } = first;
-  if (initial)
-    console.debug("[Paw Fill] candidates_form", candidates.length, !!form);
 
   const login: LoginForm = {
     form,
   };
   for (const input of candidates) {
-    if (input.form !== form) {
-      console.debug("[Paw Fill] competing_forms");
-      return;
-    }
+    if (input.form !== form) return;
     const field = primary.length ? credentialField(input) : "username";
-    if (!field) {
-      console.debug("[Paw Fill] incompatible_role");
-      return;
-    }
-    if (login[field]) {
-      console.debug("[Paw Fill] duplicate", field);
-      return;
-    }
-    if (initial) console.debug("[Paw Fill] role", field);
+    if (!field) return;
+    if (login[field]) return;
     login[field] = input;
   }
 
-  if (initial && !primary.length) console.debug("[Paw Fill] identifier_only");
   const username = findUsernameField(login, inputs);
-  if (username === false) {
-    console.debug("[Paw Fill] ambiguous_username");
-    return;
-  }
-  if (initial && username && !login.username)
-    console.debug("[Paw Fill] fallback_username");
+  if (username === false) return;
   return {
     ...login,
     username,
@@ -170,7 +144,7 @@ export function isRendered(input: HTMLInputElement) {
  * visibility or combined structural and visual concealment. Other purposes
  * and invalid hints still participate in ambiguity and safety checks.
  */
-function isCredentialCandidate(input: HTMLInputElement, initial: boolean) {
+function isCredentialCandidate(input: HTMLInputElement) {
   if (input.type === "password") {
     const purpose = parseAutocomplete(input)?.purpose;
     if (purpose !== "" && purpose !== "current-password") return true;
@@ -178,13 +152,12 @@ function isCredentialCandidate(input: HTMLInputElement, initial: boolean) {
      * CSS visibility can hide a later step even when the box remains.
      * Opacity alone leaves the password interactive, so keep it for validation.
      */
-    const auxiliary =
-      !input.checkVisibility({
+    return (
+      input.checkVisibility({
         visibilityProperty: true,
-      }) ||
-      (input.closest(concealedSelector) && !isRendered(input));
-    if (initial && auxiliary) console.debug("[Paw Fill] ignored_auxiliary");
-    return !auxiliary;
+      }) &&
+      (!input.closest(concealedSelector) || isRendered(input))
+    );
   }
   const hint = input.getAttribute("autocomplete") ?? "";
   return /(?:^|\s)(?:username|current-password|new-password|one-time-code)(?:\s|$)/i.test(

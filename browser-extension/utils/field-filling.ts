@@ -19,23 +19,14 @@ export function fillFields(
   plan: FillPlan | FocusedFillPlan,
   credentials: CredentialResult,
 ): "filled" | "unsafe" | "partial" | "write_failed" | "cancelled" {
-  const valid = validateFill(plan, credentials, 0);
-  console.debug("[Paw Fill] before_write_valid", valid);
-  if (!valid) return "unsafe";
+  if (!validateFill(plan, credentials, 0)) return "unsafe";
   for (const [index, { input, field }] of plan.targets.entries()) {
     const value = credentials[field];
     // The deadline may have passed while the browser checked the layout.
     if (!isCurrentDocument(plan.context)) return "cancelled";
-    if (!value) {
-      console.debug("[Paw Fill] missing", field);
-      return index === 0 ? "unsafe" : "partial";
-    }
-    console.debug("[Paw Fill] write", field);
+    if (!value) return index === 0 ? "unsafe" : "partial";
     input.value = value;
-    if (input.value !== value) {
-      console.debug("[Paw Fill] write_rejected", field);
-      return "write_failed";
-    }
+    if (input.value !== value) return "write_failed";
 
     // Page code can change fields during an event. Stop if that happens.
     for (const type of [
@@ -49,16 +40,9 @@ export function fillFields(
         }),
       );
       // Only a rejected value is clearly reportable. Validation also covers security checks.
-      if (input.value !== value) {
-        console.debug("[Paw Fill] event_rejected", field, type);
-        return "write_failed";
-      }
-      if (!validateFill(plan, credentials, index + 1)) {
-        console.debug("[Paw Fill] event_invalidated", field, type);
-        return "partial";
-      }
+      if (input.value !== value) return "write_failed";
+      if (!validateFill(plan, credentials, index + 1)) return "partial";
     }
-    console.debug("[Paw Fill] write_ok", field);
   }
   return "filled";
 }
