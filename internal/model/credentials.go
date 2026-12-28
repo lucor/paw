@@ -15,6 +15,16 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 )
 
+// NewTOTP returns a new authenticator with Paw's default settings and no secret.
+func NewTOTP() cxf.TOTP {
+	return cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
+		Digits:    paw.TOTPDigitsDefault,
+		Period:    paw.TOTPIntervalDefault,
+	}
+}
+
 // NormalizeTOTPSecret removes supported formatting characters from a Base32 authenticator secret and converts it to uppercase.
 func NormalizeTOTPSecret(secret string) string {
 	return strings.ToUpper(strings.NewReplacer(

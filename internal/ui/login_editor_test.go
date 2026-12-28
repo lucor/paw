@@ -261,15 +261,20 @@ func TestLoginEditorEquivalentTOTPSecretPreservesMetadata(t *testing.T) {
 	require.Equal(t, original, updated.Credentials[2])
 }
 
+// TestLoginEditorTOTPSettingsUpdatePreservesMetadata checks that only the first authenticator's settings change.
 func TestLoginEditorTOTPSettingsUpdatePreservesMetadata(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
+	second := `{"type":"totp","secret":"MZXW6YTBOI======","algorithm":"sha256","period":45,"digits":8,"future":{"keep":true}}`
+	item.Credentials = append(item.Credentials, jsontext.Value(second))
 	editor := newTestLoginEditor(t, item, false)
 	editor.totpSettings.Algorithm = "sha512"
 	editor.totpSettings.Period = 47
 	editor.totpSettings.Digits = 9
 	updated, err := editor.UpdatedItem()
 	require.NoError(t, err)
+	require.Len(t, updated.Credentials, 4)
+	require.Equal(t, second, string(updated.Credentials[3]))
 	var saved map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(updated.Credentials[2], &saved))
 	require.Contains(t, string(saved["issuer"]), "Example")

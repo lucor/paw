@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,22 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"golang.org/x/crypto/ssh"
 )
+
+// TestNewTOTP verifies that each authenticator starts with independent defaults.
+func TestNewTOTP(t *testing.T) {
+	first := NewTOTP()
+	second := NewTOTP()
+	first.Secret = "OBQXO"
+	first.Digits++
+
+	require.Equal(t, cxf.TOTP{
+		Type:      cxf.CredentialTypeTOTP,
+		Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
+		Digits:    paw.TOTPDigitsDefault,
+		Period:    paw.TOTPIntervalDefault,
+	}, second)
+	require.NotEqual(t, first, second)
+}
 
 func TestValidateTOTP(t *testing.T) {
 	for _, tt := range []struct {

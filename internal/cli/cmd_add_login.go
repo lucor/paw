@@ -159,13 +159,8 @@ func (cmd *AddCmd) addTOTP(item *model.Item) error {
 	if secret == "" {
 		return nil
 	}
-	credential := cxf.TOTP{
-		Type:      cxf.CredentialTypeTOTP,
-		Secret:    model.NormalizeTOTPSecret(secret),
-		Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
-		Period:    uint16(paw.TOTPIntervalDefault),
-		Digits:    uint16(paw.TOTPDigitsDefault),
-	}
+	credential := model.NewTOTP()
+	credential.Secret = model.NormalizeTOTPSecret(secret)
 	if err := configureTOTP(cmd.prompter, &credential); err != nil {
 		return err
 	}
@@ -177,12 +172,7 @@ func (cmd *AddCmd) addTOTP(item *model.Item) error {
 
 // parseAddTOTP accepts a Base32 TOTP secret without echoing it in errors.
 func parseAddTOTP(value string) (cxf.TOTP, error) {
-	credential := cxf.TOTP{
-		Type:      cxf.CredentialTypeTOTP,
-		Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
-		Digits:    paw.TOTPDigitsDefault,
-		Period:    paw.TOTPIntervalDefault,
-	}
+	credential := model.NewTOTP()
 	value = strings.TrimSpace(value)
 	credential.Secret = model.NormalizeTOTPSecret(value)
 	if credential.Secret == "" || credential.Validate() != nil {

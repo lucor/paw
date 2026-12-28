@@ -98,17 +98,13 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 	customDisclosure := newCustomFieldsDisclosure(customFields)
 
 	editor := &LoginEditor{
-		item:           item,
-		basicAuth:      decoded.BasicAuth,
-		basicAuthIndex: decoded.BasicAuthIndex,
-		note:           decoded.Note,
-		noteIndex:      decoded.NoteIndex,
-		totp:           decoded.TOTP,
-		totpIndex:      decoded.TOTPIndex,
-		totpSettings: cxf.TOTP{
-			Type: cxf.CredentialTypeTOTP, Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
-			Period: uint16(paw.TOTPIntervalDefault), Digits: uint16(paw.TOTPDigitsDefault),
-		},
+		item:             item,
+		basicAuth:        decoded.BasicAuth,
+		basicAuthIndex:   decoded.BasicAuthIndex,
+		note:             decoded.Note,
+		noteIndex:        decoded.NoteIndex,
+		totp:             decoded.TOTP,
+		totpIndex:        decoded.TOTPIndex,
 		Title:            widget.NewEntry(),
 		Username:         widget.NewEntry(),
 		Password:         NewPasswordField(options.PasswordEstimatorDisabled),
@@ -152,9 +148,11 @@ func NewLoginEditor(ctx context.Context, item *model.Item, options LoginEditorOp
 	editor.Password.Entry.SetText(password)
 	if decoded.TOTP != nil {
 		editor.TOTPSecret.SetText(decoded.TOTP.Secret)
-		if !options.IsNew {
-			editor.totpSettings = *decoded.TOTP
-		}
+	}
+	if decoded.TOTP != nil && !options.IsNew {
+		editor.totpSettings = *decoded.TOTP
+	} else {
+		editor.totpSettings = model.NewTOTP()
 	}
 	for _, website := range websites {
 		editor.addWebsite(website)

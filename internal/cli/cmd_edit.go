@@ -1153,13 +1153,8 @@ func (cmd *EditCmd) editTOTP(item *model.Item) error {
 		if secret == "" {
 			return nil
 		}
-		totp = cxf.TOTP{
-			Type:      cxf.CredentialTypeTOTP,
-			Secret:    model.NormalizeTOTPSecret(secret),
-			Algorithm: strings.ToLower(string(paw.TOTPHashDefault)),
-			Period:    uint16(paw.TOTPIntervalDefault),
-			Digits:    uint16(paw.TOTPDigitsDefault),
-		}
+		totp = model.NewTOTP()
+		totp.Secret = model.NormalizeTOTPSecret(secret)
 	}
 	if err := configureTOTP(cmd.prompter, &totp); err != nil {
 		return err
