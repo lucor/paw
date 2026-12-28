@@ -1165,13 +1165,13 @@ func (cmd *EditCmd) editTOTP(item *model.Item) error {
 	return item.SetTOTP(credentials.TOTPIndex, totp)
 }
 
-// editTOTPFromStdin replaces or adds an authenticator using one Base32 secret.
+// editTOTPFromStdin adds an authenticator or changes only its secret, retaining stored settings.
 func (cmd *EditCmd) editTOTPFromStdin(item *model.Item) error {
 	secret, err := readAddSecret(cmd.input)
 	if err != nil {
 		return fmt.Errorf("read authenticator from stdin: %w", err)
 	}
-	credential, err := parseAddTOTP(secret)
+	parsed, err := parseAddTOTP(secret)
 	if err != nil {
 		return err
 	}
@@ -1179,9 +1179,13 @@ func (cmd *EditCmd) editTOTPFromStdin(item *model.Item) error {
 	if err != nil {
 		return err
 	}
-	if current.TOTP != nil {
-		credential.Issuer = current.TOTP.Issuer
-		credential.Username = current.TOTP.Username
+	if current.TOTP == nil {
+		return item.SetTOTP(current.TOTPIndex, parsed)
+	}
+	credential := *current.TOTP
+	credential.Secret = parsed.Secret
+	if _, _, err := model.ValidateTOTP(credential); err != nil {
+		return fmt.Errorf("invalid authenticator credential")
 	}
 	return item.SetTOTP(current.TOTPIndex, credential)
 }

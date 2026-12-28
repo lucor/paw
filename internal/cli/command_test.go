@@ -411,6 +411,7 @@ func TestConfigureTOTPUsesSharedLimits(t *testing.T) {
 	}
 }
 
+// TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret verifies persisted settings and secret redaction.
 func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 	for _, testCase := range []struct {
 		name          string
@@ -432,17 +433,18 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 			wantUnknown:   true,
 		},
 		{
-			name:         "equivalent nondefault settings reset and preserve metadata",
-			previous:     `{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha256","period":45,"digits":8,"issuer":"Issuer","username":"alice","future":{"keep":true}}`,
-			input:        "JBSWY3DPEHPK3PXP",
-			wantSecret:   "JBSWY3DPEHPK3PXP",
-			wantMetadata: true,
-			wantUnknown:  true,
+			name:          "equivalent secret preserves exact JSON with nondefault settings",
+			previous:      `{"type":"totp","secret":"JBSWY3DPEHPK3PXP","algorithm":"sha256","period":45,"digits":8,"issuer":"Issuer","username":"alice","future":{"keep":true}}`,
+			input:         "jbsw y3dp-ehpk3pxp",
+			wantSecret:    "JBSWY3DPEHPK3PXP",
+			wantExactJSON: true,
+			wantMetadata:  true,
+			wantUnknown:   true,
 		},
 		{
-			name:       "different secret removes inherited metadata",
+			name:       "different secret retains settings and removes inherited metadata",
 			previous:   `{"type":"totp","secret":"GEZDGNBVGY3TQOJQ","algorithm":"sha256","period":45,"digits":8,"issuer":"Issuer","username":"alice","future":{"keep":true}}`,
-			input:      "JBSWY3DPEHPK3PXP",
+			input:      "jbsw-y3dp ehpk3pxp",
 			wantSecret: "JBSWY3DPEHPK3PXP",
 		},
 	} {
@@ -451,7 +453,8 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 			item, err := model.NewLogin("account", "alice", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)
 			if testCase.previous != "" {
-				item.Credentials = append(item.Credentials, jsontext.Value(testCase.previous))
+				item.Credentials = append(item.Credentials, jsontext.Value(testCase.previous),
+					jsontext.Value(`{"type":"totp","secret":"MZXW6YTBOI======","algorithm":"sha512","period":47,"digits":9,"future":{"keep":true}}`))
 			}
 			require.NoError(t, base.storage.StoreItem(vault, item))
 			vault, err = base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
@@ -460,16 +463,20 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 			require.NoError(t, err)
 			path := storage.FormatVaultID(vault.Accounts[0].ID) + "/login/account"
 			originalCredential := append(jsontext.Value(nil), item.Credentials[0]...)
-			var originalTOTP jsontext.Value
-			if len(item.Credentials) > 1 {
-				originalTOTP = append(jsontext.Value(nil), item.Credentials[1]...)
+			var want cxf.TOTP
+			if testCase.previous == "" {
+				want = model.NewTOTP()
+			} else {
+				require.NoError(t, json.Unmarshal(item.Credentials[1], &want))
 			}
 			out, stderr, err := executeSubcommand(t, []string{"edit", "--session", "active", "--totp-stdin", path}, newEditCommand, base, testCase.input+"\n")
 			require.NoError(t, err)
-			require.NotContains(t, out, testCase.input)
-			require.NotContains(t, stderr, testCase.input)
-			require.NotContains(t, out, testCase.wantSecret)
-			require.NotContains(t, stderr, testCase.wantSecret)
+			for _, secret := range []string{testCase.input, testCase.wantSecret, model.NormalizeTOTPSecret(testCase.input), want.Secret} {
+				if secret != "" {
+					require.NotContains(t, out, secret)
+					require.NotContains(t, stderr, secret)
+				}
+			}
 			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
 			require.NoError(t, err)
 			updated, err := base.storage.LoadItem(loaded, item.ID)
@@ -477,21 +484,19 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 			credentials, err := model.DecodeCredentials(updated.Credentials)
 			require.NoError(t, err)
 			require.Equal(t, testCase.wantSecret, credentials.TOTP.Secret)
-			require.Equal(t, "sha1", credentials.TOTP.Algorithm)
-			require.Equal(t, uint16(paw.TOTPDigitsDefault), credentials.TOTP.Digits)
-			require.Equal(t, uint16(paw.TOTPIntervalDefault), credentials.TOTP.Period)
+			require.Equal(t, want.Algorithm, credentials.TOTP.Algorithm)
+			require.Equal(t, want.Digits, credentials.TOTP.Digits)
+			require.Equal(t, want.Period, credentials.TOTP.Period)
 			require.Equal(t, originalCredential, updated.Credentials[0], "the login credential remains unchanged")
-			count := 0
-			for _, raw := range updated.Credentials {
-				typeName, err := cxf.CredentialTypeOf(raw)
-				require.NoError(t, err)
-				if typeName == cxf.CredentialTypeTOTP {
-					count++
-				}
+			require.Equal(t, 1, credentials.TOTPIndex)
+			if testCase.previous == "" {
+				require.Len(t, updated.Credentials, 2)
+			} else {
+				require.Len(t, updated.Credentials, 3)
+				require.Equal(t, item.Credentials[2], updated.Credentials[2])
 			}
-			require.Equal(t, 1, count)
 			if testCase.wantExactJSON {
-				require.Equal(t, originalTOTP, updated.Credentials[1])
+				require.Equal(t, item.Credentials[1], updated.Credentials[1])
 			}
 			if testCase.wantMetadata {
 				require.Equal(t, "Issuer", credentials.TOTP.Issuer)
@@ -507,20 +512,41 @@ func TestEditTOTPFromStdinAddsAndReplacesWithoutPrintingSecret(t *testing.T) {
 	}
 }
 
+// TestEditTOTPFromStdinRejectsInvalidSettings verifies that a valid secret cannot mask an invalid stored period.
+func TestEditTOTPFromStdinRejectsInvalidSettings(t *testing.T) {
+	original := `{"type":"totp","secret":"GEZDGNBVGY3TQOJQ","algorithm":"sha256","period":0,"digits":8}`
+	item := &model.Item{Credentials: []jsontext.Value{jsontext.Value(original)}}
+	cmd := &EditCmd{input: strings.NewReader("JBSWY3DPEHPK3PXP\n")}
+
+	err := cmd.editTOTPFromStdin(item)
+	require.EqualError(t, err, "invalid authenticator credential")
+	require.Equal(t, original, string(item.Credentials[0]))
+}
+
+// TestEditTOTPFromStdinRejectsInvalidSecretsWithoutEcho checks that invalid input leaves stored credentials intact.
 func TestEditTOTPFromStdinRejectsInvalidSecretsWithoutEcho(t *testing.T) {
 	for _, secret := range []string{"", "not base32!", "otpauth://totp/example?secret=JBSWY3DPEHPK3PXP"} {
 		t.Run(secret, func(t *testing.T) {
 			base, vault := addTestCommand(t)
 			item, err := model.NewLogin("account", "alice", "password", model.PasswordSettings{Mode: paw.CustomPassword})
 			require.NoError(t, err)
+			item.Credentials = append(item.Credentials, jsontext.Value(`{"type":"totp","secret":"GEZDGNBVGY3TQOJQ","algorithm":"sha256","period":45,"digits":8,"future":{"keep":true}}`))
 			require.NoError(t, base.storage.StoreItem(vault, item))
 			path := storage.FormatVaultID(vault.Accounts[0].ID) + "/login/account"
 			out, stderr, err := executeSubcommand(t, []string{"edit", "--session", "active", "--totp-stdin", path}, newEditCommand, base, secret+"\n")
 			require.Error(t, err)
 			require.Empty(t, out)
-			if secret != "" {
-				require.NotContains(t, stderr, secret)
+			for _, value := range []string{secret, model.NormalizeTOTPSecret(secret), "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ"} {
+				if value != "" {
+					require.NotContains(t, stderr, value)
+					require.NotContains(t, err.Error(), value)
+				}
 			}
+			loaded, err := base.storage.LoadVault(vault.Accounts[0].ID, vault.Key())
+			require.NoError(t, err)
+			updated, err := base.storage.LoadItem(loaded, item.ID)
+			require.NoError(t, err)
+			require.Equal(t, item.Credentials, updated.Credentials)
 		})
 	}
 }
