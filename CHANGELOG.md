@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- feat(browser): add a browser extension with login autofill for Chrome, Chromium, and Firefox
+
+### Fixed
+
+- fix(cli): preserve TOTP settings with `paw cli edit --totp-stdin`
+
 ## 0.38.0 - 26 Dec 2026
 
 ### Added

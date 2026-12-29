@@ -28,6 +28,7 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 * Android app for arm64 devices
 * Biometric vault unlock on supported Android devices
 * Desktop GUI and CLI modes from the same executable
+* Browser extension for Chrome, Chromium, and Firefox with login autofill and one-time codes
 * Hybrid post-quantum age encryption (X25519 and ML-KEM-768)
 * Vault synchronization and cloning directly between devices on the local network
 * Vault-integrated SSH agent
@@ -40,7 +41,6 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 ### Later goals
 
-* Browser extension autofill
 * CXF import from other password managers
 * Support for additional CXF credential types, including passkeys and identity documents
 * Email masking support
@@ -134,6 +134,19 @@ paw cli show Personal/login/GitHub
 Commands that select an existing vault accept its name, full Vault ID, or a unique Vault ID prefix of at least 7 characters (for example, `paw cli unlock Personal` and `paw cli unlock mjqxgz2` select the same vault).
 
 Details: [Command reference](https://paw.pm/docs/cli/commands/) and [Desktop app](https://paw.pm/docs/desktop/).
+
+### Browser extension
+
+Use the extension with a version of the Paw desktop app that supports browser
+integration. Launch Paw, unlock a vault, and turn on **Vault settings → Security →
+Browser integration**. Enable it for each vault you want to use. When you open
+the extension and connect, approve the browser connection in Paw.
+
+Use the extension to find saved logins, fill or copy usernames, passwords, and
+one-time codes, or open and create login items in Paw. Autofill requires an exact
+match to the saved website's HTTPS origin. You submit the form yourself.
+
+See the [extension keyboard shortcuts](browser-extension/README.md#keyboard-shortcuts).
 
 ### Shell completion
 
