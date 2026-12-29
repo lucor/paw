@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - fix(cli): preserve TOTP settings with `paw cli edit --totp-stdin`
 
+### Dependencies
+
+- Updated:
+  - `golang.org/x/crypto` v0.60.0 → v0.61.0
+  - `golang.org/x/net` v0.63.0 → v0.65.0, which fixes excessive CPU usage when processing long, invalid hostnames ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)).
+  - `golang.org/x/sys` v0.50.0 → v0.51.0
+  - `golang.org/x/term` v0.48.0 → v0.49.0
+  - `golang.org/x/text` v0.44.0 → v0.45.0
+
 ## 0.38.0 - 26 Dec 2026
 
 ### Added
