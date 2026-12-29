@@ -5,6 +5,44 @@ Firefox. It uses vanilla TypeScript and WXT. Development, build, verification,
 and packaging workflows are managed through Paw's repository-root mise
 configuration.
 
+## Build and load from source
+
+Until the extension is published to browser add-on stores, build it from the
+Paw repository and load the unpacked output in your browser.
+
+### Build
+
+From the Paw repository root using [mise](https://mise.jdx.dev/):
+
+```sh
+mise run extension-setup
+mise run extension-build          # Chrome and Chromium
+mise run extension-build-firefox  # Firefox
+```
+
+Or run `bun` directly from `browser-extension/`:
+
+```sh
+bun install --frozen-lockfile
+bun run build          # Chrome and Chromium
+bun run build:firefox  # Firefox
+```
+
+### Load in the browser
+
+- **Chrome and Chromium:** Open `chrome://extensions`, enable **Developer mode**,
+  select **Load unpacked**, and choose `browser-extension/.output/chrome-mv3`.
+- **Firefox:** Open `about:debugging#/runtime/this-firefox`, select **Load
+  Temporary Add-on...**, and choose
+  `browser-extension/.output/firefox-mv3/manifest.json`.
+
+### Connect to Paw
+
+Use the extension with a Paw desktop build that supports browser integration.
+Launch Paw, unlock a vault, and turn on **Vault settings → Security → Browser
+integration** for each vault you want to use. When you open the extension and
+connect, approve the browser connection in Paw.
+
 ## Keyboard shortcuts
 
 ### Browser commands
