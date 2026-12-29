@@ -129,8 +129,10 @@ export const CHROMIUM_BROWSER_NAME = "Chromium-based browser";
 // BROWSER_PRODUCT_NAMES lists the recognized products in client hint priority order.
 export const BROWSER_PRODUCT_NAMES = [
   "Microsoft Edge",
+  "Brave",
   "Google Chrome",
   "Firefox",
+  "Ladybird",
 ] as const;
 
 // BrowserName is a display label accepted by Paw's Go protocol.

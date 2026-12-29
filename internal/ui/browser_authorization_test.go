@@ -21,7 +21,7 @@ import (
 	test "go.lucor.dev/paw/internal/test"
 )
 
-// TestBrowserAuthorizationDialog exercises consent and navigation through MakeApp.
+// TestBrowserAuthorizationDialog exercises consent wording, layout, and navigation through MakeApp.
 func TestBrowserAuthorizationDialog(t *testing.T) {
 	for _, themeName := range []string{model.ThemeLight, model.ThemeDark} {
 		t.Run(themeName, func(t *testing.T) {
@@ -45,7 +45,7 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 				content, callbacks := MakeApp(store, window)
 				gui = callbacks
 				window.SetContent(content)
-				window.Resize(fyne.NewSize(440, 500))
+				window.Resize(fyne.NewSize(DefaultWindowWidth, DefaultWindowHeight))
 				window.Show()
 				for _, object := range fynetest.LaidOutObjects(content) {
 					if view, ok := object.(*UnlockVault); ok {
@@ -69,12 +69,44 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 			}
 
 			var granted uint64
-			for _, name := range []string{"Firefox", browser.DefaultBrowserName} {
+			for _, tc := range []struct {
+				name  string
+				title string
+			}{
+				{
+					name:  "Firefox",
+					title: "Allow Firefox to connect to Paw?",
+				},
+				{
+					name:  "Brave",
+					title: "Allow Brave to connect to Paw?",
+				},
+				{
+					name:  "Ladybird",
+					title: "Allow Ladybird to connect to Paw?",
+				},
+				{
+					name:  "Google Chrome",
+					title: "Allow Google Chrome to connect to Paw?",
+				},
+				{
+					name:  "Microsoft Edge",
+					title: "Allow Microsoft Edge to connect to Paw?",
+				},
+				{
+					name:  "Chromium-based browser",
+					title: "Allow this Chromium-based browser to connect to Paw?",
+				},
+				{
+					name:  browser.DefaultBrowserName,
+					title: "Allow this browser to connect to Paw?",
+				},
+			} {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				t.Cleanup(cancel)
 				result := make(chan browserConsentResult, 1)
 				go func() {
-					generation, code := gui.AuthorizeBrowser(ctx, 0, name)
+					generation, code := gui.AuthorizeBrowser(ctx, 0, tc.name)
 					result <- browserConsentResult{generation: generation, code: code}
 				}()
 				var overlay fyne.CanvasObject
@@ -83,35 +115,50 @@ func TestBrowserAuthorizationDialog(t *testing.T) {
 					return overlay != nil
 				}, 5*time.Second, 10*time.Millisecond)
 				var labels []string
+				var clippedLabels []string
 				buttons := make(map[string]*widget.Button)
 				gallery := screenshotGallery{outputDir: os.Getenv("PAW_BROWSER_AUTH_SCREENSHOTS")}
 				fyne.DoAndWait(func() {
 					for _, object := range fynetest.LaidOutObjects(overlay) {
 						switch widget := object.(type) {
 						case *widget.Label:
+							if widget.Text == "" {
+								continue
+							}
 							labels = append(labels, widget.Text)
+							size := widget.Size()
+							minimum := widget.MinSize()
+							position := driver.Driver().AbsolutePositionForObject(widget)
+							bounds := window.Canvas().Size()
+							if size.Width < minimum.Width || size.Height < minimum.Height ||
+								position.X < 0 || position.Y < 0 ||
+								position.X+size.Width > bounds.Width || position.Y+size.Height > bounds.Height {
+								clippedLabels = append(clippedLabels, widget.Text)
+							}
 						case *widget.Button:
 							buttons[widget.Text] = widget
 						}
 					}
-					if gallery.outputDir != "" && name == "Firefox" {
-						gallery.capture(window, "browser-authorization-"+themeName+".png")
+					if gallery.outputDir != "" {
+						switch tc.name {
+						case "Firefox":
+							gallery.capture(window, "browser-authorization-"+themeName+".png")
+						case "Chromium-based browser":
+							gallery.capture(window, "browser-authorization-chromium-"+themeName+".png")
+						}
 					}
 				})
 				require.NoError(t, gallery.err)
-				expectedRequest := name + " wants to connect to Paw."
-				if name == browser.DefaultBrowserName {
-					expectedRequest = "A browser wants to connect to Paw."
-				}
 				require.ElementsMatch(t, []string{
-					"Browser authorization",
-					expectedRequest + "\n\nWhile connected, it can see the names of browser-enabled vaults and access their logins, including passwords and OTP codes, whenever those vaults are unlocked.\n\nOnly allow requests you initiated.",
+					tc.title,
+					"This browser can access logins in unlocked, browser-enabled vaults.",
 				}, labels)
+				require.Empty(t, clippedLabels)
 				require.Len(t, buttons, 2)
 				require.NotNil(t, buttons["Allow"])
 				require.NotNil(t, buttons["Deny"])
 				action := "Deny"
-				if themeName == model.ThemeLight && name == "Firefox" {
+				if themeName == model.ThemeLight && tc.name == "Firefox" {
 					action = "Allow"
 				}
 				fyne.DoAndWait(func() { fynetest.Tap(buttons[action]) })

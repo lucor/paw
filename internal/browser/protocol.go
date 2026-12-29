@@ -229,7 +229,7 @@ const DefaultBrowserName = "Browser"
 // validBrowserName matches the display labels allowed by the extension protocol.
 func validBrowserName(name string) bool {
 	switch name {
-	case "Firefox", "Google Chrome", "Microsoft Edge", "Chromium-based browser", DefaultBrowserName:
+	case "Firefox", "Google Chrome", "Microsoft Edge", "Brave", "Ladybird", "Chromium-based browser", DefaultBrowserName:
 		return true
 	default:
 		return false

@@ -58,6 +58,7 @@ test("sends only the runtime browser name in the native authorization request", 
 
 test("uses recognizable brands before the Chromium family", () => {
   for (const name of [
+    "Brave",
     "Google Chrome",
     "Microsoft Edge",
     "Firefox",
@@ -97,6 +98,103 @@ test("uses recognizable brands before the Chromium family", () => {
       },
     ).name,
   ).toBe("Chromium-based browser");
+});
+
+test("prefers the Brave brand over Chromium and Google Chrome", () => {
+  const navigator = {
+    userAgentData: {
+      brands: [
+        {
+          brand: "Chromium",
+        },
+        {
+          brand: "Google Chrome",
+        },
+        {
+          brand: "Brave",
+        },
+      ],
+    },
+  };
+  expect(identifyBrowser({}, navigator).name).toBe("Brave");
+});
+
+// ladybirdUserAgent is the User-Agent reported by Ladybird 2026.52.1.
+const ladybirdUserAgent =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Ladybird/2026.52.1 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+
+test("identifies Ladybird from the User-Agent without other metadata", () => {
+  expect(
+    identifyBrowser(
+      {},
+      {
+        userAgent: ladybirdUserAgent,
+      },
+    ).name,
+  ).toBe("Ladybird");
+});
+
+test("prefers explicit Ladybird identification over Chromium and Google Chrome metadata", async () => {
+  for (const brand of [
+    "Chromium",
+    "Google Chrome",
+  ]) {
+    const identification = identifyBrowser(
+      {
+        // getBrowserInfo supplies a competing runtime label.
+        async getBrowserInfo() {
+          return {
+            name: brand,
+          };
+        },
+      },
+      {
+        userAgent: ladybirdUserAgent,
+        userAgentData: {
+          brands: [
+            {
+              brand,
+            },
+          ],
+        },
+      },
+    );
+    expect(identification.name).toBe("Ladybird");
+    await Bun.sleep(0);
+    expect(identification.name).toBe("Ladybird");
+  }
+});
+
+test("falls back to Client Hints when the User-Agent cannot identify Ladybird", () => {
+  const userAgentData = {
+    brands: [
+      {
+        brand: "Google Chrome",
+      },
+    ],
+  };
+  for (const navigator of [
+    {
+      userAgentData,
+    },
+    {
+      userAgentData,
+      userAgent: 42,
+    },
+    {
+      userAgentData,
+      userAgent: ladybirdUserAgent.replace("Ladybird/", "ladybird/"),
+    },
+    {
+      userAgentData,
+      // userAgent simulates a User-Agent that cannot be read.
+      get userAgent(): never {
+        throw new Error("unavailable");
+      },
+    },
+  ]) {
+    expect(identifyBrowser({}, navigator).name).toBe("Google Chrome");
+  }
 });
 
 test("ignores unavailable, rejected, and malformed browser metadata", async () => {
@@ -229,14 +327,20 @@ test("validates optional authorization metadata against the wire format", () => 
       params: {},
     }),
   ).toBe(true);
-  expect(
-    validateRequest({
-      action: ACTION_AUTHORIZE,
-      params: {
-        browser_name: "Chromium-based browser",
-      },
-    }),
-  ).toBe(true);
+  for (const name of [
+    "Chromium-based browser",
+    "Brave",
+    "Ladybird",
+  ]) {
+    expect(
+      validateRequest({
+        action: ACTION_AUTHORIZE,
+        params: {
+          browser_name: name,
+        },
+      }),
+    ).toBe(true);
+  }
   for (const params of [
     {
       browser_name: "",
@@ -258,6 +362,12 @@ test("validates optional authorization metadata against the wire format", () => 
     },
     {
       browser_name: "Unknown Browser",
+    },
+    {
+      browser_name: "brave",
+    },
+    {
+      browser_name: "ladybird",
     },
     {
       browser_name: "W".repeat(40),

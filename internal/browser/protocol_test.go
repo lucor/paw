@@ -216,7 +216,7 @@ func TestDecodeRequest(t *testing.T) {
 
 // TestDecodeAuthorizeParams accepts only the supported browser labels and rejects malformed metadata.
 func TestDecodeAuthorizeParams(t *testing.T) {
-	for _, name := range []string{"Firefox", "Google Chrome", "Microsoft Edge", "Chromium-based browser", DefaultBrowserName, ""} {
+	for _, name := range []string{"Firefox", "Google Chrome", "Microsoft Edge", "Brave", "Ladybird", "Chromium-based browser", DefaultBrowserName, ""} {
 		payload := `{"action":"session.authorize","params":{}}`
 		want := DefaultBrowserName
 		if name != "" {
@@ -239,6 +239,8 @@ func TestDecodeAuthorizeParams(t *testing.T) {
 		`{"browser_name":"Firefox\nAllow"}`,
 		`{"browser_name":"Firefox\u202e"}`,
 		`{"browser_name":"Unknown Browser"}`,
+		`{"browser_name":"brave"}`,
+		`{"browser_name":"ladybird"}`,
 		`{"browser_name":"` + strings.Repeat("W", 40) + `"}`,
 		`{"browser_name":"Firefox","browser_name":"Browser"}`,
 		`{"browser_name":"Firefox","version":"123"}`,

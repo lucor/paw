@@ -189,7 +189,7 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 	require.Equal(t, browser.CodeInvalidRequest, invalidResponse.Error.Code)
 	require.Empty(t, names)
 	require.Zero(t, consents.Load())
-	for _, name := range []string{"Firefox", "Microsoft Edge"} {
+	for _, name := range []string{"Firefox", "Microsoft Edge", "Brave", "Ladybird"} {
 		request := []byte(`{"action":"session.authorize","params":{"browser_name":"` + name + `"}}`)
 		payload, err := browserClient.BrowserRequest(request)
 		require.NoError(t, err)

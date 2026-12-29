@@ -15,7 +15,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 )
 
-// browserConsentMessageWidth gives the consent copy room to wrap in a compact dialog.
+// browserConsentMessageWidth gives the consent heading and explanation room to wrap.
 const browserConsentMessageWidth = 316
 
 // browserConsent holds one dialog and a buffered result channel. The buffer lets
@@ -57,7 +57,7 @@ func browserContextCode(ctx context.Context) string {
 	return browser.CodeAuthorizationCancelled
 }
 
-// beginBrowserConsent runs on the Fyne thread and checks current vault state.
+// beginBrowserConsent checks current vault state and presents the consent question on the Fyne thread.
 func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, generation uint64, browserName string) {
 	if ctx.Err() != nil {
 		request.done <- browserConsentResult{code: browserContextCode(ctx)}
@@ -90,16 +90,24 @@ func (a *app) beginBrowserConsent(ctx context.Context, request *browserConsent, 
 		return
 	}
 
-	requestText := browserName + " wants to connect to Paw."
-	if browserName == browser.DefaultBrowserName {
-		requestText = "A browser wants to connect to Paw."
+	subject := browserName
+	switch browserName {
+	case browser.DefaultBrowserName:
+		subject = "this browser"
+	case "Chromium-based browser":
+		subject = "this " + browserName
 	}
-	message := newText(requestText+"\n\nWhile connected, it can see the names of browser-enabled vaults and access their logins, including passwords and OTP codes, whenever those vaults are unlocked.\n\nOnly allow requests you initiated.", bodyStyle)
-	// Resize the label first so its minimum height accounts for line wrapping.
-	message.Resize(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height))
-	content := container.NewGridWrap(fyne.NewSize(browserConsentMessageWidth, message.MinSize().Height), message)
+	// Fyne's built-in dialog title is single-line. A wrapped heading keeps the
+	// full question visible at the default window width.
+	title := newText("Allow "+subject+" to connect to Paw?", itemTitleStyle)
+	title.Wrapping = fyne.TextWrapWord
+	message := newText("This browser can access logins in unlocked, browser-enabled vaults.", bodyStyle)
+	labels := container.NewVBox(title, message)
+	// Resize the text first so its minimum height accounts for line wrapping.
+	labels.Resize(fyne.NewSize(browserConsentMessageWidth, labels.MinSize().Height))
+	content := container.NewGridWrap(fyne.NewSize(browserConsentMessageWidth, labels.MinSize().Height), labels)
 	request.dialog = dialog.NewCustomConfirm(
-		"Browser authorization",
+		"",
 		"Allow",
 		"Deny",
 		content,

@@ -13,11 +13,16 @@ export type BrowserIdentification = Readonly<{
   name: BrowserName;
 }>;
 
-// identifyBrowser starts with client hints and upgrades the label if runtime information arrives.
+// identifyBrowser uses an explicit Ladybird token or starts with Client Hints and upgrades the label when runtime information arrives.
 export function identifyBrowser(
   runtime: object,
   navigator: object,
 ): BrowserIdentification {
+  if (hasLadybirdUserAgent(navigator)) {
+    return {
+      name: "Ladybird",
+    };
+  }
   const identification = {
     name: browserNameFromBrands(navigator),
   };
@@ -31,6 +36,17 @@ export function identifyBrowser(
     }
   });
   return identification;
+}
+
+// hasLadybirdUserAgent checks Ladybird's product token because it does not expose User-Agent Client Hints.
+function hasLadybirdUserAgent(navigator: object): boolean {
+  try {
+    const userAgent =
+      "userAgent" in navigator ? navigator.userAgent : undefined;
+    return typeof userAgent === "string" && userAgent.includes("Ladybird/");
+  } catch {
+    return false;
+  }
 }
 
 // browserNameFromRuntime returns a recognized label when the runtime API provides one.
