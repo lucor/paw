@@ -3,10 +3,10 @@ module go.lucor.dev/paw
 go 1.27.0
 
 // Use Paw's downstream patches while Fyne 2.9 is in development.
-replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.2
+replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.3
 
-// Use the Android biometrics capability until it is available upstream.
-replace fyne.io/tools => github.com/lucor/fyne-tools v0.0.0-20261226112906-36e52b3b027c
+// Use the downstream mobile biometric packaging capabilities.
+replace fyne.io/tools => github.com/lucor/fyne-tools v0.0.0-20261230163843-5d1c331c5195
 
 // Avoid repeated subprocess calls during locale detection on macOS.
 // See https://github.com/jeandeaual/go-locale/pull/39.

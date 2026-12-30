@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - feat(browser): add a browser extension with login autofill for Chrome, Chromium, and Firefox
+- feat(ios): unlock vaults with Face ID or Touch ID in iPhone builds from source
+
+### Changed
+
+- feat(android): prefer StrongBox for new biometric keys on supported devices
 
 ### Fixed
 
@@ -19,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dependencies
 
 - Updated:
+  - Fyne to Paw's `v2.9.0-dev.paw.3` tag.
+  - Fyne Tools to the downstream version that packages Face ID and StrongBox support.
   - `go.lucor.dev/favicon` v0.2.0 → v0.3.1, which uses the upstream ICO transparency fix ([fyne-io/image#10](https://github.com/fyne-io/image/pull/10)).
   - `golang.org/x/crypto` v0.60.0 → v0.61.0
   - `golang.org/x/image` v0.47.0 → v0.49.0

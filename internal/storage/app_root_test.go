@@ -22,13 +22,16 @@ func TestNewFileStorageUsesDesktopHomeOverride(t *testing.T) {
 	require.Equal(t, filepath.Join(root, ".paw"), store.Root())
 }
 
+// TestAppStorageRootUsesFyneMobileURI verifies that mobile vaults use app storage.
 func TestAppStorageRootUsesFyneMobileURI(t *testing.T) {
 	app := fynetest.NewApp()
 	t.Cleanup(app.Quit)
 
-	root, err := appStorageRoot(app, "android")
-	require.NoError(t, err)
-	require.Equal(t, app.Storage().RootURI().Path(), root)
+	for _, platform := range []string{"android", "ios"} {
+		root, err := appStorageRoot(app, platform)
+		require.NoError(t, err, platform)
+		require.Equal(t, app.Storage().RootURI().Path(), root, platform)
+	}
 }
 
 func TestAppStorageRootRejectsMissingMobileApp(t *testing.T) {

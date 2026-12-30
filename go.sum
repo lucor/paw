@@ -122,10 +122,10 @@ github.com/libp2p/zeroconf/v2 v2.2.0 h1:Cup06Jv6u81HLhIj1KasuNM/RHHrJ8T7wOTS4+Tv
 github.com/libp2p/zeroconf/v2 v2.2.0/go.mod h1:fuJqLnUwZTshS3U/bMRJ3+ow/v9oid1n0DmyYyNO1Xs=
 github.com/lucasb-eyer/go-colorful v1.3.0 h1:2/yBRLdWBZKrf7gB40FoiKfAWYQ0lqNcbuQwVHXptag=
 github.com/lucasb-eyer/go-colorful v1.3.0/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
-github.com/lucor/fyne-tools v0.0.0-20261226112906-36e52b3b027c h1:f/C+h2J5TmsrTuejh9BgDUORL3jXoeGGlgw56FHHdr0=
-github.com/lucor/fyne-tools v0.0.0-20261226112906-36e52b3b027c/go.mod h1:qR7kEPTVOw5hlulFBFOXTUQilQYeyq1nzH0PeGfpyEY=
-github.com/lucor/fyne/v2 v2.9.0-dev.paw.2 h1:9brIdKc1YTPuKNY+oWiqhwMNZSBCRGN1S3YnM/9Bdy0=
-github.com/lucor/fyne/v2 v2.9.0-dev.paw.2/go.mod h1:fWj+SeSmBIJmkNvW3GZDqBVE6ezFEPgkS79bQx7Mk0w=
+github.com/lucor/fyne-tools v0.0.0-20261230163843-5d1c331c5195 h1:ysPuwidu/ov1GTVKVL+cYm0AW6SmSW7sW4lztTHjtdI=
+github.com/lucor/fyne-tools v0.0.0-20261230163843-5d1c331c5195/go.mod h1:qR7kEPTVOw5hlulFBFOXTUQilQYeyq1nzH0PeGfpyEY=
+github.com/lucor/fyne/v2 v2.9.0-dev.paw.3 h1:IsGBwS1Elam3UrrQQVY1VP7LTm8uhvc2yjgcI39K5pc=
+github.com/lucor/fyne/v2 v2.9.0-dev.paw.3/go.mod h1:0UPrR5Ig8a22irj9rTIkraKmx4voDkIE741jiyPWBNc=
 github.com/lucor/goinfo v0.9.0 h1:EdsMzmY5TZujA4xb9xMLIdlp2+zvF7miNYkVXvqqgOQ=
 github.com/lucor/goinfo v0.9.0/go.mod h1:L6m6tN5Rlova5Z83h1ZaKsMP1iiaoZ9vGTNzu5QKOD4=
 github.com/mattn/go-runewidth v0.0.24 h1:cpokDiIn0MGnhdHwuWnJBITySJ20QyNGnY2kR/ay2DU=

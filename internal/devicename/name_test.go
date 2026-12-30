@@ -4,9 +4,25 @@
 package devicename
 
 import (
+	"go/build"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// TestIOSDeviceNameSelection guards against invoking macOS scutil on iOS.
+func TestIOSDeviceNameSelection(t *testing.T) {
+	ctx := build.Default
+	ctx.GOOS = "ios"
+	ctx.GOARCH = "arm64"
+	pkg, err := ctx.ImportDir(".", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(pkg.GoFiles, "name_darwin.go") || !slices.Contains(pkg.GoFiles, "name_other.go") {
+		t.Fatalf("unexpected iOS device name sources: %v", pkg.GoFiles)
+	}
+}
 
 func TestNames(t *testing.T) {
 	for _, tc := range []struct {

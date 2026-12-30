@@ -8,7 +8,7 @@ Paw stores your data locally in files encrypted with [age](https://age-encryptio
 
 Free and open source.
 
-Paw provides a desktop app and command-line interface in a single binary, plus an Android app. Run `paw` to open the desktop app or `paw cli` to use the command line. Both access the same local vaults.
+Paw provides a desktop app and command-line interface in a single binary, plus mobile apps for Android and iPhone. Run `paw` to open the desktop app or `paw cli` to use the command line. Both access the same local vaults.
 
 See the [documentation](https://paw.pm/docs/) for installation and usage instructions.
 
@@ -26,7 +26,8 @@ See the [documentation](https://paw.pm/docs/) for installation and usage instruc
 
 * Desktop application for Linux, macOS, Windows, and FreeBSD
 * Android app for arm64 devices
-* Biometric vault unlock on supported Android devices
+* iPhone app for iOS 15 or later, built from source
+* Biometric vault unlock on supported Android and iOS devices
 * Desktop GUI and CLI modes from the same executable
 * Browser extension for Chrome, Chromium, and Firefox with login autofill and one-time codes
 * Hybrid post-quantum age encryption (X25519 and ML-KEM-768)
@@ -115,6 +116,12 @@ go install -tags migrated_fynedo .
 ```
 
 Go installs `paw` in `GOBIN`, or in `GOPATH/bin` when `GOBIN` is not set. Add that directory to your `PATH` to run `paw` and `paw cli`.
+
+### Build for iPhone
+
+On macOS with Xcode, run `go tool fyne package --os ios --tags migrated_fynedo` from a Paw checkout to build `Paw.app`. Use Apple development signing and a provisioning profile for your iPhone to install the finished bundle.
+
+To enable Face ID or Touch ID, unlock a vault and go to **Vault settings → Security → Biometric unlock**. Enable it separately for each vault and device.
 
 ## Usage
 
