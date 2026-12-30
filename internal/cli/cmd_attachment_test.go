@@ -24,6 +24,7 @@ type attachmentFailingWriter struct{ err error }
 
 func (writer attachmentFailingWriter) Write([]byte) (int, error) { return 0, writer.err }
 
+// TestAttachmentCLIAddListSaveRemove checks the full attachment workflow through command parsing.
 func TestAttachmentCLIAddListSaveRemove(t *testing.T) {
 	store, vault, item, base := historyCLIFixture(t)
 	path := vault.Metadata.VaultName + "/note/" + item.Title
@@ -48,14 +49,14 @@ func TestAttachmentCLIAddListSaveRemove(t *testing.T) {
 	require.Len(t, id, 1)
 	destinationDir := test.TempDir(t)
 	destination := filepath.Join(destinationDir, "saved file.bin")
-	stdout, stderr, err := runAttachmentCLI(t, base, []string{"attachment", "save", "--output", destination, path, id[0].ID})
+	stdout, stderr, err := runAttachmentCLI(t, base, []string{"attachment", "save", "--output", destination, "--", path, id[0].ID})
 	require.NoError(t, err)
 	require.Empty(t, stdout)
 	require.Empty(t, stderr)
 	got, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, payload, got)
-	stdout, stderr, err = runAttachmentCLI(t, base, []string{"attachment", "remove", path, id[0].ID})
+	stdout, stderr, err = runAttachmentCLI(t, base, []string{"attachment", "remove", "--", path, id[0].ID})
 	require.NoError(t, err)
 	require.Empty(t, stdout)
 	require.Empty(t, stderr)
@@ -63,6 +64,20 @@ func TestAttachmentCLIAddListSaveRemove(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, listed)
 	require.Empty(t, stderr)
+}
+
+// TestAttachmentCLIAcceptsHyphenatedID checks that the separator allows a leading hyphen.
+func TestAttachmentCLIAcceptsHyphenatedID(t *testing.T) {
+	_, vault, item, base := historyCLIFixture(t)
+	path := vault.Metadata.VaultName + "/note/" + item.Title
+	fileID := "-AAAAAAAAAAAAAAAAAAAAA"
+
+	destination := filepath.Join(test.TempDir(t), "attachment.bin")
+	_, _, err := runAttachmentCLI(t, base, []string{"attachment", "save", "--output", destination, "--", path, fileID})
+	require.ErrorContains(t, err, "attachment ID does not exist")
+
+	_, _, err = runAttachmentCLI(t, base, []string{"attachment", "remove", "--", path, fileID})
+	require.ErrorContains(t, err, "file credential does not exist")
 }
 
 func TestAttachmentCLIAddsBinaryStdinAndRequiresName(t *testing.T) {
