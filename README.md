@@ -106,12 +106,12 @@ Download and extract the `.tar.xz` package for your architecture. Install GNU Ma
 
 You need a version of Go supported by Paw, a C compiler, and the platform libraries listed in the [Fyne build requirements](https://docs.fyne.io/started/).
 
-Run `go install .` from a Paw checkout so Go uses the Fyne replacement in Paw's `go.mod`:
+Run the install command from a Paw checkout so Go uses the Fyne replacement in Paw's `go.mod`.
 
 ```sh
 git clone https://github.com/lucor/paw.git
 cd paw
-go install .
+go install -tags migrated_fynedo .
 ```
 
 Go installs `paw` in `GOBIN`, or in `GOPATH/bin` when `GOBIN` is not set. Add that directory to your `PATH` to run `paw` and `paw cli`.

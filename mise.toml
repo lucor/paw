@@ -36,7 +36,7 @@ run = "go mod download"
 
 [tasks.run]
 description = "Run Paw from source"
-run = "go run ."
+run = "go run -tags migrated_fynedo ."
 
 [tasks.fmt]
 description = "Format Go source files"
@@ -90,7 +90,7 @@ run = "go test -race ./..."
 
 [tasks.build]
 description = "Build the Paw application"
-run = "mkdir -p dist && go build -trimpath -o dist/paw ."
+run = "mkdir -p dist && go build -tags migrated_fynedo -trimpath -o dist/paw ."
 
 [tasks.android-setup]
 description = "Install Android SDK components required by Fyne"
@@ -113,7 +113,7 @@ sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$(mise where android-sdk)}}"
 export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
 export ANDROID_NDK_HOME="$sdk_root/ndk/${ANDROID_NDK_VERSION}"
 mkdir -p dist
-go tool fyne package --os android/arm64 --release --name Paw --app-id dev.lucor.paw --icon logo/paw.png
+go tool fyne package --os android/arm64 --release --name Paw --app-id dev.lucor.paw --icon logo/paw.png --tags migrated_fynedo
 mv Paw.apk dist/Paw.apk
 """
 
