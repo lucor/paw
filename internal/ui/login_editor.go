@@ -59,7 +59,7 @@ type LoginEditor struct {
 	primaryWebsiteURL  string
 	faviconPending     bool
 	faviconGeneration  uint64
-	downloadFavicon    func(context.Context, *url.URL, favicon.Options) ([]byte, string, error)
+	downloadFavicon    func(context.Context, *url.URL) ([]byte, string, error)
 	titleError         *widget.Label
 	websiteError       *widget.Label
 	totpError          *widget.Label
@@ -464,8 +464,9 @@ func (e *LoginEditor) updateWebsitePreview(download bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Fetch asynchronously so the editor can accept changes while the request runs.
 	go func() {
-		data, format, err := e.downloadFavicon(ctx, &pageURL, favicon.Options{})
+		data, format, err := e.downloadFavicon(ctx, &pageURL)
 		fyne.Do(func() {
 			if generation != e.faviconGeneration {
 				return

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"net/http"
 	"net/url"
 
 	"golang.org/x/image/draw"
@@ -21,15 +20,9 @@ import (
 
 const storedRasterSize = 64
 
-// Options configures the HTTP client used to download a favicon.
-type Options struct {
-	Client *http.Client
-}
-
-// Download retrieves a website favicon and returns Paw's stored image format.
-func Download(ctx context.Context, u *url.URL, opts Options) ([]byte, string, error) {
+// Download retrieves a website favicon over HTTPS and returns Paw's stored image format.
+func Download(ctx context.Context, u *url.URL) ([]byte, string, error) {
 	result, err := sharedfavicon.Download(ctx, u, sharedfavicon.Options{
-		Client:    opts.Client,
 		UserAgent: paw.UserAgentFaviconDownloader,
 	})
 	if err != nil {

@@ -5,7 +5,6 @@ package favicon
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -57,9 +56,10 @@ func TestDownloadBitmapFaviconPreservesTransparency(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "favicon.ico"), icon, 0o600))
 	server := httptest.NewTLSServer(http.FileServer(http.Dir(dir)))
 	t.Cleanup(server.Close)
+	useDownloadTransport(t, server.Client().Transport)
 	pageURL, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	data, format, err := Download(t.Context(), pageURL, Options{Client: server.Client()})
+	data, format, err := Download(t.Context(), pageURL)
 	require.NoError(t, err)
 	require.Equal(t, "png", format)
 	raster, err := png.Decode(bytes.NewReader(data))
@@ -82,7 +82,8 @@ func TestDownloadResolvesRelativeFaviconURLs(t *testing.T) {
 	require.NoError(t, png.Encode(&iconData, iconImage))
 
 	var requestedPaths []string
-	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	// serve responds to both discovery and icon requests without contacting a remote host.
+	serve := roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requestedPaths = append(requestedPaths, request.URL.Path)
 		var body []byte
 		header := make(http.Header)
@@ -102,11 +103,12 @@ func TestDownloadResolvesRelativeFaviconURLs(t *testing.T) {
 			Body:       io.NopCloser(bytes.NewReader(body)),
 			Request:    request,
 		}, nil
-	})}
+	})
+	useDownloadTransport(t, serve)
 
 	pageURL, err := url.Parse("https://example.test/account/login")
 	require.NoError(t, err)
-	data, format, err := Download(context.Background(), pageURL, Options{Client: client})
+	data, format, err := Download(t.Context(), pageURL)
 	require.NoError(t, err)
 	require.Equal(t, []string{"/account/login", "/account/assets/favicon.png"}, requestedPaths)
 	require.Equal(t, "png", format)
@@ -120,13 +122,51 @@ func TestDownloadResolvesRelativeFaviconURLs(t *testing.T) {
 	iconData.Reset()
 	iconImage.Set(8, 8, color.Transparent)
 	require.NoError(t, png.Encode(&iconData, iconImage))
-	data, _, err = Download(context.Background(), pageURL, Options{Client: client})
+	data, _, err = Download(t.Context(), pageURL)
 	require.ErrorContains(t, err, "transparent")
 	require.Empty(t, data)
 }
 
+// TestDownloadRejectsHTTPRedirect verifies that the downloader never follows a redirect to HTTP.
+func TestDownloadRejectsHTTPRedirect(t *testing.T) {
+	var requests []string
+	// redirect sends every attempt to HTTP so the default client must reject it.
+	redirect := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests = append(requests, request.URL.Scheme)
+		if request.URL.Scheme == "http" {
+			return nil, fmt.Errorf("unexpected HTTP request")
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": []string{"http://example.test/favicon.ico"}},
+			Body:       http.NoBody,
+			Request:    request,
+		}, nil
+	})
+	useDownloadTransport(t, redirect)
+	pageURL, err := url.Parse("https://example.test/")
+	require.NoError(t, err)
+
+	data, _, err := Download(t.Context(), pageURL)
+	require.ErrorContains(t, err, "invalid redirect URL")
+	require.NotEmpty(t, requests)
+	require.NotContains(t, requests, "http")
+	require.Empty(t, data)
+}
+
+// useDownloadTransport gives the shared client a test transport while preserving
+// its redirect policy. Callers must run serially because http.DefaultTransport is global.
+func useDownloadTransport(t *testing.T, transport http.RoundTripper) {
+	t.Helper()
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+}
+
+// roundTripFunc adapts a test request handler to http.RoundTripper.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+// RoundTrip supplies the test response for an outgoing HTTP request.
 func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return fn(request)
 }

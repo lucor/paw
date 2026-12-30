@@ -20,7 +20,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/stretchr/testify/require"
 	"go.lucor.dev/cxf"
-	"go.lucor.dev/paw/internal/favicon"
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/test"
@@ -971,7 +970,7 @@ func TestLoginEditorRetriesTransparentFavicon(t *testing.T) {
 	window.SetContent(editor.View)
 	logo := darkFaviconFixture()
 	// downloadFavicon supplies the replacement only for the original host.
-	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	editor.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		if address.Hostname() != logo.Host {
 			return nil, "", errors.New("no icon")
 		}
@@ -1012,6 +1011,7 @@ func TestLoginEditorRetriesTransparentFavicon(t *testing.T) {
 	require.Equal(t, logo, saved.Metadata.Favicon)
 }
 
+// TestLoginEditorRejectsStaleFaviconAfterReturningToHost keeps the latest favicon when requests finish out of order.
 func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item, err := model.NewLogin("Test", "", "", model.PasswordSettings{Mode: paw.CustomPassword})
@@ -1023,7 +1023,8 @@ func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
 		result chan []byte
 	}
 	requests := make(chan request, 3)
-	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	// downloadFavicon suspends each request until the test supplies its response.
+	editor.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		result := make(chan []byte, 1)
 		requests <- request{host: address.Hostname(), result: result}
 		return <-result, "svg", nil
@@ -1079,6 +1080,7 @@ func TestLoginEditorRejectsStaleFaviconAfterReturningToHost(t *testing.T) {
 	require.Equal(t, latestSVG, updated.Metadata.Favicon.Data)
 }
 
+// TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled verifies when the editor starts a download.
 func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
@@ -1087,7 +1089,8 @@ func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
 	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{FaviconDownloader: settings})
 	require.NoError(t, err)
 	calls := make(chan string, 2)
-	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	// downloadFavicon records the requested host and simulates a failed request.
+	editor.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		calls <- address.Hostname()
 		return nil, "", errors.New("synthetic download failure")
 	}
@@ -1118,7 +1121,8 @@ func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
 		FaviconDownloader: model.FaviconDownloaderSettings{Disabled: true},
 	})
 	require.NoError(t, err)
-	disabled.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	// downloadFavicon records any unexpected call while downloads are disabled.
+	disabled.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		calls <- address.Hostname()
 		return nil, "", nil
 	}
@@ -1137,6 +1141,7 @@ func TestLoginEditorDownloadsOnlyChangedPrimaryWhenEnabled(t *testing.T) {
 	}
 }
 
+// TestLoginEditorDownloadsWhenMatchingStoredFaviconIsEmpty verifies that missing image data can be replaced.
 func TestLoginEditorDownloadsWhenMatchingStoredFaviconIsEmpty(t *testing.T) {
 	fynetest.NewTempApp(t)
 	item := loginEditorFixture(t)
@@ -1145,7 +1150,8 @@ func TestLoginEditorDownloadsWhenMatchingStoredFaviconIsEmpty(t *testing.T) {
 	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{})
 	require.NoError(t, err)
 	requested := make(chan string, 1)
-	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	// downloadFavicon captures the request started for the empty stored image.
+	editor.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		requested <- address.Hostname()
 		return nil, "", errors.New("synthetic download failure")
 	}
@@ -1162,6 +1168,7 @@ func TestLoginEditorDownloadsWhenMatchingStoredFaviconIsEmpty(t *testing.T) {
 	}
 }
 
+// TestLoginEditorKeepsInitialWhenFaviconDownloadFails verifies the visible fallback after a failed request.
 func TestLoginEditorKeepsInitialWhenFaviconDownloadFails(t *testing.T) {
 	fynetest.NewTempApp(t)
 	installPawTheme(model.ThemeSystem)
@@ -1171,7 +1178,8 @@ func TestLoginEditorKeepsInitialWhenFaviconDownloadFails(t *testing.T) {
 	editor, err := NewLoginEditor(context.Background(), item, LoginEditorOptions{})
 	require.NoError(t, err)
 	requested := make(chan string, 1)
-	editor.downloadFavicon = func(_ context.Context, address *url.URL, _ favicon.Options) ([]byte, string, error) {
+	// downloadFavicon reports a failure after recording the requested host.
+	editor.downloadFavicon = func(_ context.Context, address *url.URL) ([]byte, string, error) {
 		requested <- address.Hostname()
 		return nil, "", errors.New("synthetic download failure")
 	}
@@ -1205,7 +1213,7 @@ func TestLoginEditorFaviconGuards(t *testing.T) {
 	var editor *LoginEditor
 	var err error
 	// lateDownload simulates a successful response racing with editor cleanup.
-	lateDownload := func(ctx context.Context, _ *url.URL, _ favicon.Options) ([]byte, string, error) {
+	lateDownload := func(ctx context.Context, _ *url.URL) ([]byte, string, error) {
 		<-ctx.Done()
 		return item.Metadata.Favicon.Data, "png", nil
 	}

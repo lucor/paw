@@ -14,11 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - fix(cli): preserve TOTP settings with `paw cli edit --totp-stdin`
+- fix(ui): keep favicon downloads on HTTPS when following redirects
 
 ### Dependencies
 
 - Updated:
+  - `go.lucor.dev/favicon` v0.2.0 → v0.3.1, which uses the upstream ICO transparency fix ([fyne-io/image#10](https://github.com/fyne-io/image/pull/10)).
   - `golang.org/x/crypto` v0.60.0 → v0.61.0
+  - `golang.org/x/image` v0.47.0 → v0.49.0
   - `golang.org/x/net` v0.63.0 → v0.65.0, which fixes excessive CPU usage when processing long, invalid hostnames ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)).
   - `golang.org/x/sys` v0.50.0 → v0.51.0
   - `golang.org/x/term` v0.48.0 → v0.49.0

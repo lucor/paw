@@ -8,10 +8,6 @@ replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.2
 // Use the Android biometrics capability until it is available upstream.
 replace fyne.io/tools => github.com/lucor/fyne-tools v0.0.0-20261226112906-36e52b3b027c
 
-// Use the ICO decoder fix until it lands upstream.
-// See https://github.com/fyne-io/image/pull/10.
-replace github.com/fyne-io/image => github.com/lucor/fyne-image v0.0.0-20261226093254-e038f1e9dd0f
-
 // Avoid repeated subprocess calls during locale detection on macOS.
 // See https://github.com/jeandeaual/go-locale/pull/39.
 replace github.com/jeandeaual/go-locale => github.com/TanbirRamim/go-locale v0.0.0-20261010025029-2b0d748e7fc6
@@ -29,11 +25,11 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli/v3 v3.16.3
 	go.lucor.dev/cxf v0.0.0-20261025171600-daa288fd4137
-	go.lucor.dev/favicon v0.2.0
+	go.lucor.dev/favicon v0.3.1
 	go.lucor.dev/zxcvbn v0.1.0
 	golang.design/x/clipboard v0.11.0
 	golang.org/x/crypto v0.61.0
-	golang.org/x/image v0.47.0
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
@@ -69,7 +65,7 @@ require (
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
 	github.com/fyne-io/glfw-js v0.4.0 // indirect
-	github.com/fyne-io/image v0.1.1 // indirect
+	github.com/fyne-io/image v0.1.2-0.20261229203626-92623b8e337e // indirect
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect
 	github.com/go-gl/gl v0.0.0-20260331235117-4566fea9a276 // indirect
 	github.com/go-gl/glfw/v3.4/glfw v0.1.0-pre.2 // indirect
