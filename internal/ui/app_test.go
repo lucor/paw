@@ -8,7 +8,6 @@ import (
 	"crypto"
 	"errors"
 	"net"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +24,7 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
+	"go.lucor.dev/paw/internal/test/agenttest"
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -147,6 +147,7 @@ func TestSwitchingUnlockedVaultsReusesAgentAuthorization(t *testing.T) {
 	require.Equal(t, "session:"+second.Accounts[0].ID, a.agentSessions[second.Accounts[0].ID])
 }
 
+// TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys checks that removal survives navigation.
 func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 	for _, removeAll := range []bool{false, true} {
 		t.Run(map[bool]string{false: "remove", true: "remove all"}[removeAll], func(t *testing.T) {
@@ -154,7 +155,7 @@ func TestNavigatingVaultsDoesNotRestoreRemovedAgentKeys(t *testing.T) {
 			t.Cleanup(driver.Quit)
 			window := driver.NewWindow("Paw")
 			t.Cleanup(window.Close)
-			store := newShortSocketTestStorage(t)
+			store := agenttest.NewStorage(t)
 			first := test.CreateVault(t, store, "First", model.DefaultVaultAppearance())
 			second := test.CreateVault(t, store, "Second", model.DefaultVaultAppearance())
 			sshKey, err := GenerateSSHKey()
@@ -217,7 +218,7 @@ func TestCLILockDoesNotCloseVaultInGUI(t *testing.T) {
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
-	store := newShortSocketTestStorage(t)
+	store := agenttest.NewStorage(t)
 	server := agent.NewGUI(agent.GUICallbacks{})
 	t.Cleanup(func() { _ = server.Close() })
 	startTestAgentServer(t, store.SocketPawPath(), server)
@@ -320,15 +321,13 @@ func TestFailedAgentSessionRevokeClosesClientAndClearsAuthorizations(t *testing.
 	require.Empty(t, a.agentSessions)
 }
 
+// TestAgentClientReconnectsAfterExternalAgentRestart checks reconnection on the same endpoint.
 func TestAgentClientReconnectsAfterExternalAgentRestart(t *testing.T) {
 	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
 	window := driver.NewWindow("Paw")
 	t.Cleanup(window.Close)
-	tempRoot := test.ShortSocketTempDir(t, "paw-agent-")
-	store, err := storage.NewFileStorage(filepath.Join(tempRoot, "s"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	store := agenttest.NewStorage(t)
 	vault := test.CreateVault(t, store, "Personal", model.DefaultVaultAppearance())
 
 	firstAgent := agent.NewCLI()
@@ -375,15 +374,6 @@ type testAgentServer struct {
 	accept   sync.WaitGroup
 	workers  sync.WaitGroup
 	stopOnce sync.Once
-}
-
-func newShortSocketTestStorage(t *testing.T) *storage.FileStorage {
-	t.Helper()
-	root := test.ShortSocketTempDir(t, "paw-sock-")
-	store, err := storage.NewFileStorage(filepath.Join(root, "s"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	return store
 }
 
 func startTestAgentServer(t *testing.T, path string, server sshagent.ExtendedAgent) *testAgentServer {

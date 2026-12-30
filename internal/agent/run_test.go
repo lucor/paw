@@ -7,8 +7,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"fmt"
-	"os"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -19,6 +17,7 @@ import (
 	"go.lucor.dev/paw/internal/model"
 	"go.lucor.dev/paw/internal/sshkey"
 	"go.lucor.dev/paw/internal/storage"
+	"go.lucor.dev/paw/internal/test/agenttest"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -39,7 +38,7 @@ func TestRunClosesSSHListenerWhenPawListenerCannotBind(t *testing.T) {
 
 // TestSeparateAgentSocketsShareState verifies both sockets use the same agent state.
 func TestSeparateAgentSocketsShareState(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	serverAgent := NewCLI()
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)
@@ -113,7 +112,7 @@ func TestSeparateAgentSocketsShareState(t *testing.T) {
 // TestBrowserAuthorizationUsesOnlyPawControlSocket checks consent, search, and get
 // on the Paw control socket.
 func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	var consents atomic.Int32
 	names := make(chan string, 2)
 	var guiGeneration atomic.Uint64
@@ -259,7 +258,7 @@ func TestBrowserAuthorizationUsesOnlyPawControlSocket(t *testing.T) {
 // TestServerShutdownCancelsPendingBrowserAuthorization checks that shutdown
 // cancels pending consent.
 func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	callbackStarted := make(chan struct{}, 1)
 	var callbackCalls atomic.Int32
 	serverAgent := NewGUI(GUICallbacks{AuthorizeBrowser: func(ctx context.Context, _ uint64, _ string) (uint64, string) {
@@ -335,7 +334,7 @@ func TestServerShutdownCancelsPendingBrowserAuthorization(t *testing.T) {
 
 // TestCompositeSSHKeyManagedAgentLifecycle verifies SSH signing through both sockets.
 func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	generated, err := sshkey.GenerateKey()
 	require.NoError(t, err)
 	private, public := generated.PrivateKey(), generated.PublicKey()
@@ -413,7 +412,7 @@ func TestCompositeSSHKeyManagedAgentLifecycle(t *testing.T) {
 // TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock checks that
 // shutdown waits for unlock to finish before closing clients.
 func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	publicKey, err := ssh.NewPublicKey(public)
@@ -513,11 +512,27 @@ func TestServerShutdownClosesEstablishedClientsAfterInFlightUnlock(t *testing.T)
 	require.Zero(t, sessionCount, "final Agent.Close must revoke sessions created by an in-flight handler")
 }
 
+// TestAgentStorageIsolation checks that independent roots can bind both endpoints at once.
+func TestAgentStorageIsolation(t *testing.T) {
+	first := agenttest.NewStorage(t)
+	second := agenttest.NewStorage(t)
+	require.NotEqual(t, first.SocketAgentPath(), second.SocketAgentPath())
+	require.NotEqual(t, first.SocketPawPath(), second.SocketPawPath())
+	for _, store := range []*storage.FileStorage{first, second} {
+		a := NewCLI()
+		defer a.Close()
+		server, err := Start(a, store)
+		require.NoError(t, err)
+		defer server.sshListener.Close()
+		defer server.pawListener.Close()
+	}
+}
+
+// TestConcurrentAgentStartupBindsOnlyOneSocketPair checks contention within one root.
 func TestConcurrentAgentStartupBindsOnlyOneSocketPair(t *testing.T) {
-	firstStore := newAgentTestStorage(t)
-	secondStore, err := storage.NewFileStorage(firstStore.Root())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, secondStore.Close()) })
+	firstStore, secondStore := agenttest.NewStoragePair(t)
+	require.Equal(t, firstStore.SocketAgentPath(), secondStore.SocketAgentPath())
+	require.Equal(t, firstStore.SocketPawPath(), secondStore.SocketPawPath())
 	start := make(chan struct{})
 	results := make(chan struct {
 		server *Server
@@ -565,33 +580,9 @@ func TestConcurrentAgentStartupBindsOnlyOneSocketPair(t *testing.T) {
 	require.Equal(t, 1, successes)
 }
 
-func newAgentTestStorage(t *testing.T) *storage.FileStorage {
-	t.Helper()
-	tempDir := os.TempDir()
-	if runtime.GOOS == "darwin" {
-		tempDir = "/tmp"
-	}
-	root, err := os.MkdirTemp(tempDir, "paw-agent-start-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
-	store, err := storage.NewFileStorage(root)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	return store
-}
-
+// testSocketPaths reserves a temporary root for low-level listener tests.
 func testSocketPaths(t *testing.T) (string, string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-		return `\\.\pipe\paw-test-ssh-` + suffix, `\\.\pipe\paw-test-control-` + suffix
-	}
-	tempDir := os.TempDir()
-	if runtime.GOOS == "darwin" {
-		tempDir = "/tmp"
-	}
-	root, err := os.MkdirTemp(tempDir, "paw-run-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(root)) })
-	return root + "/agent.sock", root + "/paw.sock"
+	store := agenttest.NewStorage(t)
+	return store.SocketAgentPath(), store.SocketPawPath()
 }

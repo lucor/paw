@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2023-2025 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package agent_test
+package agent
 
 import (
 	"crypto/ed25519"
@@ -11,45 +11,50 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.lucor.dev/paw/internal/agent"
-	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
+	"go.lucor.dev/paw/internal/test/agenttest"
 	"golang.org/x/crypto/ssh"
 )
 
+// Test_Client exercises the control client against its own SSH agent.
 func Test_Client(t *testing.T) {
-
-	s, err := storage.NewFileStorage(t.TempDir())
-	require.NoError(t, err)
-	defer s.Close()
-
-	server := agent.NewCLI()
-	defer server.Close()
+	s := agenttest.NewStorage(t)
+	server := NewCLI()
+	t.Cleanup(func() { _ = server.Close() })
 
 	vault := test.CreateVault(t, s, "client-test")
-	go func() { _ = agent.Run(server, s) }()
+	listeners, err := Start(server, s)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- listeners.Serve() }()
+	t.Cleanup(func() {
+		_ = listeners.sshListener.Close()
+		_ = listeners.pawListener.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("agent did not stop during cleanup")
+		}
+	})
 	vaultID := vault.Accounts[0].ID
 	key := vault.Key()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	publicKey, err := ssh.NewPublicKey(public)
 	require.NoError(t, err)
-	var client agent.PawAgent
-	require.Eventually(t, func() bool {
-		client, err = agent.NewClient(s.SocketPawPath())
-		return err == nil
-	}, time.Second, 10*time.Millisecond)
+	client, err := NewClient(s.SocketPawPath())
+	require.NoError(t, err)
 	defer client.Close()
 	sshClient := server
 
 	t.Run("interface", func(t *testing.T) {
 		at, err := client.Type()
 		require.NoError(t, err)
-		require.EqualValues(t, agent.CLI, at)
+		require.EqualValues(t, CLI, at)
 
 		sid, err := client.Unlock(vaultID, key, 0)
 		require.NoError(t, err)
-		require.Contains(t, sid, agent.SessionIDPrefix)
+		require.Contains(t, sid, SessionIDPrefix)
 
 		sessions, err := client.Sessions()
 		require.NoError(t, err)
@@ -102,7 +107,7 @@ func Test_Client(t *testing.T) {
 		lifetime := 1 * time.Second
 		sid, err := client.Unlock(vaultID, key, lifetime)
 		require.NoError(t, err)
-		require.Contains(t, sid, agent.SessionIDPrefix)
+		require.Contains(t, sid, SessionIDPrefix)
 		longSession, err := client.Unlock(vaultID, key, 1200*time.Millisecond)
 		require.NoError(t, err)
 		require.NoError(t, client.AddSSHKey(private, "managed", vaultID, sid))

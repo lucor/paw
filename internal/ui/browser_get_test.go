@@ -23,13 +23,14 @@ import (
 	"go.lucor.dev/paw/internal/paw"
 	"go.lucor.dev/paw/internal/storage"
 	"go.lucor.dev/paw/internal/test"
+	"go.lucor.dev/paw/internal/test/agenttest"
 )
 
 // TestBrowserGetObservesCLIChanges checks current summaries and credentials after CLI edits.
 func TestBrowserGetObservesCLIChanges(t *testing.T) {
 	driver := fynetest.NewApp()
 	t.Cleanup(driver.Quit)
-	store := newShortSocketTestStorage(t)
+	store := agenttest.NewStorage(t)
 	vault := test.CreateVault(t, store, "Personal")
 	require.NoError(t, store.SetVaultBrowserIntegration(vault.Accounts[0].ID, true))
 	server := agent.NewGUI(agent.GUICallbacks{})

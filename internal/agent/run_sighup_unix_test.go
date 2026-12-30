@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/test/agenttest"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
 
+// TestSIGHUPRevokesSessionsWithoutClosingConnections checks revocation on a live client.
 func TestSIGHUPRevokesSessionsWithoutClosingConnections(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	serverAgent := NewCLI()
 	server, err := Start(serverAgent, store)
 	require.NoError(t, err)

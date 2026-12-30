@@ -11,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/test/agenttest"
 )
 
 // TestStartRestrictsSocketModesWithPermissiveUmask checks both socket modes and the storage directory mode.
 func TestStartRestrictsSocketModesWithPermissiveUmask(t *testing.T) {
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	require.NoError(t, os.Chmod(store.Root(), 0o777))
 	previousUmask := syscall.Umask(0)
 	t.Cleanup(func() { syscall.Umask(previousUmask) })

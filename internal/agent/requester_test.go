@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.lucor.dev/paw/internal/test/agenttest"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 )
@@ -96,6 +97,7 @@ func TestIdentifyRequesterFromLocalConnection(t *testing.T) {
 	require.Empty(t, identifyRequester(peer.conn).Path)
 }
 
+// TestSSHRequesterIsScopedToConcurrentConnections checks requester identity per connection.
 func TestSSHRequesterIsScopedToConcurrentConnections(t *testing.T) {
 	type request struct {
 		vaultID   string
@@ -126,7 +128,7 @@ func TestSSHRequesterIsScopedToConcurrentConnections(t *testing.T) {
 	knownKey := newKey("known")
 	unknownKey := newKey("unknown")
 
-	store := newAgentTestStorage(t)
+	store := agenttest.NewStorage(t)
 	listener, err := Start(server, store)
 	require.NoError(t, err)
 	serveResult := make(chan error, 1)

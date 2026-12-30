@@ -39,7 +39,7 @@ func DefaultPawSocketPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return socketPawPathForRoot(root), nil
+	return filepath.Join(root, pawSocketFileName), nil
 }
 
 // LockFilePath returns the lock file path.
@@ -149,25 +149,20 @@ func isFilesystemVaultID(name string) bool {
 	return ok
 }
 
-// socketAgentPath returns the platform-specific address used by the agent.
+// socketAgentPath returns the SSH endpoint for this storage instance.
 func socketAgentPath(s *FileStorage) string {
 	if runtime.GOOS == "windows" {
-		return namedPipe
+		return namedPipe + s.pipeSuffix
 	}
 	return filepath.Join(s.Root(), socketFileName)
 }
 
-// socketPawPath returns the platform-specific address used by Paw control.
+// socketPawPath returns the control endpoint for this storage instance.
 func socketPawPath(s *FileStorage) string {
-	return socketPawPathForRoot(s.Root())
-}
-
-// socketPawPathForRoot returns the platform-specific Paw control address.
-func socketPawPathForRoot(root string) string {
 	if runtime.GOOS == "windows" {
-		return pawNamedPipe
+		return pawNamedPipe + s.pipeSuffix
 	}
-	return filepath.Join(root, pawSocketFileName)
+	return filepath.Join(s.Root(), pawSocketFileName)
 }
 
 // lockFilePath returns the application lock file path.

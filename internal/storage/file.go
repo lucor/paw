@@ -19,7 +19,18 @@ import (
 
 // FileStorage stores encrypted vault data in one local application directory.
 type FileStorage struct {
-	root *os.Root
+	root       *os.Root
+	pipeSuffix string
+}
+
+// NewAgentTestStorage opens a temporary root with the supplied Windows pipe suffix.
+func NewAgentTestStorage(root, pipeSuffix string) (*FileStorage, error) {
+	s, err := newFileStorage(root)
+	if err != nil {
+		return nil, err
+	}
+	s.pipeSuffix = pipeSuffix
+	return s, nil
 }
 
 // NewFileStorage opens an application directory and keeps its root open. An empty
