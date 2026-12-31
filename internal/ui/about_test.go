@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
 
 package ui
 
@@ -72,6 +73,7 @@ func TestVaultSettingsAboutNavigationOpensAboutView(t *testing.T) {
 	require.NotSame(t, view.View, window.Content())
 }
 
+// TestAboutPawShowsLogoVersionAndExternalNavigationRows checks the displayed terms and link destinations.
 func TestAboutPawShowsLogoVersionAndExternalNavigationRows(t *testing.T) {
 	driver := test.NewApp()
 	t.Cleanup(driver.Quit)
@@ -88,7 +90,7 @@ func TestAboutPawShowsLogoVersionAndExternalNavigationRows(t *testing.T) {
 	require.Contains(t, texts, aboutPageTitle)
 	require.Contains(t, texts, "Paw")
 	require.Contains(t, texts, "Version "+paw.Version())
-	require.Contains(t, texts, aboutLicenseDescription)
+	require.Contains(t, texts, "Paw is free and open-source software, licensed under the GNU Affero General Public License v3.0 or later with the App Store Exception.")
 	logo := findIcon(t, objects, icons.Paw.Name())
 	require.Equal(t, fyne.NewSquareSize(64), logo.Size())
 
@@ -102,6 +104,7 @@ func TestAboutPawShowsLogoVersionAndExternalNavigationRows(t *testing.T) {
 	}{
 		{"Website", aboutWebsiteURL, icons.Globe},
 		{"License", aboutLicenseURL, icons.Scale},
+		{"App Store Exception", "https://github.com/lucor/paw/blob/main/LICENSE-EXCEPTION", icons.Scale},
 		{"Third-party licenses", aboutThirdPartyURL, icons.ScrollText},
 		{"Source code", aboutSourceURL, icons.Code},
 		{"Report an issue", aboutIssueURL, icons.Bug},

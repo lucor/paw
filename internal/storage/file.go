@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
 
 // Package storage reads and writes Paw's encrypted files.
 // File replacement atomicity and durability depend on the operating system and filesystem.

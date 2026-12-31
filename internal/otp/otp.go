@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2021-2025 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
 
 // Package otp generates one-time password values using the HOTP and TOTP
 // algorithms defined in RFC 4226 and RFC 6238.

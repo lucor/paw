@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
 
 // Package agenttest provides isolated storage for tests that bind agent endpoints.
 // It lives below test because storage's own tests import the parent package.

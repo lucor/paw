@@ -222,7 +222,7 @@ To report a security issue or vulnerability, follow the [security policy](https:
 
 ## License
 
-This project is licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later), unless otherwise noted. See the [LICENSE](LICENSE) file for details.
+Unless otherwise noted, Paw is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later) with the [App Store Exception](LICENSE-EXCEPTION) under Section 7.
 
 Some components may be licensed under different terms - see individual file headers for specific licensing information and the [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) file for third-party dependencies.
 

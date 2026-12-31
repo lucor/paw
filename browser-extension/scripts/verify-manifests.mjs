@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
+
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -31,7 +34,7 @@ function readManifest(browser) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-// verifyCommonManifest checks production commands, permissions and popup assets.
+// verifyCommonManifest checks production commands, permissions, assets and license notices.
 function verifyCommonManifest(browser, manifest) {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "Paw");
@@ -82,6 +85,17 @@ function verifyCommonManifest(browser, manifest) {
     manifest.action.default_popup,
   );
   assert.ok(existsSync(popupPath), `${browser} popup entrypoint is missing`);
+
+  for (const file of [
+    "LICENSE",
+    "LICENSE-EXCEPTION",
+  ]) {
+    assert.deepEqual(
+      readFileSync(join(extensionRoot, ".output", `${browser}-mv3`, file)),
+      readFileSync(join(extensionRoot, "..", file)),
+      `${browser} must include the complete ${file}`,
+    );
+  }
 
   for (const field of forbiddenFields) {
     assert.equal(

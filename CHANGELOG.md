@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- docs(license): add the App Store Exception to AGPL-3.0-or-later
 - feat(android): prefer StrongBox for new biometric keys on supported devices
 
 ### Fixed

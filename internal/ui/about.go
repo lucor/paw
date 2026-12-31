@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Luca Corbo, Paw contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// See LICENSE-EXCEPTION for the App Store Exception under Section 7.
 
 package ui
 
@@ -19,9 +20,10 @@ import (
 
 const (
 	aboutPageTitle          = "About Paw"
-	aboutLicenseDescription = "Paw is free and open-source software, licensed under the GNU Affero General Public License v3.0 or later."
+	aboutLicenseDescription = "Paw is free and open-source software, licensed under the GNU Affero General Public License v3.0 or later with the App Store Exception."
 	aboutWebsiteURL         = "https://paw.pm"
 	aboutLicenseURL         = "https://github.com/lucor/paw/blob/main/LICENSE"
+	aboutExceptionURL       = "https://github.com/lucor/paw/blob/main/LICENSE-EXCEPTION"
 	aboutThirdPartyURL      = "https://github.com/lucor/paw/blob/main/THIRD_PARTY_LICENSES"
 	aboutSourceURL          = "https://github.com/lucor/paw"
 	aboutIssueURL           = "https://github.com/lucor/paw/issues"
@@ -83,6 +85,7 @@ func newAboutPawView(back func(), openURL func(*url.URL)) fyne.CanvasObject {
 	return newSecondaryPage(header, nil, container.NewVScroll(content))
 }
 
+// aboutLinkRows builds the external links on the About page.
 func aboutLinkRows(openURL func(*url.URL)) fyne.CanvasObject {
 	links := []struct {
 		label, target string
@@ -90,6 +93,7 @@ func aboutLinkRows(openURL func(*url.URL)) fyne.CanvasObject {
 	}{
 		{"Website", aboutWebsiteURL, icons.Globe},
 		{"License", aboutLicenseURL, icons.Scale},
+		{"App Store Exception", aboutExceptionURL, icons.Scale},
 		{"Third-party licenses", aboutThirdPartyURL, icons.ScrollText},
 		{"Source code", aboutSourceURL, icons.Code},
 		{"Report an issue", aboutIssueURL, icons.Bug},
