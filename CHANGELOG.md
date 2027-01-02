@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dependencies
 
 - Updated:
-  - Fyne to Paw's `v2.9.0-dev.paw.3` tag.
+  - Fyne to Paw's `v2.9.0-dev.paw.4` tag, which enables the `fyne.Do` threading model by default for builds and tests.
+  - `github.com/fyne-io/image` to v0.1.2, which includes the ICO transparency fix.
   - Fyne Tools to the downstream version that packages Face ID and StrongBox support.
   - `go.lucor.dev/favicon` v0.2.0 → v0.3.1, which uses the upstream ICO transparency fix ([fyne-io/image#10](https://github.com/fyne-io/image/pull/10)).
   - `golang.org/x/crypto` v0.60.0 → v0.61.0

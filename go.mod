@@ -3,7 +3,7 @@ module go.lucor.dev/paw
 go 1.27.0
 
 // Use Paw's downstream patches while Fyne 2.9 is in development.
-replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.3
+replace fyne.io/fyne/v2 => github.com/lucor/fyne/v2 v2.9.0-dev.paw.4
 
 // Use the downstream mobile biometric packaging capabilities.
 replace fyne.io/tools => github.com/lucor/fyne-tools v0.0.0-20261230163843-5d1c331c5195
@@ -41,7 +41,7 @@ require (
 	charm.land/bubbles/v2 v2.0.0 // indirect
 	charm.land/lipgloss/v2 v2.0.1 // indirect
 	filippo.io/hpke v0.4.0 // indirect
-	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
+	fyne.io/systray v1.12.3 // indirect
 	fyne.io/tools v1.7.5 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/FyshOS/fancyfs v0.0.2 // indirect
@@ -65,7 +65,7 @@ require (
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fyne-io/gl-js v0.2.1-0.20261121122654-840fe93a293a // indirect
 	github.com/fyne-io/glfw-js v0.4.0 // indirect
-	github.com/fyne-io/image v0.1.2-0.20261229203626-92623b8e337e // indirect
+	github.com/fyne-io/image v0.1.2 // indirect
 	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect
 	github.com/go-gl/gl v0.0.0-20260331235117-4566fea9a276 // indirect
 	github.com/go-gl/glfw/v3.4/glfw v0.1.0-pre.2 // indirect

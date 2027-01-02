@@ -21,8 +21,5 @@ Categories = ["Utility", "Security"]
 Comment = "Manage passwords, identities, and encrypted vaults"
 Keywords = ["password", "vault", "credentials", "encryption"]
 
-[Migrations]
-fyneDo = true
-
 [Capabilities]
 Biometrics = true

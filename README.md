@@ -112,14 +112,14 @@ Run the install command from a Paw checkout so Go uses the Fyne replacement in P
 ```sh
 git clone https://github.com/lucor/paw.git
 cd paw
-go install -tags migrated_fynedo .
+go install .
 ```
 
 Go installs `paw` in `GOBIN`, or in `GOPATH/bin` when `GOBIN` is not set. Add that directory to your `PATH` to run `paw` and `paw cli`.
 
 ### Build for iPhone
 
-On macOS with Xcode, run `go tool fyne package --os ios --tags migrated_fynedo` from a Paw checkout to build `Paw.app`. Use Apple development signing and a provisioning profile for your iPhone to install the finished bundle.
+On macOS with Xcode, run `go tool fyne package --os ios` from a Paw checkout to build `Paw.app`. Use Apple development signing and a provisioning profile for your iPhone to install the finished bundle.
 
 To enable Face ID or Touch ID, unlock a vault and go to **Vault settings → Security → Biometric unlock**. Enable it separately for each vault and device.
 

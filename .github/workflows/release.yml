@@ -95,7 +95,7 @@ jobs:
           cd dist
           go tool fyne package --source-dir .. --name Paw \
             --app-id dev.lucor.paw --icon logo/paw.png \
-            --app-version "$PACKAGE_VERSION" --tags migrated_fynedo --release
+            --app-version "$PACKAGE_VERSION" --release
           mv Paw.tar.xz "Paw_${PACKAGE_VERSION}_linux_${GOARCH}.tar.xz"
 
       - name: Upload Linux package
@@ -146,7 +146,7 @@ jobs:
           cd dist
           go tool fyne package --source-dir .. --name Paw \
             --app-id dev.lucor.paw --icon logo/paw.png \
-            --app-version "$PACKAGE_VERSION" --tags migrated_fynedo --release
+            --app-version "$PACKAGE_VERSION" --release
 
       - name: Name Windows executable
         shell: pwsh
@@ -202,7 +202,7 @@ jobs:
           cd dist
           go tool fyne package --os "darwin/${GOARCH}" --source-dir .. --name Paw \
             --app-id dev.lucor.paw --icon logo/paw-macos.png \
-            --app-version "$PACKAGE_VERSION" --tags migrated_fynedo --release
+            --app-version "$PACKAGE_VERSION" --release
           binary_archs=$(lipo -archs Paw.app/Contents/MacOS/paw)
           expected_arch="$GOARCH"
           if [[ "$GOARCH" == amd64 ]]; then
@@ -293,7 +293,7 @@ jobs:
             fyne package \
               --source-dir .. --name Paw --app-id dev.lucor.paw \
               --icon logo/paw.png --app-version "$PACKAGE_VERSION" \
-              --tags x11,migrated_fynedo --release
+              --tags x11 --release
             mv Paw.tar.xz "Paw_${PACKAGE_VERSION}_freebsd_${GOARCH}.tar.xz"
             '
 
@@ -359,7 +359,7 @@ jobs:
           mkdir -p dist
           go tool fyne package --os android/arm64 --name Paw \
             --app-id dev.lucor.paw --icon logo/paw.png \
-            --app-version "$PACKAGE_VERSION" --tags migrated_fynedo --release
+            --app-version "$PACKAGE_VERSION" --release
           mv Paw.apk "dist/Paw_${PACKAGE_VERSION}_android_arm64.apk"
 
       - name: Upload Android package

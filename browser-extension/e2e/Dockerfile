@@ -25,7 +25,7 @@ RUN --mount=type=cache,id=paw-e2e-mod,target=/go/pkg/mod \
     mkdir -p /out \
     && flags="-isystem /usr/include -L/usr/lib/$(uname -m)-linux-gnu" \
     && CC="zig cc ${flags}" CXX="zig c++ ${flags}" \
-        fyne build --tags migrated_fynedo -o /out/paw \
+        fyne build -o /out/paw \
     && go build -o /out/paw-seed ./cmd/seed
 
 FROM oven/bun:${BUN_VERSION} AS extension-build
