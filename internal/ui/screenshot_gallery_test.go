@@ -16,6 +16,7 @@ import (
 	"go.lucor.dev/paw/internal/ui/assets/icons"
 )
 
+// TestReadmeScreenshotFixtures checks the list and detail and clears the detail before teardown.
 func TestReadmeScreenshotFixtures(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
@@ -33,31 +34,41 @@ func TestReadmeScreenshotFixtures(t *testing.T) {
 
 	login, err := screenshotLoginEditorFixture()
 	require.NoError(t, err)
-	detail, err := NewEntryDetail(t.Context(), login, window, EntryDetailOptions{})
+	// The test driver runs UI calls inline. Disable periodic updates and clear
+	// the detail synchronously so cleanup cannot race the next test's app.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	detail, clearDetail, err := newEntryDetailWithClear(ctx, login, window, EntryDetailOptions{})
 	require.NoError(t, err)
 	var websiteURLs []string
-	var hasCountdown bool
+	var hasCountdown, clearedCountdown bool
 	fyne.DoAndWait(func() {
 		window.SetContent(detail)
+		var visibleCountdown *totpCountdown
 		for _, object := range fynetest.LaidOutObjects(detail) {
 			if link, ok := object.(*widget.Hyperlink); ok && link.Visible() {
 				websiteURLs = append(websiteURLs, link.URL.String())
 			}
 			if countdown, ok := object.(*totpCountdown); ok && countdown.Visible() {
 				hasCountdown = true
+				visibleCountdown = countdown
 			}
 		}
+		clearDetail()
+		clearedCountdown = visibleCountdown != nil && !visibleCountdown.Visible()
 	})
 	require.Equal(t, []string{"https://github.com", "https://github.com/login"}, websiteURLs)
 	require.True(t, hasCountdown)
+	require.True(t, clearedCountdown)
 }
 
+// TestReadmeVerificationCodesScreenshotFixture checks the grouped codes at a fixed time.
 func TestReadmeVerificationCodesScreenshotFixture(t *testing.T) {
 	fynetest.NewTempApp(t)
 	window := fynetest.NewTempWindow(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
-	view := newCodesView(ctx, screenshotCodesEntries(nil), nil)
 	cancel()
+	view := newCodesView(ctx, screenshotCodesEntries(nil), nil)
 	var groups []string
 	var codes []string
 	fyne.DoAndWait(func() {
