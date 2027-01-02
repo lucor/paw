@@ -273,10 +273,10 @@ func TestApplicationHistoricalDetailHasNoAttachmentActions(t *testing.T) {
 	require.Nil(t, uiIconButton(t, view, "Remove historical attachment.txt"))
 }
 
-// newAttachmentApplication stores an item and opens a test app connected to its temporary vault.
+// newAttachmentApplication uses a serialized test driver so UI reads and background transfer updates run in turn.
 func newAttachmentApplication(t *testing.T, item *model.Item) (*app, fyne.Window, *storage.FileStorage, *model.Vault) {
 	t.Helper()
-	test.NewTempApp(t)
+	test.NewSerializedTempApp(t)
 	window := test.NewTempWindow(t, nil)
 	store, err := storage.NewFileStorage(t.TempDir())
 	require.NoError(t, err)
